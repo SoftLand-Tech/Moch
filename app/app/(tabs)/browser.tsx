@@ -47,6 +47,7 @@ import {
   takeoverBrowserTask,
   type BrowserTaskState,
 } from '../../src/lib/browserTask'
+import { checkTabWatch } from '../../src/lib/openInBrowser'
 
 /**
  * Moch Browser (BUILD-PLAN.md B1) — the visible, multi-tab WebView pool the
@@ -213,6 +214,10 @@ export default function Browser() {
   const onNavState = useCallback(
     (tabId: string, nav: WebViewNavigation) => {
       const url = nav.url ?? ''
+      // One-shot return trip (openInBrowser's TabWatch, e.g. an OAuth sign-in
+      // callback): the watcher closed the tab and sent the user back — skip
+      // this tab's store updates for that navigation.
+      if (url && checkTabWatch(tabId, url)) return
       if (url) liveUrls.current[tabId] = url
       navFlags.current[tabId] = { canGoBack: nav.canGoBack, canGoForward: nav.canGoForward }
       if (tabId === activeTabId.get()) syncNavFlags(tabId)
