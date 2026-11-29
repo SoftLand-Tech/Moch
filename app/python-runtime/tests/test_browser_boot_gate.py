@@ -130,6 +130,81 @@ class BootGatePidTests(unittest.TestCase):
             self.assertNotIn(key, os.environ)
 
 
+class OptionalMcpsCatalogTests(unittest.TestCase):
+    """MCP catalog seeding (BUG-118 follow-up): mcp_catalog._catalog_root reads
+    exactly ONE root, so ``_prepare_home`` keeps ``HERMES_OPTIONAL_MCPS`` at
+    ``<HERMES_HOME>/optional-mcps`` and SEEDS the catalog shipped in the
+    vendored tree (app/hermes-src/optional-mcps) into it — bundled entries and
+    hand-dropped ones then coexist in the single root instead of one hiding the
+    other. Seeding never overwrites: an existing entry of the same name is
+    hand-dropped or already seeded, so steady-state boots copy nothing."""
+
+    def setUp(self) -> None:
+        self._env_snapshot = dict(os.environ)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self._tmp.name) / ".hermes"
+        os.environ["HERMES_HOME"] = str(self.home)
+        os.environ.pop("HERMES_OPTIONAL_MCPS", None)
+        # A stand-in vendored tree: _vendored_root is mocked at it so these
+        # tests stay self-contained (the real root holds all 65 bundled entries).
+        self.vendored = Path(self._tmp.name) / "vendor-root"
+        self.bundled = self.vendored / "optional-mcps"
+
+    def tearDown(self) -> None:
+        os.environ.clear()
+        os.environ.update(self._env_snapshot)
+        self._tmp.cleanup()
+
+    # ── helpers ──────────────────────────────────────────────────────────────
+
+    def _bundle(self, name: str, manifest: str = "manifest_version: 1\n") -> None:
+        entry = self.bundled / name
+        entry.mkdir(parents=True, exist_ok=True)
+        (entry / "manifest.yaml").write_text(manifest, encoding="utf-8")
+
+    def _prepare_with_vendored(self) -> None:
+        with mock.patch("moch.hermes_boot._vendored_root", return_value=self.vendored):
+            _prepare_home(self.home)
+
+    # ── the seeding ──────────────────────────────────────────────────────────
+
+    def test_bundled_entries_are_seeded_into_home(self):
+        """Every vendored <name>/ holding a manifest lands in the home
+        optional-mcps dir, and the override stays pointed there."""
+        self._bundle("airtable")
+        (self.bundled / "not-an-entry").mkdir(parents=True)  # no manifest.yaml ⇒ skipped
+        self._prepare_with_vendored()
+        seeded = self.home / "optional-mcps" / "airtable" / "manifest.yaml"
+        self.assertTrue(seeded.is_file(), "bundled catalog entries must be seeded into the home dir")
+        self.assertEqual(seeded.read_text(encoding="utf-8"), "manifest_version: 1\n",
+                         "the seeded manifest must be a copy of the vendored one")
+        self.assertFalse((self.home / "optional-mcps" / "not-an-entry").exists(),
+                         "a vendored dir without manifest.yaml is not a catalog entry")
+        self.assertEqual(os.environ["HERMES_OPTIONAL_MCPS"], str(self.home / "optional-mcps"),
+                         "the single catalog root must stay the home dir")
+
+    def test_hand_dropped_entry_is_not_overwritten(self):
+        """A home entry of the same name wins: the seed must not clobber it."""
+        hand = self.home / "optional-mcps" / "airtable"
+        hand.mkdir(parents=True)
+        (hand / "manifest.yaml").write_text("name: hand-dropped\n", encoding="utf-8")
+        self._bundle("airtable")
+        self._prepare_with_vendored()
+        self.assertEqual((hand / "manifest.yaml").read_text(encoding="utf-8"), "name: hand-dropped\n",
+                         "the seed must never overwrite a hand-dropped catalog entry")
+
+    def test_already_seeded_entry_is_not_copied_again(self):
+        """Steady-state boot does no copying: a seeded entry is left untouched
+        on the next run."""
+        self._bundle("airtable")
+        self._prepare_with_vendored()
+        seeded = self.home / "optional-mcps" / "airtable" / "manifest.yaml"
+        seeded.write_text("locally edited\n", encoding="utf-8")
+        self._prepare_with_vendored()
+        self.assertEqual(seeded.read_text(encoding="utf-8"), "locally edited\n",
+                         "the second boot must not re-copy an already-seeded entry")
+
+
 class RelayDownErrorTests(unittest.TestCase):
     """``webview_navigate`` must tell a dead relay from a live one with no page."""
 
