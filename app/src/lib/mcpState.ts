@@ -211,6 +211,19 @@ export async function installCatalogServer(name: string): Promise<void> {
   })
 }
 
+/**
+ * Toggle a server on/off — the dashboard's `PUT /api/mcp/servers/{name}/enabled`
+ * (`{enabled}` in, `{ok, name, enabled}` out). Config-only write: disabled
+ * servers stay configured, and the change lands in the running agent on the
+ * next reload, so the caller offers one after it succeeds.
+ */
+export async function setMcpServerEnabled(name: string, enabled: boolean): Promise<void> {
+  await apiFetch<{ ok: boolean; name: string; enabled: boolean }>(
+    `/api/mcp/servers/${encodeURIComponent(name)}/enabled`,
+    { method: 'PUT', body: { enabled }, timeoutMs: 20_000 },
+  )
+}
+
 export interface CustomServerInput {
   name: string
   /** http(s) URL for remote servers. */
@@ -263,6 +276,8 @@ export interface McpOauthStart {
 export interface McpOauthPoll {
   status: 'pending' | 'approved' | 'error'
   error?: string
+  /** The gateway reports the failure here — `error` is the phone-side alias. */
+  error_message?: string
 }
 
 /**

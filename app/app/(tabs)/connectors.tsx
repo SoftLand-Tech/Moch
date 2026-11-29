@@ -25,6 +25,7 @@ import {
   SheetCard,
   SheetGrabber,
   Spinner,
+  Toggle,
   Txt,
   type DotKind,
 } from '../../src/components/ui'
@@ -32,7 +33,7 @@ import { connConfig, isConnected as isConnectedAtom } from '../../src/lib/gatewa
 import {
   mcpServers, mcpRuntime, mcpCatalog, mcpUnsupported, mcpLoading, catalogLoading, mcpListError,
   loadMcpServers, loadMcpCatalog, refreshMcpRuntime, installCatalogServer, addCustomServer,
-  removeMcpServer, testMcpServer, saveMcpApiKey, reloadAgentMcp,
+  removeMcpServer, testMcpServer, saveMcpApiKey, setMcpServerEnabled, reloadAgentMcp,
   startMcpOauth, pollMcpOauth, cancelMcpOauth,
   type McpServer, type McpRuntime, type McpTestResult,
 } from '../../src/lib/mcpState'
@@ -100,7 +101,8 @@ function statusOf(
  * the computer only.
  */
 function isCommandServer(srv: McpServer): boolean {
-  return srv.transport === 'stdio' || !!srv.command
+  // A url makes it a web server even when stray command/args keys ride along.
+  return !srv.url && (srv.transport === 'stdio' || !!srv.command)
 }
 
 // ── Brand-less letter tile (mockup: accentSoft square, accent ink) ──────────
@@ -463,6 +465,11 @@ export default function Connectors() {
         desktopOnly={loopbackHost && !!open && isCommandServer(open)}
         onClose={() => setOpen(null)}
         onChanged={() => { void loadMcpServers(); void loadMcpCatalog() }}
+        onToggled={(name, value) => {
+          // Keep the open snapshot (status line) in step with the switch.
+          setOpen((prev) => (prev && prev.name === name ? { ...prev, enabled: value } : prev))
+          void offerReload(tr(value ? 'connectors.alert.enabled' : 'connectors.alert.disabled', { name }))
+        }}
         onRemoved={onRemoved}
         onNeedKey={(name) => setKeyFor(name)}
       />
@@ -494,7 +501,7 @@ export default function Connectors() {
 // ── Server detail sheet ─────────────────────────────────────────────────────
 
 function ServerSheet({
-  server, runtime, desktopOnly, onClose, onChanged, onRemoved, onNeedKey,
+  server, runtime, desktopOnly, onClose, onChanged, onToggled, onRemoved, onNeedKey,
 }: {
   server: McpServer | null
   runtime?: McpRuntime
@@ -502,6 +509,7 @@ function ServerSheet({
   desktopOnly?: boolean
   onClose: () => void
   onChanged: () => void
+  onToggled: (name: string, enabled: boolean) => void | Promise<void>
   onRemoved: (name: string) => void
   onNeedKey: (name: string) => void
 }) {
@@ -511,6 +519,9 @@ function ServerSheet({
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<McpTestResult | null>(null)
   const [removing, setRemoving] = useState(false)
+  /** Enabled switch — optimistic while the PUT is in flight. */
+  const [enabled, setEnabled] = useState(false)
+  const [toggling, setToggling] = useState(false)
   /** In-app OAuth sign-in: waiting on the browser, failed, or timed out. */
   const [oauthFlow, setOauthFlow] = useState<{ phase: 'waiting' | 'error' | 'timeout'; message?: string } | null>(null)
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -542,6 +553,10 @@ function ServerSheet({
     setResult(null)
     return undefined
   }, [server?.name, stopOauthPolling])
+
+  // The switch mirrors the server snapshot it was opened with (and any
+  // refreshed one the parent swaps in after a toggle).
+  useEffect(() => { setEnabled(!!server?.enabled) }, [server?.name, server?.enabled])
 
   useEffect(
     () => () => {
@@ -599,7 +614,7 @@ function ServerSheet({
             onChanged()
           } else if (status.status === 'error') {
             stopOauthPolling()
-            setOauthFlow({ phase: 'error', message: status.error })
+            setOauthFlow({ phase: 'error', message: status.error ?? status.error_message })
           }
         })
         .catch(() => { /* transient RPC hiccup — keep polling */ })
@@ -649,6 +664,23 @@ function ServerSheet({
     }
   }
 
+  /** Config-only write (the server stays listed) — takes effect on reload. */
+  const runToggle = async (value: boolean) => {
+    if (toggling) return
+    setToggling(true)
+    setEnabled(value)
+    try {
+      await setMcpServerEnabled(server.name, value)
+      onChanged()
+      void onToggled(server.name, value)
+    } catch (err) {
+      setEnabled(!value)
+      void showAlert(tr('connectors.alert.toggleFailed'), err instanceof Error ? err.message : String(err))
+    } finally {
+      setToggling(false)
+    }
+  }
+
   const oauthMissing = server.auth === 'oauth' && server.oauth_tokens_present === false
   let testLine = ''
   if (result?.ok) {
@@ -685,6 +717,15 @@ function ServerSheet({
           </View>
 
           <ScrollView style={s.sheetScroll} contentContainerStyle={s.sheetScrollBody} keyboardShouldPersistTaps="handled">
+            <View style={[s.toggleRow, { flexDirection: dir.row }]}>
+              <Txt size={12.5} weight="600" style={s.toggleLabel}>{t('connectors.detail.enabledLabel')}</Txt>
+              <Toggle
+                value={enabled}
+                onChange={(v) => void runToggle(v)}
+                accessibilityLabel={t('connectors.detail.toggleA11y', { name: server.name })}
+              />
+            </View>
+            <Txt size={12} color={C.textFaint} style={s.hint}>{t('connectors.detail.toggleHint')}</Txt>
             {server.url ? (
               <Txt size={12.5} mono ltr color={C.textDim} numberOfLines={2}>{server.url}</Txt>
             ) : null}
@@ -1148,6 +1189,8 @@ const makeS = () => StyleSheet.create({
   hint: { lineHeight: 17 },
   oauthRow: { alignItems: 'center', gap: 8 },
   oauthMsg: { flex: 1 },
+  toggleRow: { alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  toggleLabel: { flexShrink: 1 },
   testResult: { gap: 4, paddingTop: 4 },
   sheetActions: { gap: 8, marginTop: 6 },
   actionPrimary: { flex: 1, minHeight: 36, paddingVertical: 6, paddingHorizontal: 10 },
