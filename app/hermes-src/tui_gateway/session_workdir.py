@@ -80,7 +80,7 @@ def _session_cwd(session: dict | None) -> str:
 
 
 # Sources whose launch directory is an artifact of how the app was started, not a workspace the user picked.
-_LAUNCH_CWD_NOT_A_WORKSPACE = {"desktop"}
+_LAUNCH_CWD_NOT_A_WORKSPACE = {"desktop", "mobile"}
 
 
 def _context_cwd_is_launch_artifact(session: dict | None) -> bool:

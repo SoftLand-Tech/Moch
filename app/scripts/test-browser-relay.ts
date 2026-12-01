@@ -349,6 +349,95 @@ async function main() {
   m._useBrowserRelayForTests(null)
   check('re-inject without an emitter unsubscribes', fe.listenerCount() === 0 && fe.listenerCount('mochHandoff') === 0)
 
+  // ── Post-reload target re-map: bounded retry (review regression) ────────
+  // The old single 1500ms timer could run before a slow page registered its
+  // target, leaving inactive tabs with stale/undefined ids. The driver below
+  // re-arms on load end, retries with a fake clock, and must be bounded.
+  function fakeClock() {
+    type Job = { fn: () => void; at: number; cancelled: boolean }
+    const jobs: Job[] = []
+    let now = 0
+    return {
+      schedule: (fn: () => void, ms: number) => {
+        const job: Job = { fn, at: now + ms, cancelled: false }
+        jobs.push(job)
+        return { cancel: () => { job.cancelled = true } }
+      },
+      advance: async (ms: number) => {
+        now += ms
+        jobs.filter((j) => !j.cancelled && j.at <= now).forEach((j) => {
+          j.cancelled = true
+          j.fn()
+        })
+        await tick()
+      },
+      live: () => jobs.filter((j) => !j.cancelled).length,
+    }
+  }
+
+  const clock = fakeClock()
+  const baseline = new Map<string, string | undefined>([['tA', 'OLD-A'], ['tB', 'OLD-B']])
+  const liveIds = new Map<string, string | undefined>(baseline)
+  let refreshes = 0
+  const remap = m.createTargetRemapRetry({
+    refresh: async () => { refreshes++ },
+    snapshot: () => new Map(baseline),
+    pending: (base) => [...liveIds]
+      .filter(([id, tid]) => !tid || tid === base.get(id))
+      .map(([id]) => id),
+    schedule: clock.schedule,
+    attempts: 4,
+    intervalMs: 500,
+  })
+  remap.arm()
+  await tick()
+  check('profile reload arms an immediate forced re-map', refreshes === 1 && clock.live() === 1)
+  // Slow registration: the replacement ids only appear AFTER the first retry
+  // was scheduled, and a load end must force a fresh lookup right away.
+  liveIds.set('tA', 'NEW-A')
+  liveIds.set('tB', 'NEW-B')
+  remap.loadEnd()
+  await tick()
+  check('post-reload load end re-arms the refresh immediately', refreshes === 2 && clock.live() === 0)
+  await clock.advance(2000)
+  check('retry stops once every tab has a new target', refreshes === 2 && clock.live() === 0)
+  remap.loadEnd()
+  await tick()
+  check('load end is a no-op after the sequence resolved', refreshes === 2)
+
+  const slowClock = fakeClock()
+  let slowRefreshes = 0
+  const unresolved = m.createTargetRemapRetry({
+    refresh: async () => { slowRefreshes++ },
+    snapshot: () => new Map<string, string | undefined>([['tA', 'OLD-A']]),
+    pending: () => ['tA'],
+    schedule: slowClock.schedule,
+    attempts: 3,
+    intervalMs: 100,
+  })
+  unresolved.arm()
+  await tick()
+  await slowClock.advance(100)
+  await slowClock.advance(100)
+  await slowClock.advance(100)
+  check('never-resolving remap is bounded (no retry loop)', slowRefreshes === 3 && slowClock.live() === 0)
+
+  const unmountClock = fakeClock()
+  let unmountRefreshes = 0
+  const stopped = m.createTargetRemapRetry({
+    refresh: async () => { unmountRefreshes++ },
+    snapshot: () => new Map<string, string | undefined>(),
+    pending: () => ['tA'],
+    schedule: unmountClock.schedule,
+    attempts: 5,
+    intervalMs: 100,
+  })
+  stopped.arm()
+  await tick()
+  stopped.stop()
+  await unmountClock.advance(1000)
+  check('stop cancels a pending re-map (unmount/profile change)', unmountRefreshes === 1 && unmountClock.live() === 0)
+
   console.log(`\n${pass} passed, ${fail} failed`)
   if (fail > 0) process.exit(1)
 }

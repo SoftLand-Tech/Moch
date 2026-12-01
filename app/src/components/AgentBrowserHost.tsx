@@ -34,12 +34,13 @@
  * killed renderer remounts the page (the browser.tsx renderKeys pattern),
  * which restores the DevTools page target this host exists to provide.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, StyleSheet, View } from 'react-native'
 import { useStore } from '@nanostores/react'
 import { WebView } from 'react-native-webview'
 
 import { ensureBrowserRelay, relayStatus, syncActiveUrl } from '../lib/browserRelay'
+import { browserViewportAtom, getBrowserViewport, loadBrowserViewport, viewportInjection } from '../lib/browserViewport'
 import { log } from '../lib/log'
 
 // Speed pass: about:blank registers as a page DevTools target exactly like
@@ -62,6 +63,12 @@ export function AgentBrowserHost() {
   /** Bumped to remount (recreate) the WebView after a renderer crash. */
   const [renderKey, setRenderKey] = useState(0)
   const status = useStore(relayStatus)
+  // The agent tab runs the SAME profile as the visible browser. The atom is
+  // persisted/restored here at app root, so a saved desktop profile is live
+  // before any Browser screen mounts.
+  const profileId = useStore(browserViewportAtom)
+  const profile = getBrowserViewport(profileId)
+  const viewportJs = useMemo(() => viewportInjection(profileId), [profileId])
   /**
    * Concurrency guard ONLY (BH-000091): must never latch — a failed boot has
    * to stay retryable by the AppState re-arm below.
@@ -100,6 +107,7 @@ export function AgentBrowserHost() {
   }, [])
 
   useEffect(() => {
+    void loadBrowserViewport()
     void bootRelay()
   }, [bootRelay])
 
@@ -128,6 +136,11 @@ export function AgentBrowserHost() {
     }
   }, [status, ready])
 
+  // No reload on a profile switch: this host stays on about:blank, so there
+  // is no page layout to re-emulate and no reason to churn the relay's target
+  // (its onNavigationStateChange would race the visible tab's URL sync).
+  // The native UA/injected-script setters update this same WebView in place.
+
   if (!ready) return null
 
   return (
@@ -154,7 +167,9 @@ export function AgentBrowserHost() {
         domStorageEnabled
         thirdPartyCookiesEnabled
         allowFileAccess={false}
-        userAgent="Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
+        userAgent={profile.userAgent}
+        injectedJavaScriptBeforeContentLoaded={viewportJs || undefined}
+        injectedJavaScriptBeforeContentLoadedForMainFrameOnly
       />
     </View>
   )

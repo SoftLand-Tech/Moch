@@ -74,6 +74,25 @@ export function toMs(ts?: number | null): number {
 // the drawer until a fresh fetch landed. These bumps are a LOCAL overlay:
 // order only — the server refresh stays authoritative for content.
 
+/**
+ * Slice A: the workspace module registers its server-persisted detach set
+ * here so a session.list refresh can clear stale project_id on the fresh
+ * rows too — not just on rows already held in memory. The provider stays
+ * injected (instead of a static import of lib/workspace) so plain-node
+ * suites can still load this module without RN/gateway module-scope deps.
+ */
+const NO_DETACHED_SESSIONS: ReadonlySet<string> = new Set<string>()
+let detachedSessionIdsSource: () => ReadonlySet<string> = () => NO_DETACHED_SESSIONS
+export function registerDetachedSessionIdsSource(source: () => ReadonlySet<string>): void {
+  detachedSessionIdsSource = source
+}
+// Backend/user re-scope (backendIdentity → resetSessionList) must drop the
+// previous machine's markers even while offline, before any tree fetch.
+let resetDetachedSessionIds: () => void = () => {}
+export function registerDetachedSessionIdsReset(reset: () => void): void {
+  resetDetachedSessionIds = reset
+}
+
 const LAST_ACTIVE_KEY = 'hermes.lastActiveMap.v1'
 /** Cap, mirroring storedIdMap: bounded so the blob can't grow forever. */
 const LAST_ACTIVE_CAP = 200
@@ -240,7 +259,13 @@ export function loadSessions(opts?: { force?: boolean }): Promise<SessionRow[]> 
       // Server `session.list` rows omit `cwd` and `project_id`; preserve any
       // optimistic project scope recorded locally until `projects.tree` owns it.
       const prevById = new Map(sessionRows.get().map((r) => [r.id, r]))
+      const detached = detachedSessionIdsSource()
       const merged = visible.map((r) => {
+        // A detached chat is unclassified even when the server row still
+        // carries a stale project_id. Clear only that association overlay:
+        // cwd, title and history are left exactly as fetched, and no move
+        // RPC is sent. The classifier applies the same marker first.
+        if (detached.has(r.id)) return r.project_id ? { ...r, project_id: undefined } : r
         if (r.project_id || r.cwd) return r
         const prev = prevById.get(r.id)
         if (!prev?.project_id && !prev?.cwd) return r
@@ -296,6 +321,29 @@ export function resetSessionList() {
   // Backend switch: live-session keys belong to the machine that minted
   // them — a running dot from the old gateway is noise here.
   runningStoredIds.set(new Set())
+  // Detach markers are server-scoped too: a new backend must not inherit
+  // ids detached on the old one (offline until the next tree refresh).
+  resetDetachedSessionIds()
+}
+
+/**
+ * Slice A: when projects.tree publishes a server-persisted detach marker,
+ * drop the optimistic project association a just-created chat may still
+ * carry locally. Only project_id (an association overlay) is cleared — the
+ * row, its history and its cwd are untouched, and NO move RPC is sent. The
+ * marker itself is the classifier's first rule, so this is defence in depth
+ * for any other consumer that reads row metadata directly.
+ */
+export function forgetDetachedProjectOverlays(ids: ReadonlySet<string>): void {
+  if (!ids.size) return
+  const rows = sessionRows.get()
+  let changed = false
+  const next = rows.map((r) => {
+    if (!ids.has(r.id) || !r.project_id) return r
+    changed = true
+    return { ...r, project_id: undefined }
+  })
+  if (changed) sessionRows.set(next)
 }
 
 /**

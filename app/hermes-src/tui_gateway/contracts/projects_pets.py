@@ -128,8 +128,16 @@ class ProjectsArchiveParams(ProjectIdParams):
 
 method("projects.archive", params=ProjectsArchiveParams, result=ProjectsPayload,
        doc="Archive (or with ``restore`` un-archive) a project; answers the full listing.")
-method("projects.delete", params=ProjectIdParams, result=ProjectsPayload,
-       doc="Delete a project and its folders; answers the full listing.")
+
+
+class ProjectsDeleteResult(ProjectsPayload):
+    """The refreshed listing plus the stored chats permanently removed with the project."""
+
+    deletedSessionIds: list[str] = Field(default_factory=list)
+
+
+method("projects.delete", params=ProjectIdParams, result=ProjectsDeleteResult,
+       doc="Delete a project, its folders and all chats assigned to it; answers the refreshed listing and deleted chat ids.")
 
 
 class ProjectsSetActiveParams(ProfileParams):
@@ -285,6 +293,9 @@ class ProjectsTreeResult(Result):
     projects: list[ProjectTreeNode]
     active_id: str | None = None
     scoped_session_ids: list[str] = Field(default_factory=list)
+    # Legacy detach markers from older mobile builds remain in All projects;
+    # new project deletion cascades to its chats instead.
+    detachedSessionIds: list[str] = Field(default_factory=list)
 
 
 method("projects.tree", params=ProjectsTreeParams, result=ProjectsTreeResult,
@@ -298,6 +309,7 @@ class ProjectsProjectSessionsParams(ProfileParams):
 
 class ProjectsProjectSessionsResult(Result):
     project: ProjectTreeNode | None = None
+    detachedSessionIds: list[str] = Field(default_factory=list)
 
 
 method("projects.project_sessions", params=ProjectsProjectSessionsParams, result=ProjectsProjectSessionsResult,

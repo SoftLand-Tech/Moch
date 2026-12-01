@@ -6,7 +6,7 @@
 
 Moch is an open-source Android AI workspace built with Expo 57 and React Native. Hermes runs embedded by default; OpenCode can run inside the optional Moch Linux Ubuntu guest. The standard current CI path needs no Moch account, Moch relay or remote gateway.
 
-The current development build is **1.0.53-beta.3, versionCode 58**. Stable **v1.0.0** is a legacy linked/relay-only build without the embedded runtime or OpenCode.
+The current development build is **1.0.53-beta.12, versionCode 67**. Stable **v1.0.0** is a legacy linked/relay-only build without the embedded runtime or OpenCode.
 
 The canonical product contract is in [`PRODUCT.md`](../PRODUCT.md). For the first-run walkthrough, see the [repository README](../README.md) or the [setup guide](https://moch.softland.tech/setup.html).
 

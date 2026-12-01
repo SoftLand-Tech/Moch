@@ -35,6 +35,7 @@ import { isConnected as isConnectedAtom, connectionState, retryNow, rpc } from '
 import {
   activeProjectIdAtom,
   buildSessionOwnerIndex,
+  detachedSessionIdsAtom,
   identityAtom,
   inboxNavItem,
   loadIdentity,
@@ -252,6 +253,9 @@ export function ScreenShell({
   // Membership map from projects.tree — session.list rows carry no cwd or
   // project id on the current gateway, so this is what makes the filter real.
   const projectSessionIds = useStore(projectSessionIdsAtom)
+  // Server-persisted detach markers (Slice A). Subscribed so both grouping
+  // memos recompute the moment a tree refresh publishes a new set.
+  const detachedSessionIds = useStore(detachedSessionIdsAtom)
   // Restore the persisted identity once; refresh the project tree on mount and
   // whenever the connection comes back (offline keeps the last tree).
   React.useEffect(() => {
@@ -331,7 +335,7 @@ export function ScreenShell({
     const ownerIndex = buildSessionOwnerIndex(projectSessionIds)
 
     const inProject = (r: { id?: string; project_id?: string; cwd?: string }) => {
-      const owner = projectIdForSession(r, ownerIndex)
+      const owner = projectIdForSession(r, ownerIndex, detachedSessionIds)
       if (!selected) return owner === null || owner === undefined
       return owner === selected.id
     }
@@ -396,7 +400,7 @@ export function ScreenShell({
     // Uncapped: the sidebar's own search filters this list, and server rows
     // are bounded by the session.list fetch anyway.
     return [...locals, ...fromServer]
-  }, [rows, all, busy, attention, current, pendingStored, lastActiveMap, identity, activeProjectId, projects, projectSessionIds, locale])
+  }, [rows, all, busy, attention, current, pendingStored, lastActiveMap, identity, activeProjectId, projects, projectSessionIds, detachedSessionIds, locale])
 
   // ── [12] per-project recent chats for the drawer's expandable rows ────────
   // Same `session.list` rows the `recent` memo renders, but NOT project-
@@ -414,7 +418,7 @@ export function ScreenShell({
       // Bots are not project sessions (same shared classifier as `recent`):
       // bot-profile rows and canonical Bot Chats never appear here.
       if (isBotSessionRow(r)) continue
-      const pid = projectIdForSession(r, ownerIndex)
+      const pid = projectIdForSession(r, ownerIndex, detachedSessionIds)
       if (!pid) continue // null = Home bucket, undefined = unclassified
       const title = r.title || r.preview?.slice(0, 60) || tr('sidebar.untitled')
       const chat: RecentChat = {
@@ -430,7 +434,7 @@ export function ScreenShell({
     }
     for (const pid of Object.keys(out)) out[pid].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0))
     return out
-  }, [rows, busy, attention, current, pendingStored, lastActiveMap, projectSessionIds, locale])
+  }, [rows, busy, attention, current, pendingStored, lastActiveMap, projectSessionIds, detachedSessionIds, locale])
 
   // [12] "More" under a project's mini-list: activate the project and open the
   // Chats screen, which filters its rows on the active project.
