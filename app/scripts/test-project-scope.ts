@@ -60,6 +60,20 @@ async function main() {
   check('root stays root', m.normalizeProjectPath('/') === '/')
   check('empty stays empty', m.normalizeProjectPath('   ') === '')
 
+  // ── Slice A: server detach marker (pure, shared by drawer + list) ──────
+  const detached = new Set(['srv_detached'])
+  check('detached id is recognized', m.isDetachedSession('srv_detached', detached) === true)
+  check('other id is not detached', m.isDetachedSession('srv_fresh', detached) === false)
+  check('empty/blank id is never detached', m.isDetachedSession('', detached) === false && m.isDetachedSession(undefined, detached) === false)
+  check('no marker set = nothing detached', m.isDetachedSession('srv_detached', undefined) === false && m.isDetachedSession('srv_detached', new Set()) === false)
+
+  // OpenCode grouping: oc_* ids must be resolved to their srv_* handle first.
+  const ocRows = [{ id: 'p-oc', path: '/workspace/detached' }]
+  check('oc id is not itself a detach marker', m.isDetachedSession('oc_detached', detached) === false)
+  check('detached OC chat stays unclassified even when cwd matches', m.projectIdForOcSession('srv_detached', ocRows, '/workspace/detached/src', detached) === undefined)
+  check('mapped non-detached OC chat classifies by cwd', m.projectIdForOcSession('srv_fresh', ocRows, '/workspace/detached/src', detached) === 'p-oc')
+  check('unmapped OC chat is unclassified (never guessed by cwd)', m.projectIdForOcSession(null, ocRows, '/workspace/detached', detached) === undefined && m.projectIdForOcSession(undefined, ocRows, '/workspace/detached', detached) === undefined)
+
   console.log(`\n${pass}/${pass + fail} passed, ${fail} failed`)
   if (fail) process.exit(1)
 }

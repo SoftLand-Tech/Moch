@@ -22,7 +22,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { log } from './log'
 import { rpc } from './gateway'
 import { tr } from './strings'
-import { pickProjectCwd } from './projectScope'
+import { isDetachedSession, pickProjectCwd } from './projectScope'
+import { forgetDetachedProjectOverlays, registerDetachedSessionIdsReset, registerDetachedSessionIdsSource } from './sessionList'
 
 // ── Identity ────────────────────────────────────────────────────────────────
 
@@ -88,6 +89,12 @@ interface ProjectTreeNode {
 interface ProjectsTreeResult {
   projects?: ProjectTreeNode[]
   active_id?: string | null
+  /**
+   * Legacy server-persisted detach ids from older app versions. Both
+   * projects.tree and projects.project_sessions carry this top-level field;
+   * current project deletion removes chats instead of adding markers.
+   */
+  detachedSessionIds?: unknown
 }
 
 export const projectsAtom = atom<ProjectRow[]>([])
@@ -101,6 +108,65 @@ export const activeProjectIdAtom = atom<string | null>(null)
  * fall back to "don't hide anything".
  */
 export const projectSessionIdsAtom = atom<Record<string, string[]>>({})
+/**
+ * Legacy server-persisted chats explicitly detached from a deleted project. These
+ * are unclassified (Personal / All-projects) NO MATTER what stale row
+ * metadata, owner-index entries or cwd spellings still claim them. Only the
+ * server's next tree response — e.g. after an explicit workspace move clears
+ * the marker — can remove an id from this set.
+ */
+const NO_DETACHED_IDS: ReadonlySet<string> = new Set<string>()
+export const detachedSessionIdsAtom = atom<ReadonlySet<string>>(NO_DETACHED_IDS)
+// One source of truth for the session-list loader's stale-overlay cleanup
+// and for backend re-scope resets (sessionList.resetSessionList).
+registerDetachedSessionIdsSource(() => detachedSessionIdsAtom.get())
+registerDetachedSessionIdsReset(() => detachedSessionIdsAtom.set(NO_DETACHED_IDS))
+
+let deletedSessionCleanup: (ids: string[]) => Promise<boolean | void> = async (ids) => {
+  const [{ forgetStoredSessions }, { forgetChatMarks }] = await Promise.all([
+    import('./chat'),
+    import('./chatListState'),
+  ])
+  const activeDeleted = await forgetStoredSessions(ids)
+  for (const sid of ids) forgetChatMarks(sid)
+  return activeDeleted
+}
+
+/** Test seam for the gateway-backed project deletion side effects. */
+export function _useDeletedSessionCleanupForTests(cleanup: ((ids: string[]) => Promise<boolean | void>) | null): void {
+  deletedSessionCleanup = cleanup ?? (async (ids) => {
+    const [{ forgetStoredSessions }, { forgetChatMarks }] = await Promise.all([
+      import('./chat'),
+      import('./chatListState'),
+    ])
+    const activeDeleted = await forgetStoredSessions(ids)
+    for (const sid of ids) forgetChatMarks(sid)
+    return activeDeleted
+  })
+}
+
+/**
+ * Normalize the shared Slice-A field from either projects.tree or
+ * projects.project_sessions. Missing/malformed means "no markers" — an
+ * older gateway cannot invent detachments.
+ */
+export function readDetachedSessionIds(result: { detachedSessionIds?: unknown } | null | undefined): ReadonlySet<string> {
+  const raw = result?.detachedSessionIds
+  if (!Array.isArray(raw)) return NO_DETACHED_IDS
+  const out = new Set<string>()
+  for (const id of raw) {
+    if (typeof id === 'string' && id.trim()) out.add(id.trim())
+  }
+  return out
+}
+
+/** Consume a server tree response: publish the markers and drop stale local
+ *  association overlays for those chats (never their history or their cwd). */
+function applyDetachedSessionIds(ids: ReadonlySet<string>): void {
+  detachedSessionIdsAtom.set(ids)
+  forgetDetachedProjectOverlays(ids)
+}
+
 /** Non-null only when a fetch failed and nothing is cached to fall back to. */
 export const projectsErrorAtom = atom<string | null>(null)
 export const projectsLoadingAtom = atom(false)
@@ -162,6 +228,10 @@ export function refreshProjects(opts?: { force?: boolean }): Promise<void> {
       }
       projectsAtom.set(rows)
       projectSessionIdsAtom.set(ids)
+      // Detachments are authoritative and beat every other association rule.
+      // Consuming them here also clears optimistic project_id overlays that a
+      // just-created chat may still carry after its project was deleted.
+      applyDetachedSessionIds(readDetachedSessionIds(res))
       // Do not clobber a newer local selection/create made while the RPC was in flight.
       if (genAtStart === activeIdGen) {
         if (res?.active_id !== undefined) {
@@ -275,9 +345,14 @@ export function buildSessionOwnerIndex(ids: Record<string, string[]>): Map<strin
 export function projectIdForSession(
   row: { id?: string; cwd?: string; project_id?: string },
   ownerIndex?: Map<string, string>,
+  detached?: ReadonlySet<string>,
 ): string | null | undefined {
-  if (row.project_id) return row.project_id
   const id = typeof row.id === 'string' ? row.id : ''
+  // Slice A first: an explicitly detached chat is unclassified even when a
+  // stale optimistic project_id, the server's owner index or a cwd prefix
+  // still claims it. null = the explicit no-project (Personal/All) bucket.
+  if (isDetachedSession(id, detached ?? detachedSessionIdsAtom.get())) return null
+  if (row.project_id) return row.project_id
   if (id) {
     const index = ownerIndex ?? buildSessionOwnerIndex(projectSessionIdsAtom.get())
     const pid = index.get(id)
@@ -370,8 +445,31 @@ export async function archiveProject(id: string, restore = false): Promise<void>
 }
 
 export async function deleteProject(id: string): Promise<void> {
+  const res = await rpc<{ deletedSessionIds?: unknown }>('projects.delete', { id })
+  const deletedIds = Array.isArray(res?.deletedSessionIds)
+    ? res.deletedSessionIds.filter((sid): sid is string => typeof sid === 'string')
+    : []
+  let activeWasDeleted = false
+  if (deletedIds.length) {
+    // Keep the module graph acyclic at startup (chat imports workspace), but
+    // purge local transcripts/drafts before replacing a deleted active chat.
+    try {
+      activeWasDeleted = (await deletedSessionCleanup(deletedIds)) === true
+    } catch (err) {
+      log('warn', 'projects', `local chat cleanup after project delete failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  // Only clear selection after the destructive RPC succeeded. Otherwise a
+  // failed delete would silently switch the user's current project.
   if (activeProjectIdAtom.get() === id) await setActiveProject(null)
-  await rpc('projects.delete', { id })
+  if (activeWasDeleted) {
+    try {
+      const { newChat } = await import('./chat')
+      await newChat()
+    } catch (err) {
+      log('warn', 'projects', `could not open a Home draft after project delete: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
   await refreshProjects({ force: true })
 }
 

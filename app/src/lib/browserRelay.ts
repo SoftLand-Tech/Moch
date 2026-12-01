@@ -527,3 +527,114 @@ export async function refreshTabTargetIds(force = false): Promise<void> {
   })
   return refreshInFlight
 }
+
+// ── Post-reload target re-registration (browser viewport pass) ─────────────
+//
+// A profile switch reloads the existing WebViews in place. Their DevTools
+// targets normally survive, but a slow page/target registration can outlive a
+// single 1500ms timer — leaving inactive tabs with stale or undefined ids.
+// This driver re-arms a forced refresh on every post-reload load end and
+// retries a BOUNDED number of times until every tab has a NEW target id.
+// Timers are injected so node tests can drive the sequence with a fake clock.
+
+/** Cancelable timer handle — mirrors setTimeout/clearTimeout; injectable. */
+export type CancelableTimer = { cancel(): void }
+
+export interface TargetRemapRetryOptions {
+  /** Force a fresh tab⇔target re-map (refreshTabTargetIds(true)). */
+  refresh: () => Promise<void>
+  /** Target-id snapshot taken at arm() — ids from BEFORE the reload. */
+  snapshot: () => Map<string, string | undefined>
+  /** Tab ids still unresolved: no id yet, or still holding the pre-reload id. */
+  pending: (baseline: Map<string, string | undefined>) => string[]
+  /** Injectable timer, so tests can advance a fake clock. */
+  schedule: (fn: () => void, delayMs: number) => CancelableTimer
+  /** Total refresh attempts per arm (default 8). */
+  attempts?: number
+  /** Delay between attempts (default 500ms). */
+  intervalMs?: number
+}
+
+export interface TargetRemapRetry {
+  /** Start a fresh bounded sequence; snapshot the current target ids first. */
+  arm(): void
+  /** A WebView finished loading after arm(): refresh now, not at a magic timeout. */
+  loadEnd(): void
+  /** Cancel any pending retry (unmount / all tabs resolved). */
+  stop(): void
+}
+
+/**
+ * Bounded re-map driver. One arm = at most `attempts` forced refreshes; a
+ * load end re-arms the CURRENT sequence (it never resets the budget), so a
+ * slow target registration is picked up without an unbounded retry loop or
+ * a WebView remount. Superseded generations are ignored, so overlapping load
+ * ends across tabs cannot duplicate publishes or resurrect stale allowlists.
+ */
+export function createTargetRemapRetry(opts: TargetRemapRetryOptions): TargetRemapRetry {
+  const rawAttempts = opts.attempts ?? 8
+  const attempts = Number.isFinite(rawAttempts) ? Math.max(1, Math.floor(rawAttempts)) : 8
+  const rawInterval = opts.intervalMs ?? 500
+  const intervalMs = Number.isFinite(rawInterval) ? Math.max(0, rawInterval) : 500
+  let generation = 0
+  let timer: CancelableTimer | null = null
+  let active = false
+  let used = 0
+  let baseline = new Map<string, string | undefined>()
+
+  const clearTimer = () => {
+    if (timer) {
+      timer.cancel()
+      timer = null
+    }
+  }
+
+  const run = async (gen: number) => {
+    if (gen !== generation || !active) return
+    if (used >= attempts) {
+      active = false
+      clearTimer()
+      return
+    }
+    used++
+    try {
+      await opts.refresh()
+    } catch {
+      // Best-effort like every other relay touch — never reject into a UI handler.
+    }
+    if (gen !== generation || !active) return
+    if (opts.pending(baseline).length === 0) {
+      active = false
+      clearTimer()
+      return
+    }
+    clearTimer()
+    const genAtSchedule = gen
+    timer = opts.schedule(() => {
+      timer = null
+      void run(genAtSchedule)
+    }, intervalMs)
+  }
+
+  return {
+    arm() {
+      generation++
+      clearTimer()
+      baseline = opts.snapshot()
+      used = 0
+      active = true
+      void run(generation)
+    },
+    loadEnd() {
+      if (!active) return
+      generation++
+      clearTimer()
+      void run(generation)
+    },
+    stop() {
+      generation++
+      active = false
+      clearTimer()
+    },
+  }
+}

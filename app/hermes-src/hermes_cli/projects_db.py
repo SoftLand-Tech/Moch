@@ -56,6 +56,14 @@ CREATE TABLE IF NOT EXISTS project_meta (
     value  TEXT
 );
 
+-- Chats explicitly detached by project deletion. A marker survives the project row
+-- (and a later project recreated at the same path): only an explicit move/reassignment
+-- or deletion of the chat itself clears it. Chat rows / cwd are never rewritten.
+CREATE TABLE IF NOT EXISTS detached_sessions (
+    session_id  TEXT PRIMARY KEY,
+    detached_at INTEGER NOT NULL
+);
+
 -- Git repos found by scanning the filesystem (desktop "repo-first" discovery).
 -- Cached here so the overview is instant after the first scan instead of
 -- re-walking the disk every time the Projects view opens.
@@ -370,6 +378,79 @@ def restore_project(conn: sqlite3.Connection, project_id: str) -> bool:
 def delete_project(conn: sqlite3.Connection, project_id: str) -> bool:
     """Hard-delete a project and its folders (cascade)."""
     return _execute_rowcount(conn, "DELETE FROM projects WHERE id = ?", (project_id,)) > 0
+
+
+# --- Chats detached by project deletion ---------------------------------------
+
+def _detached_id_list(session_ids: Iterable[str]) -> List[str]:
+    """Normalized, deduplicated, deterministic id list (SQL placeholders stay bounded)."""
+    return sorted({sid for sid in (str(s or "").strip() for s in session_ids) if sid})
+
+
+def mark_detached_sessions(conn: sqlite3.Connection, session_ids: Iterable[str]) -> int:
+    """Persist detach markers; re-marking keeps the original timestamp (idempotent).
+
+    Returns the number of rows ACTUALLY inserted, not the size of the input list.
+    """
+    ids = _detached_id_list(session_ids)
+    if not ids:
+        return 0
+    now = _now()
+    with write_txn(conn):
+        cur = conn.executemany(
+            "INSERT OR IGNORE INTO detached_sessions (session_id, detached_at) VALUES (?, ?)",
+            [(sid, now) for sid in ids],
+        )
+    return max(0, int(cur.rowcount))
+
+
+def list_detached_session_ids(conn: sqlite3.Connection) -> List[str]:
+    """Every chat explicitly detached from a deleted project, oldest marker first."""
+    return [row["session_id"] for row in conn.execute(
+        "SELECT session_id FROM detached_sessions ORDER BY detached_at ASC, session_id ASC"
+    ).fetchall()]
+
+
+def clear_detached_sessions(conn: sqlite3.Connection, session_ids: Iterable[str]) -> int:
+    """Forget markers for chats explicitly reassigned/moved or deleted. Returns rows removed."""
+    ids = _detached_id_list(session_ids)
+    if not ids:
+        return 0
+    removed = 0
+    with write_txn(conn):
+        for start in range(0, len(ids), 500):  # stay under SQLite's variable limit
+            chunk = ids[start:start + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            removed += conn.execute(
+                f"DELETE FROM detached_sessions WHERE session_id IN ({placeholders})", chunk
+            ).rowcount
+    return removed
+
+
+def delete_project_detaching_sessions(
+    conn: sqlite3.Connection, project_id: str, session_ids: Iterable[str]
+) -> bool:
+    """Atomic form of ``mark_detached_sessions`` + ``delete_project``.
+
+    The caller snapshots the project's current session ids from the sidebar tree BEFORE
+    calling this; both writes land in one transaction so a crash cannot leave the chats
+    unmarked after the project (and its folders) are gone. Markers are written only when
+    the DELETE actually removed a project row (no orphan markers for stale ids).
+    """
+    ids = _detached_id_list(session_ids)
+    now = _now()
+    with write_txn(conn):
+        # Delete FIRST: a stale/unknown id must never leave orphan markers behind.
+        # Both statements share the transaction, so the detach + delete are atomic.
+        cur = conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+        if cur.rowcount <= 0:
+            return False
+        if ids:
+            conn.executemany(
+                "INSERT OR IGNORE INTO detached_sessions (session_id, detached_at) VALUES (?, ?)",
+                [(sid, now) for sid in ids],
+            )
+    return True
 
 
 # --- Active-project pointer + discovery policy (project_meta KV) --------------

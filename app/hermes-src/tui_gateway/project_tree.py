@@ -361,6 +361,12 @@ def _auto_buckets(
     by_auto_root: dict[str, dict] = {}
     homeless: list[dict] = []
     for session in unowned:
+        # No persisted cwd means no user-selected folder. Do not let a stale
+        # repo-root hint or launch-time default invent an auto-project for a
+        # Home chat; Home is the explicit unfiled bucket.
+        if not _field(session, "cwd"):
+            homeless.append(session)
+            continue
         root = _session_repo_root(session, resolve)
         if root:
             # Stricter repo policy for real git roots; a root gone from disk is stale and
@@ -398,22 +404,35 @@ def build_tree(
     projects: list[dict], sessions: list[dict], discovered_repos: list[dict],
     resolve: Optional[Resolve] = None, *, preview_limit: int = 3, hydrate: bool = False,
     is_junk_root: Optional[Callable[[str], bool]] = None,
-    is_junk_cwd: Optional[Callable[[str], bool]] = None, exists: Optional[Exists] = None) -> dict:
-    """Build the authoritative project tree -> ``{"projects", "scoped_session_ids"}``.
+    is_junk_cwd: Optional[Callable[[str], bool]] = None, exists: Optional[Exists] = None,
+    detached_session_ids: Optional[set[str]] = None) -> dict:
+    """Build the authoritative project tree.
 
-    ``is_junk_root`` flags git roots that must never become an AUTO project; ``is_junk_cwd``
-    is the narrower non-git policy (explicit projects are honored regardless); ``exists``
-    keeps a DELETED workspace from becoming a phantom AUTO project (omit on remote backends).
-    ``hydrate`` False empties lane ``sessions`` but keeps counts + ``previewSessions``.
+    Returns ``{"projects", "scoped_session_ids", "detached_session_ids"}``. ``is_junk_root``
+    flags git roots that must never become an AUTO project; ``is_junk_cwd`` is the narrower
+    non-git policy (explicit projects are honored regardless); ``exists`` keeps a DELETED
+    workspace from becoming a phantom AUTO project (omit on remote backends). ``hydrate``
+    False empties lane ``sessions`` but keeps counts + ``previewSessions``.
+
+    ``detached_session_ids`` are legacy markers written by older clients. They go straight to
+    Home / All-projects and are never re-claimed by path/cwd/repo-root matching. Current
+    project deletion removes the chats rather than writing new detach markers.
     """
     active_projects = [p for p in projects if not p.get("archived")]
     _junk = is_junk_root or (lambda _root: False)
     _junk_cwd = is_junk_cwd or (lambda _cwd: False)
     _exists = exists or (lambda _path: True)
+    detached = detached_session_ids or frozenset()
     folder_index = _FolderIndex(active_projects)
     by_project: dict[str, list[dict]] = {}  # explicit project id -> owned rows
     unowned: list[dict] = []
+    detached_rows: list[dict] = []
     for session in sessions:
+        if str(session.get("id") or "") in detached:
+            # Explicit detach outranks every folder/repo heuristic (including AUTO buckets).
+            # The chat row and its cwd stay untouched; only its ownership is permanent.
+            detached_rows.append(session)
+            continue
         owner = _project_for_session(session, folder_index, resolve)
         (by_project.setdefault(owner["id"], []) if owner else unowned).append(session)
 
@@ -440,6 +459,8 @@ def build_tree(
 
     # Tier 2: auto projects from leftover sessions.
     by_auto_root, homeless = _auto_buckets(unowned, resolve, _junk, _junk_cwd, _exists)
+    # Detached chats bypass ALL path matching (explicit, auto and discovered): Home only.
+    homeless.extend(detached_rows)
     seen: set[str] = set()
     for bucket in by_auto_root.values():
         auto_root, auto_sessions = bucket["root"], bucket["sessions"]
@@ -482,4 +503,5 @@ def build_tree(
         _scope(homeless)
         result.insert(0, _home_project(homeless, hydrate, _previews(homeless)))
 
-    return {"projects": result, "scoped_session_ids": scoped_ids}
+    return {"projects": result, "scoped_session_ids": scoped_ids,
+            "detached_session_ids": sorted(detached)}

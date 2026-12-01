@@ -161,7 +161,7 @@ export const legacyExtra: { zh: Record<string, string>; fr: Record<string, strin
     'project.folder.hint': '留空可创建空项目，或粘贴一个文件夹路径以管理其对话。',
     'project.create': '创建',
     'project.delete.title': '删除此项目？',
-    'project.delete.body': '“{name}”将被删除。其对话会保留 —— 并移至“全部项目”。',
+    'project.delete.body': '删除“{name}”也会永久删除其中的对话和历史记录。此操作无法撤销。',
     'project.error.nameRequired': '请为项目命名',
     'project.error.load': '无法加载项目',
     'project.error.select': '无法选择该项目',
@@ -361,7 +361,7 @@ export const legacyExtra: { zh: Record<string, string>; fr: Record<string, strin
     'project.create': 'Créer',
     'project.delete.title': 'Supprimer ce projet ?',
     'project.delete.body':
-      '« {name} » est supprimé. Ses discussions restent — elles passent dans Tous les projets.',
+      'La suppression de « {name} » supprimera aussi définitivement ses discussions et leur historique. Cette action est irréversible.',
     'project.error.nameRequired': 'Donnez un nom au projet',
     'project.error.load': 'Impossible de charger les projets',
     'project.error.select': 'Impossible de sélectionner le projet',

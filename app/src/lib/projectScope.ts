@@ -15,6 +15,19 @@ export interface ProjectPathRow {
   isNoProject?: boolean
 }
 
+/**
+ * Slice A's server-persisted detach marker. A detached chat is unclassified
+ * for every project surface BEFORE row.project_id, the owner index or any
+ * cwd/path-prefix fallback is consulted. Pure so the drawer and the
+ * session-list store use the one rule without importing each other.
+ */
+export function isDetachedSession(
+  id: string | null | undefined,
+  detached: ReadonlySet<string> | undefined,
+): boolean {
+  return typeof id === 'string' && !!id && !!detached?.has(id)
+}
+
 /** Normalize a folder path for comparison (slashes, trailing slash). */
 export function normalizeProjectPath(raw: string | null | undefined): string {
   if (typeof raw !== 'string') return ''
@@ -76,6 +89,23 @@ export function pickProjectCwd(
   if (!row || row.isNoProject) return undefined
   const path = normalizeProjectPath(row.path)
   return path || undefined
+}
+
+/**
+ * OpenCode drawer rows carry an `oc_*` server id; the detach markers belong
+ * to the Hermes stored id (`srv_*`) recorded by ocRememberSession. Resolve
+ * that mapping BEFORE classifying, and never let cwd re-claim a detached
+ * chat. Without a mapping there is no safe way to tell whether the chat was
+ * detached, so the honest answer is unclassified (do not guess by cwd).
+ */
+export function projectIdForOcSession(
+  storedId: string | null | undefined,
+  rows: readonly ProjectPathRow[],
+  cwd: string | null | undefined,
+  detached: ReadonlySet<string> | undefined,
+): string | undefined {
+  if (!storedId || isDetachedSession(storedId, detached)) return undefined
+  return projectIdForCwd(rows, cwd)
 }
 
 /**
