@@ -1115,19 +1115,6 @@ const CREATE_COLS = 120
  *  re-home or reset so the first prompt still opens inside the chosen project. */
 const unusedDraftStoredIds = new Set<string>()
 
-/** cwd override when the active connection is the on-phone embedded gateway. */
-async function embeddedSessionCwd(): Promise<{ cwd?: string }> {
-  try {
-    const gw = await getEmbeddedGateway()
-    const host = connConfig.get()?.host ?? ''
-    const isLocal = host.startsWith('127.0.0.1') || host.startsWith('localhost')
-    if (!gw?.running || !gw.workspace || !isLocal) return {}
-    return { cwd: gw.workspace }
-  } catch {
-    return {}
-  }
-}
-
 /** session.create with an embedded-only retry: an intermittent in-process
  * dispatch race can leave the first call unanswered (hermes 0.21.3
  * embedded; see embedded/MILESTONE-5.md). The abandoned attempt stays a
@@ -1160,8 +1147,9 @@ export async function createSession(
   // registry (`session.create { profile, title: 'Bot Chat', hidden: true }`).
   // New chats therefore belong to the launch profile, always.
   // UI-2: a chat belongs to a project by its `cwd` (session.create has no
-  // project field). The drawer's selected project wins; Personal falls
-  // through to the runtime workspace below.
+  // project field). Only an explicitly selected project supplies one. Home
+  // deliberately omits cwd so it stays unfiled instead of being claimed by
+  // the embedded runtime's workspace root.
   // Re-read projects.tree once when the selected row has no folder: the
   // embedded gateway heals phantom/stale/external project paths there.
   const projectCwd = await ensureActiveProjectCwd()
@@ -1171,16 +1159,15 @@ export async function createSession(
       text: `Project ${selected?.name ?? activeProjectIdAtom.get()} has no usable workspace folder. This chat will open in the workspace; open the drawer to refresh and repair the project.`,
     })
   }
-  const embedded = await embeddedSessionCwd()
   const res = await createSessionRpc<{ session_id?: string; stored_session_id?: string; messages?: Array<Record<string, unknown>>; info?: { model?: string; provider?: string; reasoning_effort?: string } }>(
     // A create-time title is MANUAL authority server-side: it is applied at
     // the end of turn 1, clobbering the auto-title and permanently blocking
     // its upgrades. Only send one when the caller explicitly has a name;
     // "New chat" stays a client-side placeholder.
-    // Embedded runtime: root the session in the on-phone workspace
-    // (files/Moch/workspace) so file tools operate there (M5). Remote
-    // machines keep their own cwd semantics.
-    { ...(title ? { title } : {}), cols: CREATE_COLS, source: 'mobile', ...(projectCwd ? { cwd: projectCwd } : embedded) },
+    // The gateway still gives the live agent its runtime-default cwd for file
+    // tools, but omitting cwd here keeps the stored chat in Home. A selected
+    // project is the only source of a persisted folder association.
+    { ...(title ? { title } : {}), cols: CREATE_COLS, source: 'mobile', ...(projectCwd ? { cwd: projectCwd } : {}) },
   )
   const id = res?.session_id
   if (!id) throw new Error('session.create returned no id')
@@ -2022,6 +2009,60 @@ export async function forgetSession(liveId: string) {
     /* best effort */
   }
   if (activeSession.get() === liveId) activeSession.set(null)
+}
+
+/** Forget every local cache for chats the gateway cascaded with a project. */
+export async function forgetStoredSessions(storedIds: readonly string[]): Promise<boolean> {
+  const ids = new Set(storedIds.filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim()))
+  if (!ids.size) return false
+  if (!storedIdMapLoaded) await loadStoredIdMap()
+
+  const liveEntries = Object.entries(sessionsById.get()).filter(([, session]) => ids.has(session.storedId))
+  const activeWasDeleted = liveEntries.some(([liveId]) => activeSession.get() === liveId)
+  const liveStoredIds = new Set(liveEntries.map(([, session]) => session.storedId))
+  for (const [liveId] of liveEntries) {
+    try {
+      await forgetSession(liveId)
+    } catch (err) {
+      log('warn', 'chat', `local cleanup failed for deleted chat ${liveId}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  let serverOnlyChanged = false
+  for (const id of ids) {
+    if (serverOnlyStoredIds.delete(id) || serverOnlyProfiles.has(id)) serverOnlyChanged = true
+    serverOnlyProfiles.delete(id)
+    unusedDraftStoredIds.delete(id)
+    clearAttention(id)
+    clearDraft(id)
+    clearSendQueue(id)
+    setSessionLoading(id, false)
+    if (!liveStoredIds.has(id)) {
+      try {
+        await dropCachedTranscript(id)
+      } catch {
+        /* server history is deleted; cache cleanup is best-effort */
+      }
+    }
+  }
+  if (serverOnlyChanged) persistServerOnlyProfiles()
+
+  let storedMapChanged = false
+  for (const [liveId, storedId] of Object.entries(storedIdMap)) {
+    if (!ids.has(storedId)) continue
+    delete storedIdMap[liveId]
+    storedMapChanged = true
+  }
+  if (storedMapChanged) {
+    try {
+      await AsyncStorage.setItem(STORED_ID_MAP_KEY, JSON.stringify(storedIdMap))
+    } catch {
+      /* best effort */
+    }
+  }
+
+  sessionRows.set(sessionRows.get().filter((row) => !ids.has(row.id)))
+  return activeWasDeleted
 }
 
 /**
@@ -4133,9 +4174,33 @@ activeProjectIdAtom.listen((nextPid) => {
           }
         }
       }
-      const cwd = (await ensureActiveProjectCwd()) ?? (await embeddedSessionCwd()).cwd
-      if (cwd && !isPseudoStoredId(stored)) {
-        await rpc('session.workspace.move', { session_key: stored, cwd }).catch(() => {})
+      const cwd = await ensureActiveProjectCwd()
+      if (!cwd) {
+        // Home has no folder association. Do not silently move a draft into
+        // the embedded workspace root (which the tree would classify as a
+        // Workspace project); discard this empty draft and mint an unfiled
+        // one instead.
+        if (activeProjectIdAtom.get() === null && activeSession.get() === curSessionId) {
+          const discardDraft = async () => {
+            try {
+              await rpc('session.close', { session_id: curSessionId })
+            } catch {
+              // A not-yet-built or already-closed draft has no durable row.
+            }
+            await forgetSession(curSessionId)
+            await newChat()
+          }
+          void discardDraft().catch(() => {})
+        }
+        return
+      }
+      if (!isPseudoStoredId(stored)) {
+        // An explicit server-side move clears its detach marker. Re-read the
+        // tree on success so the chat is grouped normally right away; a
+        // failed move (offline) must not refresh a stale tree.
+        await rpc('session.workspace.move', { session_key: stored, cwd })
+          .then(() => refreshProjects({ force: true }))
+          .catch(() => {})
       }
     } catch {
       // If moving the unused draft fails, drop back to a clean provisional chat

@@ -247,8 +247,99 @@ def _(rid, params, pdb, conn) -> dict:
 
 @_projects_method("projects.delete")
 def _(rid, params, pdb, conn) -> dict:
-    pdb.delete_project(conn, _require_project(pdb, conn, params).id)
-    return _ok(rid, _projects_payload(conn))
+    project = _require_project(pdb, conn, params)
+    # Snapshot the chats BEFORE the project (and its folders) disappear. Project deletion
+    # means deleting those chats and their histories too; the Home bucket is not a recycle bin.
+    # FAIL CLOSED: an empty/incomplete snapshot must never be mistaken for a project
+    # with no chats.
+    session_ids: list[str] | None = None
+    deleted_session_ids: list[str] = []
+    try:
+        with _profile_db(params, writer=True) as db:
+            if db is None:
+                return _err(rid, 5036, "session store unavailable; project not deleted")
+            tree, _active = _build_project_tree(
+                db, preview_limit=0, hydrate=False, session_limit=None,  # every chat, not the tree display cap
+                include_discovered=False,
+                # Archived projects are hidden from the normal tree, but deleting one
+                # must still delete the chats it owns. Group it as active in-memory.
+                force_project=project.to_dict() if project.archived else None)
+            node = next((p for p in tree["projects"] if p["id"] == project.id), None)
+            session_ids = list(node.get("sessionIds") or []) if node else []
+            deleted_session_ids = db.get_sessions_delete_targets(session_ids)
+    except Exception as e:
+        return _err(rid, 5061, f"could not snapshot project chats; project not deleted: {e}")
+
+    # A project's empty or active drafts may still have live runtime handles. Close only
+    # handles whose stored keys are in this project's snapshot, using the same lifecycle
+    # path as session.close before removing their durable rows.
+    live_ids: list[str] = []
+    delete_set = set(deleted_session_ids)
+    with _session_resume_lock:
+        with _sessions_lock:
+            live_ids = [
+                sid for sid, session in _sessions.items()
+                if str(session.get("session_key") or "") in delete_set
+            ]
+        popped_sessions = []
+        for sid in live_ids:
+            if (session := _pop_session_by_id(sid)) is not None:
+                popped_sessions.append(session)
+    for session in popped_sessions:
+        _teardown_popped_session(session, end_reason="tui_close")
+
+    # The session DB owns messages, delegates, FTS rows and transcript files. Delete them
+    # before the project row; if a storage failure occurs, keep the project instead of
+    # silently moving its chats to Home. The DB bulk method is transactional.
+    deleted_session_ids = sorted(set(deleted_session_ids))
+    try:
+        with _profile_db(params, writer=True) as db:
+            if db is None:
+                return _err(rid, 5036, "session store unavailable; project not deleted")
+            from pathlib import Path
+            from hermes_constants import get_hermes_home
+
+            profile_home = _profile_home((params.get("profile") or "").strip() or None)
+            home = Path(profile_home) if profile_home is not None else get_hermes_home()
+            if deleted_session_ids:
+                db.delete_sessions(deleted_session_ids, sessions_dir=home / "sessions")
+    except Exception as e:
+        return _err(rid, 5036, f"could not delete project chats; project not deleted: {e}")
+
+    # Historical detach markers are obsolete once their stored rows are deleted.
+    if deleted_session_ids:
+        pdb.clear_detached_sessions(conn, deleted_session_ids)
+    if not pdb.delete_project(conn, project.id):
+        return _err(rid, _E_NO_PROJECT, "project no longer exists")
+    if pdb.get_active_id(conn) == project.id:
+        pdb.set_active(conn, None)
+    result = _projects_payload(conn)
+    result["deletedSessionIds"] = deleted_session_ids
+    return _ok(rid, result)
+
+
+def _clear_detached_session_marker(session_id: str, profile_home=None) -> bool:
+    """Forget an explicit detach when a chat is reassigned/moved or deleted.
+
+    Only an explicit session.workspace.move (or a session deletion) does this;
+    creating another project at the old path never touches the marker. The marker
+    lives in the profile projects.db, so bind the same profile scope as the route.
+    Cleanup is best-effort: it logs and returns False instead of raising, so it can
+    never turn an already-applied move/delete into an RPC failure.
+    """
+    sid = str(session_id or "").strip()
+    if not sid:
+        return True
+    try:
+        from hermes_cli import projects_db as pdb
+        home = str(profile_home) if profile_home is not None else None
+        with _session_profile_runtime_scope({"profile_home": home}):
+            with pdb.connect_closing() as conn:
+                pdb.clear_detached_sessions(conn, [sid])
+        return True
+    except Exception as exc:
+        logger.warning("failed to clear detach marker for %s: %s", sid, exc)
+        return False
 
 
 @_projects_method("projects.set_active")
@@ -276,10 +367,30 @@ def _non_workspace_dirs() -> set[str]:
     return {os.path.normcase(os.path.realpath(path)) for path in candidates if path}
 
 
+def _is_embedded_workspace_root(path: str) -> bool:
+    """The app's default workspace root is Home, not an auto-project.
+
+    Only the exact bind root is excluded. Real subfolders under it remain
+    eligible projects; guest ``/workspace`` and host spellings compare equal.
+    """
+    ws = _embedded_workspace()
+    if not ws or not path:
+        return False
+    try:
+        from .embedded_paths import guest_workspace_host_path
+
+        mapped = guest_workspace_host_path(path) or path
+        target_real = os.path.normcase(os.path.realpath(os.path.abspath(os.path.expanduser(str(mapped)))))
+        workspace_real = os.path.normcase(os.path.realpath(os.path.abspath(os.path.expanduser(ws))))
+        return target_real == workspace_real
+    except (OSError, ValueError):
+        return False
+
+
 def _is_repo_junk(root: str) -> bool:
     """A git root never auto-surfaced as a project: a non-workspace dir or anything under
     HERMES_HOME. User-created projects pointing there are still honored."""
-    if not root:
+    if not root or _is_embedded_workspace_root(root):
         return True
     from hermes_constants import get_hermes_home
     real = os.path.realpath(root)
@@ -298,7 +409,7 @@ def _is_session_cwd_junk(cwd: str) -> bool:
     from hermes_constants import get_hermes_home
     real = os.path.normcase(os.path.realpath(cwd))
     hermes_home = os.path.normcase(os.path.realpath(str(get_hermes_home())))
-    return real in _non_workspace_dirs() or real == hermes_home
+    return real in _non_workspace_dirs() or real == hermes_home or _is_embedded_workspace_root(cwd)
 
 
 def _repo_discovery_policy(raw: dict | None = None) -> dict:
@@ -454,6 +565,9 @@ def _discover_repos_payload(
 
 # Not user conversations; subagent/compression children are dropped by include_children=False.
 _PROJECT_TREE_EXCLUDED_SOURCES = ["cron", "kanban", "oneshot"]
+# Delete-time snapshot only: page through ALL sessions in bounded chunks so a large
+# history is fully detached. Lowered by tests to exercise pagination past the cap.
+_DELETE_SNAPSHOT_PAGE_SIZE = 500
 
 
 def _project_tree_row(r: dict) -> dict:
@@ -473,16 +587,36 @@ def _project_tree_row(r: dict) -> dict:
 
 
 def _project_tree_inputs(
-    db, session_limit: int, *, include_discovered: bool
-) -> tuple[list[dict], list[dict], list[dict], str | None]:
-    """Gather (sessions, projects, discovered_repos, active_id) for build_tree.
+    db, session_limit: int | None, *, include_discovered: bool
+) -> tuple[list[dict], list[dict], list[dict], str | None, list[str]]:
+    """Gather (sessions, projects, discovered_repos, active_id, detached_ids) for build_tree.
+
     ``include_discovered`` is the zero-session-repo overview tier; drill-in skips it (and
-    the distinct-cwd scan + git probes) on that per-turn path."""
+    the distinct-cwd scan + git probes) on that per-turn path. An integer ``session_limit``
+    is the normal (capped) tree API; ``None`` pages through every session for the delete
+    snapshot, with identical filters and ordering.
+    """
     # compact_rows: selecting the system-prompt blob only to drop it costs tens of MB of reads.
-    rows = db.list_sessions_rich(
-        limit=session_limit, offset=0, order_by_last_active=True, min_message_count=1,
-        include_children=False, exclude_sources=_PROJECT_TREE_EXCLUDED_SOURCES,
-        include_archived=False, compact_rows=True)
+    list_kwargs = dict(
+        order_by_last_active=True, min_message_count=1, include_children=False,
+        exclude_sources=_PROJECT_TREE_EXCLUDED_SOURCES, include_archived=False, compact_rows=True)
+    if session_limit is None:
+        # Delete snapshot ONLY: include every session class that can resurface after a
+        # same-path recreation - archived/hidden chats, zero-message drafts and children.
+        # The capped tree path below keeps its original visibility filters untouched.
+        snapshot_kwargs = {**list_kwargs, "min_message_count": 0, "include_children": True,
+                           "include_hidden": True, "include_archived": True}
+        rows: list[dict] = []
+        offset = 0
+        page_size = max(1, int(_DELETE_SNAPSHOT_PAGE_SIZE))
+        while True:
+            page = db.list_sessions_rich(limit=page_size, offset=offset, **snapshot_kwargs)
+            rows.extend(page)
+            if len(page) < page_size:
+                break
+            offset += len(page)
+    else:
+        rows = db.list_sessions_rich(limit=session_limit, offset=0, **list_kwargs)
     sessions = [_project_tree_row(r) for r in rows]
     # Parallel-warm the git cache so build_tree's resolver doesn't cold-probe each cwd in turn.
     git_probe.warm_roots(s["cwd"] for s in sessions if s.get("cwd"))
@@ -507,12 +641,15 @@ def _project_tree_inputs(
             rows = pdb.list_projects(conn)
         projects = [p.to_dict() for p in rows]
         active_id = pdb.get_active_id(conn)
+        # Persistent detach markers clear only on explicit reassignment/deletion, never
+        # because a new project now owns the old folder.
+        detached_ids = pdb.list_detached_session_ids(conn)
         # backfill stays off the hot tree path — grouping uses the live resolver.
         discovered = []
         if include_discovered:
             discovered = _discover_repos_payload(
                 db, conn=conn, backfill=False, include_cached=policy["enabled"])
-    return sessions, projects, discovered, active_id
+    return sessions, projects, discovered, active_id, detached_ids
 
 
 # Per-build memo for `_dir_exists_cached`; cleared by every `_build_project_tree`.
@@ -528,13 +665,22 @@ def _dir_exists_cached(path: str) -> bool:
 
 
 def _build_project_tree(
-    db, *, preview_limit: int, hydrate: bool, session_limit: int, include_discovered: bool
+    db, *, preview_limit: int, hydrate: bool, session_limit: int | None, include_discovered: bool,
+    force_project: dict | None = None
 ) -> tuple[dict, str | None]:
-    """Gather inputs and run the one authoritative builder. Returns (tree, active_id)."""
+    """Gather inputs and run the one authoritative builder. Returns (tree, active_id).
+
+    ``force_project`` temporarily includes an archived project in the grouping input
+    (delete-time snapshot only; nothing is written back to the project store). A
+    ``None`` session_limit collects every session instead of the normal tree cap.
+    """
     from tui_gateway import project_tree
     _DIR_EXISTS_CACHE.clear()
-    sessions, projects, discovered, active_id = _project_tree_inputs(
+    sessions, projects, discovered, active_id, detached_ids = _project_tree_inputs(
         db, session_limit, include_discovered=include_discovered)
+    if force_project is not None:
+        projects = [p for p in projects if p.get("id") != force_project.get("id")]
+        projects.append({**force_project, "archived": False})
     # build_tree also resolves declared project folders and discovered roots — warm them too.
     git_probe.warm_roots(
         [str(f.get("path") or "") for p in projects for f in (p.get("folders") or [])]
@@ -542,7 +688,7 @@ def _build_project_tree(
     tree = project_tree.build_tree(
         projects, sessions, discovered, git_probe.resolve, preview_limit=preview_limit,
         hydrate=hydrate, is_junk_root=_is_repo_junk, is_junk_cwd=_is_session_cwd_junk,
-        exists=_dir_exists_cached)
+        exists=_dir_exists_cached, detached_session_ids=set(detached_ids))
     return tree, active_id
 
 

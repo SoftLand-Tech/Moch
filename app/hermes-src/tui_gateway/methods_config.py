@@ -85,16 +85,19 @@ def _stamped_project_tree(db, params, **kwargs):
 @_projects_handler("projects.tree")
 def _(rid, params: dict) -> dict:
     """Project -> repo -> lane overview with counts + a few preview sessions per project, plus the
-    flat set of session ids claimed by any project (excluded from flat Recents). Lanes carry no
-    session rows; drill-in uses ``projects.project_sessions``."""
+    flat set of session ids claimed by any project (excluded from flat Recents), plus
+    ``detachedSessionIds`` (legacy detach markers, always in All projects).
+    Lanes carry no session rows; drill-in uses ``projects.project_sessions``."""
     with _profile_db(params) as db:
         if db is None:
-            return _ok(rid, {"projects": [], "active_id": None, "scoped_session_ids": []})
+            return _ok(rid, {"projects": [], "active_id": None, "scoped_session_ids": [],
+                             "detachedSessionIds": []})
         tree, active_id = _stamped_project_tree(
             db, params, preview_limit=int(params.get("preview_limit") or 3), hydrate=False,
             session_limit=int(params.get("session_limit") or 2000), include_discovered=True)
         return _ok(rid, {"projects": tree["projects"], "active_id": active_id,
-                         "scoped_session_ids": tree["scoped_session_ids"]})
+                         "scoped_session_ids": tree["scoped_session_ids"],
+                         "detachedSessionIds": tree["detached_session_ids"]})
 
 
 @_projects_handler("projects.project_sessions")
@@ -105,12 +108,14 @@ def _(rid, params: dict) -> dict:
         return _err(rid, 5063, "project_id required")
     with _profile_db(params) as db:
         if db is None:
-            return _ok(rid, {"project": None})
+            return _ok(rid, {"project": None, "detachedSessionIds": []})
         # Drill-in only needs the entered project: skip the zero-session discovery tier.
         tree, _active = _stamped_project_tree(
             db, params, preview_limit=0, hydrate=True,
             session_limit=int(params.get("session_limit") or 5000), include_discovered=False)
-        return _ok(rid, {"project": next((p for p in tree["projects"] if p["id"] == project_id), None)})
+        return _ok(rid, {
+            "project": next((p for p in tree["projects"] if p["id"] == project_id), None),
+            "detachedSessionIds": tree["detached_session_ids"]})
 
 
 # ── config.get — one getter per key returning the result payload.

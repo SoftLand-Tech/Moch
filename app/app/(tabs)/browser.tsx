@@ -8,10 +8,12 @@ import {
   AppState,
   BackHandler,
   Platform,
+  Modal,
+  type LayoutChangeEvent,
 } from 'react-native'
 import { WebView } from 'react-native-webview'
 import type { WebViewNavigation } from 'react-native-webview'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, {
   useAnimatedStyle,
@@ -24,8 +26,18 @@ import { useStore } from '@nanostores/react'
 import { ScreenShell } from '../../src/components/ScreenShell'
 import { Icon } from '../../src/components/Icon'
 import { C, useStyles } from '../../src/lib/theme'
-import { Card, Elev, Field, HeaderButton, PrimaryBtn, Txt } from '../../src/components/ui'
+import { Card, Elev, Field, HeaderButton, PrimaryBtn, SheetGrabber, Txt } from '../../src/components/ui'
 import { useDir, useT } from '../../src/lib/strings'
+import {
+  browserViewportAtom,
+  emulatedDeviceSize,
+  getBrowserViewport,
+  loadBrowserViewport,
+  selectBrowserViewport,
+  viewportInjection,
+  BROWSER_VIEWPORT_PROFILES,
+  type BrowserViewportId,
+} from '../../src/lib/browserViewport'
 import {
   ensureBrowserRelay,
   browserTabs,
@@ -38,6 +50,8 @@ import {
   updateTab,
   syncActiveUrl,
   refreshTabTargetIds,
+  createTargetRemapRetry,
+  type TargetRemapRetry,
 } from '../../src/lib/browserRelay'
 import {
   browserTaskAtom,
@@ -54,9 +68,10 @@ import {
  *
  * Contract with the native side:
  *  - Screen mount calls ensureBrowserRelay() FIRST (relay + debug switch),
- *    then mounts one real <WebView> per tab. Tabs stay MOUNTED (1px, opaque,
- *    untouchable) when inactive — detached WebViews stop producing frames
- *    and CDP degrades (research: webview-cdp-report §e.3).
+ *    then mounts one real <WebView> per tab. Inactive tabs stay MOUNTED (1px,
+ *    opaque, untouchable): a detached WebView stops producing frames and CDP
+ *    degrades, but a full-size hidden one can paint stale frames over the
+ *    visible page on Android.
  *  - Every navigation state change syncs the live URL into the relay, whose
  *    /json/list filter makes the agent's "first page target" THIS tab.
  *  - Tab lifecycle is RN-owned: CDP cannot create or focus WebView targets,
@@ -77,12 +92,29 @@ import {
  * that keeps store ticks and keystrokes out of the WebView pool. The URL bar
  * and Ask row are top-anchored; BUG-133's kbPad on the pool container is the
  * pool's single keyboard owner.
+ *
+ * Viewport pass: a device toolbar opens a native chooser with the viewport
+ * presets (phone/tablet/wide tablet/laptop/desktop), their exact dimensions,
+ * and a Fit-to-window toggle. An emulated preset is drawn as a bordered device
+ * frame with the exact device aspect ratio, centered on a quiet stage inside
+ * the card (Phone fills the card). The WebView is sized EXACTLY to that frame
+ * and the page's meta viewport declares the device width without an initial
+ * scale, so Android's overview zoom fills the frame edge to edge: the whole
+ * site is contained by default, pinch-zoom still works, and nothing is ever
+ * scaled natively (a transformed WebView surface is what used to leak a band).
+ * The atom in lib/browserViewport.ts is shared with AgentBrowserHost, so the
+ * agent's hidden tab runs the same profile as the visible one. Only a preset
+ * or fit-mode change reloads the existing WebViews in place — never a resize
+ * or the keyboard — so typing in a page input or submitting a URL is safe.
+ * Target re-mapping retries until a slow reload registers its replacement.
  */
 
 const HOME_URL = 'https://www.google.com'
 
-/** C3: FIXED all session (anti-bot consistency — never rewrite mid-session). */
-const UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36'
+/** Breathing room between the card edge and the emulated device. */
+const STAGE_INSET = 10
+/** The emulated device frame's border; the WebView sits inside it. */
+const DEVICE_BORDER = 1
 
 type WVRef = React.ComponentRef<typeof WebView> | null
 
@@ -100,6 +132,51 @@ export default function Browser() {
   const kbPad = useAnimatedStyle(() => ({ paddingBottom: -kb.height.value }))
   const tabs = useStore(browserTabs)
   const activeId = useStore(activeTabId)
+  const profileId = useStore(browserViewportAtom)
+  const profile = getBrowserViewport(profileId)
+  const profileResponsive = profile.responsive === true
+  // The dark stage inside the card. `resting` is the tallest height seen at
+  // the current width (keyboard closed). Presets keep their width when the
+  // keyboard opens (a tall frame only gets shorter), so the in-page re-pin
+  // only matters for real width changes such as rotation or split-screen.
+  const [stage, setStage] = useState({ width: 0, height: 0, resting: 0 })
+  const onStageLayout = useCallback((e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout
+    if (width <= 0 || height <= 0) return
+    setStage((prev) => {
+      const sameWidth = Math.abs(prev.width - width) < 0.5
+      const resting = sameWidth ? Math.max(prev.resting, height) : height
+      if (sameWidth && Math.abs(prev.height - height) < 0.5 && Math.abs(prev.resting - resting) < 0.5) return prev
+      return { width, height, resting }
+    })
+  }, [])
+  const deviceSize = useMemo(
+    () => emulatedDeviceSize(profile, stage, STAGE_INSET),
+    [profile, stage],
+  )
+  // Fit vs actual size is a PAGE-level switch, never a native transform. The
+  // WebView is sized EXACTLY to the visible device frame. Fit mode pins the
+  // page scale to the fit scale (so no pinch-zoom in Fit; Phone and Actual size
+  // keep it), and the in-page script re-pins when the frame width changes, so
+  // the page is not reloaded.
+  const [fitToWindow, setFitToWindow] = useState(true)
+  // Phone is a live responsive page: it fills the card, no device frame.
+  const pageFit = profileResponsive ? true : fitToWindow
+  const viewportKey = `${profileId}:${pageFit ? 'fit' : 'actual'}`
+  // Fit mode pins the page scale (floored) so Android WebView cannot zoom into
+  // a focused field. The WebView box is the device frame minus its border on
+  // each side. Presets keep their width when the keyboard opens (a tall frame
+  // only gets shorter), so the in-page re-pin only matters for real width
+  // changes such as rotation or split-screen.
+  const viewportLockScale = useMemo(() => {
+    if (profileResponsive || !fitToWindow || !deviceSize) return undefined
+    const s = (deviceSize.width - DEVICE_BORDER * 2) / profile.cssWidth
+    return Number.isFinite(s) && s > 0 ? Math.floor(s * 10000) / 10000 : undefined
+  }, [profileResponsive, fitToWindow, deviceSize, profile.cssWidth])
+  const viewportJs = useMemo(
+    () => viewportInjection(profileId, pageFit, viewportLockScale),
+    [profileId, pageFit, viewportLockScale],
+  )
   const status = useStore(relayStatus)
   const task = useStore(browserTaskAtom)
   const handoff = useStore(handoffRequestAtom)
@@ -109,6 +186,7 @@ export default function Browser() {
   // still runs below; a mid-flight relay death flips relayBad via the store.
   const [booting, setBooting] = useState(() => !(relayStatus.get()?.running ?? false))
   const [askOpen, setAskOpen] = useState(false)
+  const [viewportOpen, setViewportOpen] = useState(false)
   /** Bumped to remount (recreate) a tab's WebView after a renderer crash. */
   const [renderKeys, setRenderKeys] = useState<Record<string, number>>({})
   /** Real current URL per tab (in-page navigations never rewrite the requested url). */
@@ -123,6 +201,25 @@ export default function Browser() {
   const [canFwd, setCanFwd] = useState(false)
   /** Stable per-tab WebView handler bundles — see getHandlers below. */
   const tabHandlers = useRef(new Map<string, TabPageHandlers>())
+  /** Last profile+fit mode applied to the WebView pool (no mount reload). */
+  const appliedViewport = useRef<string | null>(null)
+  /** Bounded post-reload target re-map driver (re-armed by each tab's load end). */
+  const targetRemap = useRef<TargetRemapRetry | null>(null)
+  if (!targetRemap.current) {
+    targetRemap.current = createTargetRemapRetry({
+      refresh: () => refreshTabTargetIds(true),
+      snapshot: () => new Map(browserTabs.get().map((t) => [t.id, t.targetId])),
+      pending: (baseline) => browserTabs.get()
+        .filter((t) => !t.targetId || t.targetId === baseline.get(t.id))
+        .map((t) => t.id),
+      schedule: (fn, ms) => {
+        const id = setTimeout(fn, ms)
+        return { cancel: () => clearTimeout(id) }
+      },
+      attempts: 8,
+      intervalMs: 500,
+    })
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -130,6 +227,10 @@ export default function Browser() {
     // while the relay check resolves in parallel). C2 holds — the agent's
     // attach goes THROUGH the relay, which only answers once ensure resolves.
     if (browserTabs.get().length === 0) addTab(HOME_URL)
+    // Restore the profile the user picked before the last restart. The atom
+    // is shared with AgentBrowserHost (mounted at app root), so this is a
+    // cached, idempotent read — never a second storage hit or a second write.
+    void loadBrowserViewport()
     void ensureBrowserRelay().finally(() => {
       if (cancelled) return
       setBooting(false)
@@ -146,6 +247,28 @@ export default function Browser() {
     setBooting(true)
     void ensureBrowserRelay().finally(() => setBooting(false))
   }, [])
+
+  const syncLiveUrlsToTabs = useCallback(() => {
+    for (const tab of browserTabs.get()) {
+      const live = liveUrls.current[tab.id]
+      const keepLive = live && live !== 'about:blank' && live !== tab.url
+      updateTab(tab.id, keepLive ? { url: live, ready: false } : { ready: false })
+    }
+  }, [])
+
+  // Android WebView preserves user pinch-zoom and pageScale across in-place
+  // reload(), and toggling useWideViewPort off on Phone after an emulated
+  // preset leaves Phone zoomed in. Keying TabPage on viewportKey gives each
+  // preset/mode a fresh WebView so zoom never leaks across sizes, and
+  // targetRemap re-binds each tab to its new DevTools target id.
+  useEffect(() => {
+    const prev = appliedViewport.current
+    appliedViewport.current = viewportKey
+    if (!prev || prev === viewportKey) return
+    syncLiveUrlsToTabs()
+    targetRemap.current?.arm()
+    return () => targetRemap.current?.stop()
+  }, [viewportKey, syncLiveUrlsToTabs])
 
   // BUG-118: returning to the foreground re-evaluates a known-bad relay —
   // a relay that died while backgrounded (or was stopped in a prior app
@@ -303,6 +426,21 @@ export default function Browser() {
     addTab(HOME_URL)
   }, [])
 
+  const chooseViewport = useCallback((id: BrowserViewportId) => {
+    void Haptics.selectionAsync()
+    setViewportOpen(false)
+    if (id === browserViewportAtom.get() && fitToWindow) return
+    syncLiveUrlsToTabs()
+    setFitToWindow(true)
+    void selectBrowserViewport(id)
+  }, [fitToWindow, syncLiveUrlsToTabs])
+
+  const toggleFitMode = useCallback(() => {
+    void Haptics.selectionAsync()
+    syncLiveUrlsToTabs()
+    setFitToWindow((value) => !value)
+  }, [syncLiveUrlsToTabs])
+
   const removeTab = useCallback((id: string) => {
     void Haptics.selectionAsync()
     delete liveUrls.current[id]
@@ -342,18 +480,20 @@ export default function Browser() {
             // Event-driven target re-map (RC-2): a fresh renderer (reload,
             // crash remount, agent-opened tab) registers its DevTools target
             // HERE — whenever it actually commits a load, not at a magic
-            // setTimeout that can fire too early on slow devices.
+            // setTimeout that can fire too early on slow devices. The direct
+            // refresh keeps RC-2's self-healing for a tab with NO id yet;
+            // the driver re-arms the bounded retry for STALE ids after a
+            // profile reload / crash remount.
             if (!browserTabs.get().find((t) => t.id === tabId)?.targetId) {
               void refreshTabTargetIds(true)
             }
+            targetRemap.current?.loadEnd()
           },
           onGone: () => {
             setRenderKeys((cur) => ({ ...cur, [tabId]: (cur[tabId] ?? 0) + 1 }))
             // BUG-136: the remounted WebView gets a NEW DevTools target id —
-            // re-map the registry now and again once the fresh renderer has
-            // registered upstream (belt-and-braces with the onLoadEnd hook).
-            void refreshTabTargetIds(true)
-            setTimeout(() => void refreshTabTargetIds(true), 1500)
+            // arm the same bounded retry; the remount's load end re-arms it.
+            targetRemap.current?.arm()
           },
           onProgress: (raw) => onProgressEvent(tabId, raw),
           register: (w) => {
@@ -369,6 +509,28 @@ export default function Browser() {
   )
 
   const relayBad = status && !status.running
+
+  // The WebView pool. In Fit-to-window emulated mode it waits until the frame
+  // has a real measured size so the first document loads pinned to the fit
+  // scale (so no pinch-zoom in Fit; Phone and Actual size keep it), and the
+  // in-page script re-pins when the frame width changes, so the page is not
+  // reloaded. Keyed on viewportKey so each preset/fit switch starts with a
+  // clean zoom level (no leftover pinch-zoom or wide-viewport scale from
+  // another size).
+  const pool =
+    profileResponsive || !fitToWindow || deviceSize ? (
+      tabs.map((tab) => (
+        <TabPage
+          key={`${tab.id}:${renderKeys[tab.id] ?? 0}:${viewportKey}`}
+          url={tab.url}
+          on={tab.id === activeId}
+          h={getHandlers(tab.id)}
+          userAgent={profile.userAgent}
+          viewportJs={viewportJs}
+          textZoom={profileResponsive ? undefined : 100}
+        />
+      ))
+    ) : null
 
   return (
     <ScreenShell title={t('browser.title')}>
@@ -433,13 +595,44 @@ export default function Browser() {
             )}
           </View>
 
+          {/* Device toolbar — preset + exact dimensions + fit mode, like the
+              responsive-device bar in desktop browsers. */}
+          <View style={[s.viewportToolbar, { flexDirection: dir.row }]}>
+            <ViewportChip
+              id={profileId}
+              open={viewportOpen}
+              onPress={() => {
+                void Haptics.selectionAsync()
+                setViewportOpen(true)
+              }}
+            />
+            <Txt size={10.5} weight="700" color={C.textDim} mono style={s.dimensions}>
+              {profile.responsive ? t('browser.viewport.fluid') : `${profile.cssWidth} × ${profile.cssHeight}`}
+            </Txt>
+            <View style={s.toolbarSpacer} />
+            {!profileResponsive ? (
+              <Pressable
+                onPress={toggleFitMode}
+                style={({ pressed }) => [s.fitChip, { flexDirection: dir.row }, pressed && s.fitChipPressed]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: fitToWindow }}
+                accessibilityLabel={t(fitToWindow ? 'browser.viewport.fit' : 'browser.viewport.actual')}
+              >
+                <Icon name={fitToWindow ? 'scan-outline' : 'expand-outline'} size={12} color={C.textDim} />
+                <Txt size={10} weight="600" color={C.textDim} numberOfLines={1}>
+                  {t(fitToWindow ? 'browser.viewport.fit' : 'browser.viewport.actual')}
+                </Txt>
+                <Icon name="chevron-down" size={9} color={C.textFaint} />
+              </Pressable>
+            ) : null}
+          </View>
+
           {askOpen && <AskRow onAsk={askMoch} />}
           {task ? <BrowserTaskStrip task={task} handoff={handoff} /> : null}
 
-          {/* Viewport — boot/error card states OR the real WebView pool.
-              Every tab stays mounted; inactive tabs render 1px, opaque and
-              untouchable so their renderer keeps producing frames for CDP
-              (screenshots/screencast need a live surface). */}
+          {/* Viewport — boot/error card states OR the centered device frame.
+              Every tab stays mounted at the same emulated dimensions; inactive
+              surfaces are transparent but remain available to CDP. */}
           <Animated.View style={[s.viewport, kbPad]}>
             {booting ? (
               <Card style={s.stateCard}>
@@ -470,22 +663,212 @@ export default function Browser() {
               </Card>
             ) : (
               <View style={s.frame}>
-                {tabs.map((tab) => (
-                  <TabPage
-                    key={`${tab.id}:${renderKeys[tab.id] ?? 0}`}
-                    url={tab.url}
-                    on={tab.id === activeId}
-                    h={getHandlers(tab.id)}
-                  />
-                ))}
+                {/* Measure the frame interior unconditionally so switching from
+                    Phone to any emulated preset already has real dimensions,
+                    and cold-starting on an emulated preset never deadlocks on
+                    pool == null hiding the onLayout target. */}
+                <View style={s.frameInner} onLayout={onStageLayout}>
+                  {profileResponsive || fitToWindow ? (
+                    /* Phone and Fit-to-window share the same View hierarchy so
+                       switching presets updates the live WebViews in place
+                       without unmounting tabs or losing in-page state. */
+                    <View style={profileResponsive ? s.canvasStage : s.stage}>
+                      {pool == null ? null : (
+                        <View style={profileResponsive ? s.canvas : [s.device, deviceSize]}>
+                          {pool}
+                        </View>
+                      )}
+                    </View>
+                  ) : (
+                    /* Actual size: the device at 1:1, panned inside the card. */
+                    <ScrollView
+                      horizontal
+                      nestedScrollEnabled
+                      showsHorizontalScrollIndicator
+                      style={s.canvasScroll}
+                      contentContainerStyle={[
+                        s.canvasHorizontalContent,
+                        {
+                          width: Math.max(stage.width, profile.cssWidth),
+                          height: stage.height > 0 ? stage.height : undefined,
+                        },
+                      ]}
+                    >
+                      <ScrollView
+                        nestedScrollEnabled
+                        showsVerticalScrollIndicator
+                        style={[
+                          s.canvasScroll,
+                          {
+                            width: Math.max(stage.width, profile.cssWidth),
+                            height: stage.height > 0 ? stage.height : undefined,
+                          },
+                        ]}
+                        contentContainerStyle={[
+                          s.canvasContent,
+                          {
+                            width: Math.max(stage.width, profile.cssWidth),
+                            minHeight: Math.max(stage.resting || stage.height, profile.cssHeight),
+                          },
+                        ]}
+                      >
+                        <View style={[s.device, { width: profile.cssWidth, height: profile.cssHeight }]}>
+                          {pool}
+                        </View>
+                      </ScrollView>
+                    </ScrollView>
+                  )}
+                </View>
               </View>
             )}
           </Animated.View>
         </View>
       </SafeAreaView>
+      {/* No TextInput in this sheet, so BUG-133's keyboard avoidance does not
+          apply here. The pool's kbPad remains its single IME owner. */}
+      <ViewportChooser
+        visible={viewportOpen}
+        selected={profileId}
+        onSelect={chooseViewport}
+        onClose={() => setViewportOpen(false)}
+      />
     </ScreenShell>
   )
 }
+
+// ── Viewport selector — chip + native chooser ─────────────────────────────
+
+const ViewportChip = memo(function ViewportChip({
+  id,
+  open,
+  onPress,
+}: {
+  id: BrowserViewportId
+  open: boolean
+  onPress: () => void
+}) {
+  const s = useStyles(makeViewportS)
+  const t = useT()
+  const dir = useDir()
+  const profile = getBrowserViewport(id)
+  const label = t(profile.labelKey)
+  const custom = profile.id !== 'mobile'
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        s.chip,
+        { flexDirection: dir.row },
+        custom && s.chipOn,
+        pressed && s.chipPressed,
+      ]}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: open }}
+      accessibilityLabel={t('browser.viewport.a11y', { label })}
+    >
+      <Icon name={profile.icon} size={12} color={custom ? C.onAccent : C.textDim} />
+      <Txt size={10} weight="700" color={custom ? C.onAccent : C.textDim} numberOfLines={1} style={s.chipLabel}>
+        {label}
+      </Txt>
+      <Icon name="chevron-down" size={9} color={custom ? C.onAccent : C.textFaint} />
+    </Pressable>
+  )
+})
+
+const ViewportChooser = memo(function ViewportChooser({
+  visible,
+  selected,
+  onSelect,
+  onClose,
+}: {
+  visible: boolean
+  selected: BrowserViewportId
+  onSelect: (id: BrowserViewportId) => void
+  onClose: () => void
+}) {
+  const s = useStyles(makeViewportS)
+  const t = useT()
+  const dir = useDir()
+  const insets = useSafeAreaInsets()
+  if (!visible) return null
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+      <View style={s.modalRoot}>
+        <Pressable
+          style={[StyleSheet.absoluteFill, { backgroundColor: C.scrim }]}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel={t('common.close')}
+        />
+        <View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 14) }]}>
+          <SheetGrabber />
+          <View style={[s.head, { flexDirection: dir.row }]}>
+            <Icon name="resize-outline" size={16} color={C.accent} />
+            <View style={s.headText}>
+              <Txt size={13.5} weight="800" color={C.accent}>
+                {t('browser.viewport.select')}
+              </Txt>
+              <Txt size={10.5} color={C.textDim} style={s.sub}>
+                {t('browser.viewport.sub')}
+              </Txt>
+            </View>
+            <Pressable
+              hitSlop={8}
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel={t('common.close')}
+              style={s.close}
+            >
+              <Icon name="close" size={16} color={C.textDim} />
+            </Pressable>
+          </View>
+          <ScrollView style={s.list} keyboardShouldPersistTaps="handled">
+            <View accessibilityRole="radiogroup" accessibilityLabel={t('browser.viewport.select')}>
+              {BROWSER_VIEWPORT_PROFILES.map((p) => {
+                const on = p.id === selected
+                return (
+                  <Pressable
+                    key={p.id}
+                    onPress={() => onSelect(p.id)}
+                    style={({ pressed }) => [
+                      s.row,
+                      { flexDirection: dir.row },
+                      on && s.rowOn,
+                      pressed && s.rowPressed,
+                    ]}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: on }}
+                    accessibilityLabel={t(p.labelKey) + '. ' + t(p.descKey)}
+                  >
+                    <View style={[s.rowIcon, on && s.rowIconOn]}>
+                      <Icon name={p.icon} size={16} color={on ? C.onAccent : C.textDim} />
+                    </View>
+                    <View style={s.rowText}>
+                      <View style={[{ flexDirection: dir.row }, s.rowTitleRow]}>
+                        <Txt size={12} weight="700" color={on ? C.accent : C.text} numberOfLines={1}>
+                          {t(p.labelKey)}
+                        </Txt>
+                        {on ? (
+                          <Txt size={9.5} weight="700" color={C.accent}>
+                            {t('browser.viewport.current')}
+                          </Txt>
+                        ) : null}
+                      </View>
+                      <Txt size={10} color={C.textFaint} numberOfLines={1}>
+                        {t(p.descKey)}
+                      </Txt>
+                    </View>
+                    {on ? <Icon name="checkmark" size={14} color={C.accent} /> : null}
+                  </Pressable>
+                )
+              })}
+            </View>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  )
+})
 
 // ── TabChip — memoized tab-strip chip (SPEED_REPORT A2-18 pattern) ──────────
 
@@ -785,25 +1168,52 @@ const TabPage = memo(function TabPage({
   url,
   on,
   h,
+  userAgent,
+  viewportJs,
+  textZoom,
 }: {
   url: string
   on: boolean
   h: TabPageHandlers
+  userAgent: string
+  viewportJs: string
+  textZoom?: number
 }) {
   const s = useStyles(makePoolS)
   const src = useMemo(() => ({ uri: url }), [url])
   return (
-    <View style={on ? s.pageOn : s.pageOff} pointerEvents={on ? 'auto' : 'none'}>
+    <View
+      style={[
+        s.page,
+        // Android WebViews are hardware surfaces: opacity alone does NOT hide
+        // them, and a full-size inactive surface can paint stale frames over
+        // the visible page (the bottom band / glitch). Only the active tab gets
+        // the device dimensions; inactive tabs collapse to 1px and stay alive
+        // for CDP.
+        on ? s.pageFill : s.pageOff,
+      ]}
+      pointerEvents={on ? 'auto' : 'none'}
+    >
       <WebView
         ref={h.register}
         source={src}
+        // Keep useWideViewPort + loadWithOverviewMode enabled in every preset
+        // (matching react-native-webview's default): Phone and Actual size pass
+        // initial-scale=1 in their viewport meta and keep pinch-zoom, while Fit
+        // mode pins the page scale to the fit scale (no pinch-zoom in Fit) and
+        // the in-page script re-pins when the frame width changes, so the page
+        // is not reloaded.
+        scalesPageToFit
         webviewDebuggingEnabled
         setSupportMultipleWindows={false}
         onNavigationStateChange={h.onNav}
         onLoadEnd={h.onLoaded}
         onLoadProgress={(e) => h.onProgress(e.nativeEvent.progress)}
         onRenderProcessGone={h.onGone}
-        userAgent={UA}
+        userAgent={userAgent}
+        {...(textZoom != null ? { textZoom } : {})}
+        injectedJavaScriptBeforeContentLoaded={viewportJs || undefined}
+        injectedJavaScriptBeforeContentLoadedForMainFrameOnly
         javaScriptEnabled
         domStorageEnabled
         thirdPartyCookiesEnabled
@@ -851,18 +1261,86 @@ const makeS = () =>
     },
     progressFill: { height: 2, backgroundColor: C.accent },
     progressBoot: { width: '38%' },
-    // WebView viewport — mockup app-scroll padding-top 2 + m-card framing.
-    viewport: { flex: 1, paddingTop: 2 },
+    viewportToolbar: {
+      minHeight: 32,
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 12,
+      paddingBottom: 6,
+    },
+    dimensions: { fontVariant: ['tabular-nums'], flexShrink: 0 },
+    toolbarSpacer: { flex: 1 },
+    fitChip: {
+      minHeight: 26,
+      alignItems: 'center',
+      gap: 5,
+      paddingVertical: 4,
+      paddingHorizontal: 8,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.bgCard,
+      flexShrink: 0,
+    },
+    fitChipPressed: { borderColor: C.accent, opacity: 0.78 },
+    // ScreenShell owns the top and bottom safe-area insets. minHeight:0 is
+    // load-bearing: without it a flex child can refuse to shrink and the
+    // WebView surface paints past the field (the band the user saw).
+    viewport: { flex: 1, minHeight: 0, overflow: 'hidden', paddingTop: 2 },
+    frameInner: { flex: 1, minHeight: 0 },
+    canvasStage: {
+      flex: 1,
+      minHeight: 0,
+      alignItems: 'stretch',
+      justifyContent: 'flex-start',
+      padding: 0,
+      overflow: 'hidden',
+    },
+    canvas: {
+      flex: 1,
+      minHeight: 0,
+      alignSelf: 'stretch',
+      borderRadius: 0,
+      borderWidth: 0,
+      backgroundColor: C.bg,
+      overflow: 'hidden',
+    },
     frame: {
       flex: 1,
+      minHeight: 0,
       marginHorizontal: 14,
       marginBottom: 10,
       borderRadius: 14,
       borderWidth: 1,
       borderColor: C.border,
+      backgroundColor: C.bg,
+      overflow: 'hidden',
+    },
+    // The quiet field the emulated device sits on.
+    stage: {
+      flex: 1,
+      minHeight: 0,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: STAGE_INSET,
+      overflow: 'hidden',
+    },
+    // The device itself. Its size IS the WebView's size; the page's overview
+    // zoom fills it, so the frame edge and the page edge always coincide.
+    device: {
+      flexGrow: 0,
+      flexShrink: 0,
+      flexBasis: 'auto',
+      alignSelf: 'auto',
+      borderRadius: 12,
+      borderWidth: DEVICE_BORDER,
+      borderColor: C.border,
       backgroundColor: C.bgCard,
       overflow: 'hidden',
     },
+    canvasScroll: { flex: 1, minHeight: 0 },
+    canvasHorizontalContent: { flexGrow: 1, flexShrink: 0, alignItems: 'stretch', justifyContent: 'center' },
+    canvasContent: { flexGrow: 1, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
     stateCard: {
       alignItems: 'center',
       justifyContent: 'center',
@@ -873,6 +1351,68 @@ const makeS = () =>
     },
     stateSub: { marginTop: 4 },
     retryBtn: { marginTop: 14, paddingHorizontal: 16 },
+  })
+
+const makeViewportS = () =>
+  StyleSheet.create({
+    // Tab-strip chip: same 24-ish height as "+" so the mockup row stays put.
+    chip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingVertical: 4,
+      paddingHorizontal: 8,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.bgCard,
+      flexShrink: 0,
+    },
+    chipOn: { borderColor: C.accent, backgroundColor: C.accent },
+    chipLabel: { maxWidth: 62 },
+    chipPressed: { opacity: 0.72 },
+    // Chooser: the repo's bottom-sheet vocabulary (grabber + hairline card).
+    modalRoot: { flex: 1, justifyContent: 'flex-end' },
+    sheet: {
+      backgroundColor: C.bgCard,
+      borderTopLeftRadius: 18,
+      borderTopRightRadius: 18,
+      borderWidth: 1,
+      borderColor: C.border,
+      paddingHorizontal: 14,
+      paddingTop: 8,
+      gap: 4,
+    },
+    head: { alignItems: 'flex-start', gap: 9, paddingVertical: 8 },
+    headText: { flex: 1, minWidth: 0, gap: 3 },
+    sub: { lineHeight: 14 },
+    close: { padding: 4 },
+    list: { maxHeight: 360 },
+    row: {
+      alignItems: 'center',
+      gap: 10,
+      minHeight: 48,
+      paddingVertical: 7,
+      paddingHorizontal: 8,
+      marginBottom: 6,
+      borderRadius: 11,
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.inputBg,
+    },
+    rowOn: { borderColor: C.accent, backgroundColor: C.accentSoft },
+    rowPressed: { opacity: 0.72 },
+    rowIcon: {
+      width: 30,
+      height: 30,
+      borderRadius: 9,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: C.bgElev,
+    },
+    rowIconOn: { backgroundColor: C.accent },
+    rowText: { flex: 1, minWidth: 0, gap: 2 },
+    rowTitleRow: { alignItems: 'center', gap: 6 },
   })
 
 const makeTabS = () =>
@@ -997,12 +1537,15 @@ const makeTaskS = () =>
 
 const makePoolS = () =>
   StyleSheet.create({
-    pageOn: { flex: 1, backgroundColor: C.bg },
+    page: { position: 'absolute', backgroundColor: C.bg },
+    pageFill: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
+    pageOn: { opacity: 1 },
     pageOff: {
-      position: 'absolute',
       width: 1,
       height: 1,
       opacity: 0,
+      top: 0,
+      left: 0,
       overflow: 'hidden',
     },
   })

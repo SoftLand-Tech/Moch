@@ -944,6 +944,15 @@ def _(rid, params: dict) -> dict:
         except ValueError as e:
             return _err(rid, 4017, str(e))
         _emit("session.info", live_sid, _cwd_info(live, resolved, branch=branch))
+    # An EXPLICIT reassignment re-owns the chat: forget a deletion detach marker so it can
+    # follow the new project. Creating another project at the old path never calls this.
+    try:
+        profile_home = (live or {}).get("profile_home") or _profile_home(
+            (params.get("profile") or "").strip() or None)
+        _clear_detached_session_marker(target, profile_home)
+    except Exception as exc:
+        # The move already succeeded; never fail the RPC on marker bookkeeping.
+        logger.warning("detach marker cleanup after workspace move failed: %s", exc)
     return _ok(rid, {"cwd": resolved, "branch": branch, "git_repo_root": root})
 
 
@@ -995,6 +1004,14 @@ def _(rid, params: dict) -> dict:
             deleted = db.delete_session(target, sessions_dir=home / "sessions")
         except Exception as e:
             return _err(rid, 5036, f"delete failed: {e}")
+    if deleted:
+        # No chat row left to detach: drop its marker too (nothing reclaims it later).
+        # Best-effort: the deletion already succeeded, so a cleanup failure must not
+        # be reported as a failed delete.
+        try:
+            _clear_detached_session_marker(target, profile_home)
+        except Exception as exc:
+            logger.warning("detach marker cleanup after session delete failed: %s", exc)
     return _ok(rid, {"deleted": target}) if deleted else _err(rid, 4007, "session not found")
 
 

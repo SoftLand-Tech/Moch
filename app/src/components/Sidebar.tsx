@@ -34,9 +34,9 @@ import type { RowStatus } from '../lib/attention'
 import { thinkerAtom } from '../lib/thinker'
 import { ocListSessions, ocSessionDir, describeOcError, type OcSession } from '../lib/opencodeClient'
 import { ocSessionsCached, ocSessionsStore } from '../lib/ocSessionsCache'
-import { rememberOcSessionDirs } from '../lib/opencodeChat'
+import { findStoredIdForOcSession, rememberOcSessionDirs } from '../lib/opencodeChat'
 import { openOcChat } from '../lib/chat'
-import { projectIdForCwd } from '../lib/projectScope'
+import { projectIdForOcSession } from '../lib/projectScope'
 import {
   shouldClaimPanelClose,
   shouldDismissImeOnPanelDrag,
@@ -45,7 +45,7 @@ import {
 } from '../lib/sidebarKeyboard'
 import { C, useStyles } from '../lib/theme'
 import { useReduceMotion } from './useReduceMotion'
-import { Identity } from '../lib/workspace'
+import { detachedSessionIdsAtom, Identity } from '../lib/workspace'
 import { ProjectDialogs, type ProjectDialogRequest } from './ProjectList'
 import { BotsRoster } from './BotsRoster'
 import { tr, localeAtom, useDir } from '../lib/strings'
@@ -425,6 +425,11 @@ export function Sidebar({
   // server) is still starting. That is not an error — the list shows a
   // skeleton until the first successful connect, then fetches.
   const online = useStore(isConnectedAtom)
+  // Slice A: server-persisted detach markers. The OC list groups by cwd, so
+  // it must apply the same "detached beats path prefix" rule as ScreenShell's
+  // row grouping — otherwise the same chat reads Personal in one surface and
+  // project-owned in the other.
+  const detachedSessionIds = useStore(detachedSessionIdsAtom)
   // Hermes-only nav rows drop; Chats, Terminal (and the docked Settings) stay.
   const shownNav = useMemo(
     () => (ocMode ? nav.filter((n) => !OC_HIDDEN_NAV_KEYS.has(n.key)) : nav),
@@ -438,6 +443,10 @@ export function Sidebar({
   const [ocSessions, setOcSessions] = useState<OcSession[]>([])
   const [ocLoading, setOcLoading] = useState(false)
   const [ocError, setOcError] = useState('')
+  // OpenCode rows carry oc_* ids; detach markers are keyed by the Hermes
+  // stored id recorded via ocRememberSession. Resolve the reverse map before
+  // grouping so an oc_* id can never be mistaken for a detached srv_* id.
+  const [ocStoredIds, setOcStoredIds] = useState<Record<string, string | null>>({})
   useEffect(() => {
     if (!ocMode || !open) return
     const cached = ocSessionsCached()
@@ -479,6 +488,17 @@ export function Sidebar({
       })
     return () => { alive = false }
   }, [open, ocMode, online])
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      const next: Record<string, string | null> = {}
+      await Promise.all(ocSessions.map(async (c) => {
+        next[c.id] = await findStoredIdForOcSession(c.id).catch(() => null)
+      }))
+      if (alive) setOcStoredIds(next)
+    })()
+    return () => { alive = false }
+  }, [ocSessions])
   const { width, height } = useWindowDimensions()
   const insets = useSafeAreaInsets()
   const anim = progress
@@ -538,13 +558,18 @@ export function Sidebar({
     const projRows = projects.map((p) => ({ id: p.id, path: p.primaryPath, isNoProject: p.isNoProject }))
     const q = query.trim().toLowerCase()
     return ocSessions.filter((c) => {
-      const pid = projectIdForCwd(projRows, ocSessionDir(c))
+      const pid = projectIdForOcSession(
+        ocStoredIds[c.id], // undefined while the mapping is still loading
+        projRows,
+        ocSessionDir(c),
+        detachedSessionIds,
+      )
       const inProj = activeProject ? pid === activeProject.id : !pid
       if (!inProj) return false
       if (!q) return true
       return (c.title ?? '').toLowerCase().includes(q)
     }).slice(0, 30)
-  }, [ocSessions, projects, activeProject, query])
+  }, [ocSessions, ocStoredIds, projects, activeProject, query, detachedSessionIds])
   const [archOpen, setArchOpen] = useState(false)
 
   // Number of named bots, for the mockup's "Bots (n)" segment label.

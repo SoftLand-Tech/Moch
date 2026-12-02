@@ -1482,14 +1482,28 @@ class SessionSessionsMixin:
     def get_session_delete_targets(self, session_id: str) -> List[str]:
         """Rows :meth:`delete_session` would remove: the session, then its recursive delegate children
         (branch/compression children are orphaned, not deleted)."""
+        return self.get_sessions_delete_targets([session_id])
+
+    def get_sessions_delete_targets(self, session_ids: List[str]) -> List[str]:
+        """Rows :meth:`delete_sessions` will remove, including recursive delegate children."""
+        requested = list(dict.fromkeys(sid for sid in (session_ids or []) if isinstance(sid, str) and sid))
+        if not requested:
+            return []
         with self._read_ctx() as conn:
-            if not conn.execute("SELECT 1 FROM sessions WHERE id = ? LIMIT 1", (session_id,)).fetchone():
+            existing = [
+                row["id"]
+                for chunk in _id_chunks(requested)
+                for row in conn.execute(
+                    f"SELECT id FROM sessions WHERE id IN ({_session_ids_placeholders(chunk)})", chunk,
+                ).fetchall()
+            ]
+            if not existing:
                 return []
             # Use the borrowed read connection, never self._conn: handing the shared writer connection to a
             # helper here executes on it without self._lock — the same unsynchronized-read class as
             # #99349/#90734.
-            delegate_ids = _collect_delegate_child_ids(conn, [session_id])
-        return [session_id, *sorted(delegate_ids)]
+            delegate_ids = _collect_delegate_child_ids(conn, existing)
+        return [*existing, *sorted(delegate_ids)]
 
     def delete_session(
         self, session_id: str, sessions_dir: Optional[Path] = None,
