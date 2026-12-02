@@ -193,7 +193,8 @@ export default function Environment() {
     try {
       const r = await linuxBootstrap(distro === 'none' ? 'skip' : distro)
       if (!r || r.ok === false) {
-        setError(t('setup.env.installFailed'))
+        const detail = r?.error || (r?.steps && r.steps !== '[]' ? r.steps : '')
+        setError(detail ? `${t('setup.env.installFailed')}\n${detail}` : t('setup.env.installFailed'))
         return
       }
       const st = await linuxStatus().catch(() => null)

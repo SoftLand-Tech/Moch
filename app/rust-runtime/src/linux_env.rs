@@ -1,0 +1,970 @@
+use crate::state::{get_config, jni_download_file, RuntimeConfig};
+use flate2::read::GzDecoder;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{BufReader, Read};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+pub const PROOT_URL: &str =
+    "https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.102_aarch64.deb";
+pub const LIBTALLOC_URL: &str =
+    "https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb";
+pub const SHMEM_URL: &str =
+    "https://packages.termux.dev/apt/termux-main/pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb";
+
+pub const UBUNTU_URL: &str =
+    "https://cdimage.ubuntu.com/ubuntu-base/releases/noble/release/ubuntu-base-24.04.4-base-arm64.tar.gz";
+pub const DEBIAN_URL: &str =
+    "https://github.com/debuerreotype/docker-debian-artifacts/raw/dist-arm64v8/bookworm/oci/blobs/rootfs.tar.gz";
+
+pub const PROOT_SHA256: &str = "10a394b585c2fc2b2c8502544f4e5f1be581dc8bfff79e8ba62f16207423e030";
+pub const LIBTALLOC_SHA256: &str = "556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7";
+pub const SHMEM_SHA256_REAL: &str = "0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6";
+pub const UBUNTU_SHA256: &str = "04207713ece899c3740823d33690441ad3a7f0ded1101aca744e2b0f37ac7ff2";
+pub const DEBIAN_SHA256: &str = "5253071eb43403aa847239c81e354ab7f008a222e5f909eb323f9db555504a95";
+
+pub const LINKER64: &str = "/system/bin/linker64";
+pub const LOADER_LIB_NAME: &str = "libproot-loader.so";
+pub const STAMP_NAME: &str = ".provision-stamp";
+pub const STAMP_MECHANISM: u32 = 2;
+pub const SHIM_FORMAT: u32 = 7;
+
+pub const FAKE_UTSNAME: &str =
+    "\\Linux\\localhost\\6.17.0-moch\\#1 SMP PREEMPT_DYNAMIC\\aarch64\\localdomain\\-1\\";
+
+pub const GUEST_HOME: &str = "/root";
+pub const GUEST_PATH_PREFIX: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+const DNS_RESOLV: &str = "nameserver 8.8.8.8\nnameserver 1.1.1.1\n";
+
+static SIZE_MB_CACHE: OnceLock<Mutex<Option<f64>>> = OnceLock::new();
+
+fn size_cache() -> &'static Mutex<Option<f64>> {
+    SIZE_MB_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+pub fn pinned_sha256(url: &str) -> Option<&'static str> {
+    match url {
+        PROOT_URL => Some(PROOT_SHA256),
+        LIBTALLOC_URL => Some(LIBTALLOC_SHA256),
+        SHMEM_URL => Some(SHMEM_SHA256_REAL),
+        UBUNTU_URL => Some(UBUNTU_SHA256),
+        DEBIAN_URL => Some(DEBIAN_SHA256),
+        _ => None,
+    }
+}
+
+pub fn rootfs_url_for_distro(distro: &str) -> Option<&'static str> {
+    match distro {
+        "ubuntu-24.04" => Some(UBUNTU_URL),
+        "debian-12" => Some(DEBIAN_URL),
+        _ => None,
+    }
+}
+
+pub fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut f = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = f
+            .read(&mut buf)
+            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        hex.push_str(&format!("{:02x}", b));
+    }
+    Ok(hex)
+}
+
+pub fn download_and_verify<F>(url: &str, dest: &Path, downloader: F) -> Result<(), String>
+where
+    F: FnOnce(&str, &str) -> Result<(), String>,
+{
+    let pin = pinned_sha256(url)
+        .ok_or_else(|| format!("refusing to download {url}: no pinned sha256 (fail closed)"))?;
+    let dest_str = dest
+        .to_str()
+        .ok_or_else(|| "non-UTF8 destination path".to_string())?;
+    downloader(url, dest_str)?;
+    let got = sha256_file(dest)?;
+    if got != pin {
+        let _ = fs::remove_file(dest);
+        return Err(format!(
+            "sha256 mismatch for {}: got {got}, pinned {pin}",
+            url.rsplit('/').next().unwrap_or(url)
+        ));
+    }
+    Ok(())
+}
+
+pub fn ar_extract_member(ar_path: &Path, member_name: &str, dest: &Path) -> Result<(), String> {
+    let data = fs::read(ar_path).map_err(|e| format!("read ar {}: {e}", ar_path.display()))?;
+    if data.len() < 8 || &data[..8] != b"!<arch>\n" {
+        return Err(format!("not an ar archive: {}", ar_path.display()));
+    }
+    let mut off = 8usize;
+    while off + 60 <= data.len() {
+        let header = &data[off..off + 60];
+        let raw_name = String::from_utf8_lossy(&header[0..16]);
+        let name = raw_name.trim_end().trim_end_matches('/');
+        let size_str = String::from_utf8_lossy(&header[48..58]);
+        let size: usize = size_str
+            .trim()
+            .parse()
+            .map_err(|e| format!("bad ar size '{size_str}': {e}"))?;
+        let body_start = off + 60;
+        let body_end = body_start + size;
+        if body_end > data.len() {
+            return Err("truncated ar member".to_string());
+        }
+        if name == member_name {
+            fs::write(dest, &data[body_start..body_end])
+                .map_err(|e| format!("write {}: {e}", dest.display()))?;
+            return Ok(());
+        }
+        off = body_end + (size % 2);
+    }
+    Err(format!("member {member_name:?} not found in {}", ar_path.display()))
+}
+
+fn normalize_lexical(path: &Path) -> Result<PathBuf, String> {
+    let mut stack: Vec<Component<'_>> = Vec::new();
+    for c in path.components() {
+        match c {
+            Component::Prefix(p) => stack.push(Component::Prefix(p)),
+            Component::RootDir => {
+                stack.clear();
+                stack.push(Component::RootDir);
+            }
+            Component::CurDir => {}
+            Component::ParentDir => match stack.last() {
+                Some(Component::Normal(_)) => {
+                    stack.pop();
+                }
+                Some(Component::RootDir) | None => {
+                    return Err("path escapes destination root".to_string());
+                }
+                _ => {
+                    stack.push(Component::ParentDir);
+                }
+            },
+            Component::Normal(s) => stack.push(Component::Normal(s)),
+        }
+    }
+    Ok(stack.iter().collect())
+}
+
+/// Traversal predicate matching `linux_env.py::_check_member`:
+/// - member path must be relative and normalize inside `dest`
+/// - relative symlink/hardlink targets must normalize inside `dest`
+/// - absolute symlink targets are allowed verbatim (guest paths under proot)
+pub fn check_tar_member(
+    dest: &Path,
+    member_rel: &Path,
+    is_symlink: bool,
+    is_hardlink: bool,
+    link_target: Option<&Path>,
+) -> Result<PathBuf, String> {
+    if member_rel.is_absolute() {
+        return Err(format!("unsafe member path (absolute): {}", member_rel.display()));
+    }
+    let joined = dest.join(member_rel);
+    let norm = normalize_lexical(&joined)?;
+    let dest_norm = normalize_lexical(dest)?;
+    if !norm.starts_with(&dest_norm) {
+        return Err(format!("unsafe member path (escapes dest): {}", member_rel.display()));
+    }
+    if (is_symlink || is_hardlink) && link_target.is_some() {
+        let target = link_target.unwrap();
+        if target.is_absolute() {
+            return Ok(norm);
+        }
+        let base = if is_symlink {
+            norm.parent().unwrap_or(&dest_norm).to_path_buf()
+        } else {
+            dest_norm.clone()
+        };
+        let target_norm = normalize_lexical(&base.join(target))?;
+        if !target_norm.starts_with(&dest_norm) {
+            return Err(format!(
+                "unsafe link target {} on member {}",
+                target.display(),
+                member_rel.display()
+            ));
+        }
+    }
+    Ok(norm)
+}
+
+pub fn safe_extract_tar_reader<R: Read>(reader: R, dest: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest).map_err(|e| format!("mkdir {}: {e}", dest.display()))?;
+    let mut archive = tar::Archive::new(reader);
+    archive.set_preserve_permissions(true);
+    archive.set_preserve_mtime(false);
+    archive.set_unpack_xattrs(false);
+
+    let entries = archive
+        .entries()
+        .map_err(|e| format!("read tar entries: {e}"))?;
+
+    let mut deferred_hardlinks: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let dest_norm = normalize_lexical(dest)?;
+
+    for entry_res in entries {
+        let mut entry = entry_res.map_err(|e| format!("tar entry: {e}"))?;
+        let path = entry
+            .path()
+            .map_err(|e| format!("tar entry path: {e}"))?
+            .into_owned();
+        let entry_type = entry.header().entry_type();
+        let is_sym = entry_type.is_symlink();
+        let is_hard = entry_type.is_hard_link();
+        let link_name = entry
+            .link_name()
+            .map_err(|e| format!("tar link name: {e}"))?
+            .map(|p| p.into_owned());
+
+        let target_path = check_tar_member(&dest_norm, &path, is_sym, is_hard, link_name.as_deref())?;
+
+        if entry_type.is_dir() {
+            if fs::symlink_metadata(&target_path)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            fs::create_dir_all(&target_path)
+                .map_err(|e| format!("mkdir {}: {e}", target_path.display()))?;
+            continue;
+        }
+        if let Some(parent) = target_path.parent() {
+            if !fs::symlink_metadata(parent)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false)
+            {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("mkdir parent {}: {e}", parent.display()))?;
+            }
+        }
+        if is_sym {
+            if let Some(link) = link_name {
+                let _ = fs::remove_file(&target_path);
+                std::os::unix::fs::symlink(&link, &target_path).map_err(|e| {
+                    format!(
+                        "symlink {} -> {}: {e}",
+                        target_path.display(),
+                        link.display()
+                    )
+                })?;
+            }
+            continue;
+        }
+        if is_hard {
+            if let Some(link) = link_name {
+                let src = dest_norm.join(link);
+                deferred_hardlinks.push((src, target_path));
+            }
+            continue;
+        }
+        if entry_type.is_file() {
+            let _ = fs::remove_file(&target_path);
+            let mut out = File::create(&target_path)
+                .map_err(|e| format!("create {}: {e}", target_path.display()))?;
+            std::io::copy(&mut entry, &mut out)
+                .map_err(|e| format!("extract {}: {e}", target_path.display()))?;
+            if let Ok(mode) = entry.header().mode() {
+                let _ = fs::set_permissions(
+                    &target_path,
+                    fs::Permissions::from_mode((mode & 0o777) | 0o200),
+                );
+            }
+        }
+    }
+
+    for (src, dst) in deferred_hardlinks {
+        let _ = fs::remove_file(&dst);
+        if fs::hard_link(&src, &dst).is_err() && src.exists() {
+            let _ = fs::copy(&src, &dst);
+        }
+    }
+    Ok(())
+}
+
+pub fn extract_tar_auto(tarball: &Path, dest: &Path) -> Result<(), String> {
+    let mut f = File::open(tarball).map_err(|e| format!("open {}: {e}", tarball.display()))?;
+    let mut magic = [0u8; 6];
+    let n = f.read(&mut magic).unwrap_or(0);
+    drop(f);
+
+    let file = File::open(tarball).map_err(|e| format!("reopen {}: {e}", tarball.display()))?;
+    let buf = BufReader::new(file);
+    if n >= 2 && magic[0] == 0x1f && magic[1] == 0x8b {
+        safe_extract_tar_reader(GzDecoder::new(buf), dest)
+    } else if n >= 6 && &magic[..6] == b"\xfd7zXZ\x00" {
+        let mut decompressed = Vec::new();
+        let mut reader = buf;
+        lzma_rs::xz_decompress(&mut reader, &mut decompressed)
+            .map_err(|e| format!("xz decompress {}: {e}", tarball.display()))?;
+        safe_extract_tar_reader(&decompressed[..], dest)
+    } else {
+        safe_extract_tar_reader(buf, dest)
+    }
+}
+
+fn deb_extract_file(deb: &Path, td: &Path, path_suffix: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(td).map_err(|e| format!("mkdir {}: {e}", td.display()))?;
+    let data_tar = td.join("data.tar.xz");
+    ar_extract_member(deb, "data.tar.xz", &data_tar)?;
+    let root = td.join("deb");
+    extract_tar_auto(&data_tar, &root)?;
+
+    fn find_suffix(dir: &Path, suffix: &str, hits: &mut Vec<PathBuf>) {
+        if let Ok(rd) = fs::read_dir(dir) {
+            for ent in rd.flatten() {
+                let p = ent.path();
+                if p.is_dir() {
+                    find_suffix(&p, suffix, hits);
+                } else if p.is_file() {
+                    if let Some(s) = p.to_str() {
+                        if s.ends_with(suffix) {
+                            hits.push(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut hits = Vec::new();
+    find_suffix(&root, path_suffix, &mut hits);
+    hits.sort();
+    hits.into_iter()
+        .next()
+        .ok_or_else(|| format!("{path_suffix:?} not found in {}", deb.display()))
+}
+
+pub fn ensure_guest_dns(linux_dir: &Path) {
+    let resolv = linux_dir.join("rootfs").join("etc").join("resolv.conf");
+    if let Ok(meta) = fs::metadata(&resolv) {
+        if meta.len() > 0 {
+            return;
+        }
+    }
+    if let Some(parent) = resolv.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&resolv, DNS_RESOLV);
+}
+
+pub fn ensure_guest_sh_is_bash(linux_dir: &Path) {
+    let guest_sh = linux_dir.join("rootfs").join("bin").join("sh");
+    let guest_bash = linux_dir.join("rootfs").join("usr").join("bin").join("bash");
+    if guest_bash.exists() {
+        if let Ok(target) = fs::read_link(&guest_sh) {
+            if target.to_string_lossy().contains("dash") {
+                let _ = fs::remove_file(&guest_sh);
+                let _ = std::os::unix::fs::symlink("/usr/bin/bash", &guest_sh);
+            }
+        }
+    }
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct ProvisionStamp {
+    mechanism: Option<u32>,
+    proot: Option<String>,
+    libtalloc: Option<String>,
+    shmem: Option<String>,
+    rootfs: Option<String>,
+}
+
+fn read_stamp(linux_dir: &Path) -> ProvisionStamp {
+    let path = linux_dir.join(STAMP_NAME);
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn write_stamp(linux_dir: &Path, rootfs_url: &str) -> Result<(), String> {
+    let stamp = ProvisionStamp {
+        mechanism: Some(STAMP_MECHANISM),
+        proot: Some(PROOT_URL.to_string()),
+        libtalloc: Some(LIBTALLOC_URL.to_string()),
+        shmem: Some(SHMEM_URL.to_string()),
+        rootfs: Some(rootfs_url.to_string()),
+    };
+    let text = serde_json::to_string_pretty(&stamp).map_err(|e| e.to_string())? + "\n";
+    fs::write(linux_dir.join(STAMP_NAME), text).map_err(|e| format!("write stamp: {e}"))
+}
+
+fn rootfs_size_mb(rootfs: &Path) -> f64 {
+    fn walk(dir: &Path, total: &mut u64) {
+        if let Ok(rd) = fs::read_dir(dir) {
+            for ent in rd.flatten() {
+                let p = ent.path();
+                if let Ok(meta) = fs::symlink_metadata(&p) {
+                    if meta.is_dir() {
+                        walk(&p, total);
+                    } else if meta.is_file() {
+                        *total = total.saturating_add(meta.len());
+                    }
+                }
+            }
+        }
+    }
+    if !rootfs.exists() {
+        return 0.0;
+    }
+    let mut total = 0u64;
+    walk(rootfs, &mut total);
+    ((total as f64 / 1_000_000.0) * 10.0).round() / 10.0
+}
+
+fn shim_body(linux_dir: &Path) -> String {
+    format!(
+        "#!/system/bin/sh\n# moch-shim-format: {SHIM_FORMAT}\n\
+         : \"${{MOCH_NATIVE_LIB_DIR:?moch linux: MOCH_NATIVE_LIB_DIR unset}}\"\n\
+         LD=\"{ld}\"\n\
+         export LD_LIBRARY_PATH=\"$LD/bin/lib\"\n\
+         export PROOT_LOADER=\"$MOCH_NATIVE_LIB_DIR/{LOADER_LIB_NAME}\"\n\
+         export PROOT_TMP_DIR=\"$LD/tmp\"\n\
+         mkdir -p \"$LD/tmp\"\n\
+         [ -s \"$LD/rootfs/etc/resolv.conf\" ] || printf 'nameserver 8.8.8.8\\nnameserver 1.1.1.1\\n' > \"$LD/rootfs/etc/resolv.conf\"\n\
+         WS=\"${{MOCH_WORKSPACE:-$LD/../workspace}}\"\n\
+         SC=\"${{TMPDIR:-$LD/../cache/scratch}}\"\n\
+         export HOME={GUEST_HOME}\n\
+         export PATH=\"{GUEST_PATH_PREFIX}:$PATH\"\n\
+         exec {LINKER64} \"$LD/bin/proot\" -r \"$LD/rootfs\" \\\n\
+           -b \"$WS:/workspace\" -b \"$WS:$WS\" -b \"$SC:$SC\" -b /dev -b /proc -0 \\\n\
+           --link2symlink --sysvipc -L --kernel-release='{FAKE_UTSNAME}' \\\n\
+           -w /workspace /bin/bash \"$@\"\n",
+        ld = linux_dir.display()
+    )
+}
+
+pub fn ensure_shims(cfg: &RuntimeConfig) -> Result<(), String> {
+    let bin_dir = cfg.linux_dir.join("bin");
+    fs::create_dir_all(&bin_dir).map_err(|e| format!("mkdir bin: {e}"))?;
+    let _ = fs::create_dir_all(cfg.linux_dir.join("tmp"));
+    let body = shim_body(&cfg.linux_dir);
+    for name in ["sh", "bash"] {
+        let p = bin_dir.join(name);
+        fs::write(&p, &body).map_err(|e| format!("write shim {name}: {e}"))?;
+        let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o755));
+    }
+    ensure_guest_sh_is_bash(&cfg.linux_dir);
+    Ok(())
+}
+
+pub fn bootstrap(distro: &str) -> serde_json::Value {
+    if distro == "skip" {
+        return json!({
+            "ok": true,
+            "skipped": true,
+            "steps": ["Skipped — no Linux guest installed"]
+        });
+    }
+    let Some(rootfs_url) = rootfs_url_for_distro(distro) else {
+        return json!({
+            "ok": false,
+            "error": format!("unsupported distro: {distro}"),
+            "steps": []
+        });
+    };
+    if std::env::consts::ARCH != "aarch64" {
+        return json!({
+            "ok": false,
+            "error": format!("Moch Linux requires an arm64 device (got {})", std::env::consts::ARCH),
+            "steps": []
+        });
+    }
+    let cfg = match get_config() {
+        Ok(c) => c,
+        Err(e) => return json!({ "ok": false, "error": e, "steps": [] }),
+    };
+
+    let loader = cfg.native_lib_dir.join(LOADER_LIB_NAME);
+    if !loader.exists() {
+        return json!({
+            "ok": false,
+            "error": format!("app built without {LOADER_LIB_NAME} at {}", loader.display()),
+            "steps": []
+        });
+    }
+
+    let bin_dir = cfg.linux_dir.join("bin");
+    let lib_dir = bin_dir.join("lib");
+    let rootfs = cfg.linux_dir.join("rootfs");
+    if let Err(e) = fs::create_dir_all(&lib_dir) {
+        return json!({ "ok": false, "error": format!("mkdir {}: {e}", lib_dir.display()), "steps": [] });
+    }
+    let _ = fs::create_dir_all(&cfg.workspace_dir);
+    let _ = fs::create_dir_all(&cfg.scratch_dir);
+    let _ = fs::create_dir_all(cfg.linux_dir.join("tmp"));
+
+    let stamp = read_stamp(&cfg.linux_dir);
+    let mut steps: Vec<String> = Vec::new();
+    let dl = |u: &str, d: &str| jni_download_file(u, d);
+
+    let tmp_base = cfg.linux_dir.join("bootstrap_tmp");
+    let _ = fs::remove_dir_all(&tmp_base);
+    let _ = fs::create_dir_all(&tmp_base);
+
+    // 1. proot
+    let proot_bin = bin_dir.join("proot");
+    if !proot_bin.exists() || stamp.proot.as_deref() != Some(PROOT_URL) {
+        let deb = tmp_base.join("proot.deb");
+        let work = tmp_base.join("proot_work");
+        let res = download_and_verify(PROOT_URL, &deb, dl)
+            .and_then(|_| deb_extract_file(&deb, &work, "usr/bin/proot"))
+            .and_then(|src| {
+                fs::copy(&src, &proot_bin).map_err(|e| format!("copy proot: {e}"))?;
+                fs::set_permissions(&proot_bin, fs::Permissions::from_mode(0o755))
+                    .map_err(|e| format!("chmod proot: {e}"))
+            });
+        if let Err(e) = res {
+            steps.push(format!("proot: FAILED {e}"));
+            let _ = fs::remove_dir_all(&tmp_base);
+            return json!({ "ok": false, "error": e, "steps": steps });
+        }
+        steps.push("proot: ok".to_string());
+    }
+    let _ = fs::set_permissions(&proot_bin, fs::Permissions::from_mode(0o755));
+
+    // 2. libtalloc
+    let talloc_dst = lib_dir.join("libtalloc.so.2");
+    if !talloc_dst.exists() || stamp.libtalloc.as_deref() != Some(LIBTALLOC_URL) {
+        let deb = tmp_base.join("libtalloc.deb");
+        let work = tmp_base.join("talloc_work");
+        let res = download_and_verify(LIBTALLOC_URL, &deb, dl)
+            .and_then(|_| deb_extract_file(&deb, &work, "libtalloc.so.2"))
+            .and_then(|src| {
+                fs::copy(&src, &talloc_dst).map_err(|e| format!("copy libtalloc: {e}"))?;
+                Ok(())
+            });
+        if let Err(e) = res {
+            steps.push(format!("libtalloc: FAILED {e}"));
+            let _ = fs::remove_dir_all(&tmp_base);
+            return json!({ "ok": false, "error": e, "steps": steps });
+        }
+        steps.push("libtalloc: ok".to_string());
+    }
+
+    // 3. libandroid-shmem
+    let shmem_dst = lib_dir.join("libandroid-shmem.so");
+    if !shmem_dst.exists() || stamp.shmem.as_deref() != Some(SHMEM_URL) {
+        let deb = tmp_base.join("shmem.deb");
+        let work = tmp_base.join("shmem_work");
+        let res = download_and_verify(SHMEM_URL, &deb, dl)
+            .and_then(|_| deb_extract_file(&deb, &work, "libandroid-shmem.so"))
+            .and_then(|src| {
+                fs::copy(&src, &shmem_dst).map_err(|e| format!("copy shmem: {e}"))?;
+                Ok(())
+            });
+        if let Err(e) = res {
+            steps.push(format!("libandroid-shmem: FAILED {e}"));
+            let _ = fs::remove_dir_all(&tmp_base);
+            return json!({ "ok": false, "error": e, "steps": steps });
+        }
+        steps.push("libandroid-shmem: ok".to_string());
+    }
+
+    // 4. shims
+    if let Err(e) = ensure_shims(&cfg) {
+        steps.push(format!("shims: FAILED {e}"));
+        let _ = fs::remove_dir_all(&tmp_base);
+        return json!({ "ok": false, "error": e, "steps": steps });
+    }
+    steps.push("shims: ok".to_string());
+
+    // 5. rootfs
+    if stamp.rootfs.is_some() && stamp.rootfs.as_deref() != Some(rootfs_url) && rootfs.exists() {
+        let _ = fs::remove_dir_all(&rootfs);
+    }
+    if !rootfs.join("etc").join("os-release").exists() {
+        let fname = rootfs_url.rsplit('/').next().unwrap_or("rootfs.tar.gz");
+        let tarball = tmp_base.join(fname);
+        let res = download_and_verify(rootfs_url, &tarball, dl)
+            .and_then(|_| extract_tar_auto(&tarball, &rootfs));
+        if let Err(e) = res {
+            steps.push(format!("rootfs: FAILED {e}"));
+            let _ = fs::remove_dir_all(&tmp_base);
+            return json!({ "ok": false, "error": e, "steps": steps });
+        }
+        steps.push("rootfs: ok".to_string());
+    }
+    let _ = fs::remove_dir_all(&tmp_base);
+
+    ensure_guest_sh_is_bash(&cfg.linux_dir);
+    ensure_guest_dns(&cfg.linux_dir);
+    steps.push("dns: ok".to_string());
+
+    if let Err(e) = write_stamp(&cfg.linux_dir, rootfs_url) {
+        steps.push(format!("stamp: FAILED {e}"));
+        return json!({ "ok": false, "error": e, "steps": steps });
+    }
+    steps.push("stamp: ok".to_string());
+
+    if let Ok(mut c) = size_cache().lock() {
+        *c = Some(rootfs_size_mb(&rootfs));
+    }
+
+    json!({
+        "ok": true,
+        "steps": steps
+    })
+}
+
+pub fn resolve_guest_cwd(cwd: Option<&str>, workspace: &Path) -> (String, Option<String>) {
+    let Some(raw) = cwd.map(str::trim).filter(|s| !s.is_empty()) else {
+        return ("/workspace".to_string(), None);
+    };
+    let ws = normalize_lexical(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+
+    if raw == "/workspace" || raw.starts_with("/workspace/") {
+        let sub = raw.trim_start_matches("/workspace").trim_start_matches('/');
+        if sub.is_empty() {
+            return ("/workspace".to_string(), None);
+        }
+        let rel = normalize_lexical(Path::new(sub));
+        if let Ok(rel_p) = rel {
+            let rel_s = rel_p.to_string_lossy().to_string();
+            if rel_s.is_empty() || rel_s == "." || rel_s == ".." || rel_s.starts_with("../") {
+                return ("/workspace".to_string(), None);
+            }
+            let host = ws.join(&rel_p);
+            if host.is_dir() {
+                return (format!("/workspace/{rel_s}"), None);
+            }
+        }
+        return ("/workspace".to_string(), None);
+    }
+
+    let host_path = PathBuf::from(raw);
+    if let Ok(host_norm) = normalize_lexical(&host_path) {
+        if host_norm == ws {
+            return ("/workspace".to_string(), None);
+        }
+        if let Ok(rel) = host_norm.strip_prefix(&ws) {
+            let rel_s = rel.to_string_lossy().replace('\\', "/");
+            if !rel_s.is_empty() && host_norm.is_dir() {
+                return (format!("/workspace/{rel_s}"), None);
+            }
+            return ("/workspace".to_string(), None);
+        }
+        if host_norm == Path::new("/") {
+            return ("/workspace".to_string(), None);
+        }
+        if host_norm.is_dir() {
+            let s = host_norm.to_string_lossy().to_string();
+            return (s.clone(), Some(s));
+        }
+    }
+    ("/workspace".to_string(), None)
+}
+
+pub fn build_guest_launch(
+    cfg: &RuntimeConfig,
+    guest_argv: &[&str],
+    cwd: Option<&str>,
+    extra_env: Option<&HashMap<String, String>>,
+) -> Result<(Vec<String>, HashMap<String, String>), String> {
+    let proot = cfg.linux_dir.join("bin").join("proot");
+    let rootfs = cfg.linux_dir.join("rootfs");
+    if !proot.exists() || !rootfs.join("etc").join("os-release").exists() {
+        return Err("guest not bootstrapped".to_string());
+    }
+    let _ = fs::create_dir_all(cfg.linux_dir.join("tmp"));
+    let _ = fs::create_dir_all(&cfg.workspace_dir);
+    let _ = fs::create_dir_all(&cfg.scratch_dir);
+
+    let (workdir, mut extra_bind) = resolve_guest_cwd(cwd, &cfg.workspace_dir);
+    let ws_str = cfg.workspace_dir.to_string_lossy().to_string();
+    let sc_str = cfg.scratch_dir.to_string_lossy().to_string();
+    let hh_str = cfg.hermes_home.to_string_lossy().to_string();
+
+    if let Some(ref eb) = extra_bind {
+        if eb == &ws_str || eb == &sc_str || eb == &hh_str {
+            extra_bind = None;
+        }
+    }
+
+    let mut env: HashMap<String, String> = std::env::vars().collect();
+    env.remove("LD_PRELOAD");
+    env.insert(
+        "LD_LIBRARY_PATH".to_string(),
+        cfg.linux_dir.join("bin").join("lib").to_string_lossy().to_string(),
+    );
+    env.insert(
+        "PROOT_LOADER".to_string(),
+        cfg.native_lib_dir
+            .join(LOADER_LIB_NAME)
+            .to_string_lossy()
+            .to_string(),
+    );
+    env.insert(
+        "PROOT_TMP_DIR".to_string(),
+        cfg.linux_dir.join("tmp").to_string_lossy().to_string(),
+    );
+    env.insert("HOME".to_string(), GUEST_HOME.to_string());
+    let old_path = env.get("PATH").cloned().unwrap_or_default();
+    env.insert(
+        "PATH".to_string(),
+        if old_path.is_empty() {
+            GUEST_PATH_PREFIX.to_string()
+        } else {
+            format!("{GUEST_PATH_PREFIX}:{old_path}")
+        },
+    );
+    env.insert("TMPDIR".to_string(), sc_str.clone());
+    if let Some(extras) = extra_env {
+        for (k, v) in extras {
+            env.insert(k.clone(), v.clone());
+        }
+    }
+
+    let mut argv = vec![
+        LINKER64.to_string(),
+        proot.to_string_lossy().to_string(),
+        "-r".to_string(),
+        rootfs.to_string_lossy().to_string(),
+        "-b".to_string(),
+        format!("{ws_str}:/workspace"),
+        "-b".to_string(),
+        format!("{ws_str}:{ws_str}"),
+        "-b".to_string(),
+        format!("{sc_str}:{sc_str}"),
+        "-b".to_string(),
+        format!("{hh_str}:{hh_str}"),
+    ];
+    if let Some(eb) = extra_bind {
+        argv.push("-b".to_string());
+        argv.push(format!("{eb}:{eb}"));
+    }
+    argv.extend([
+        "-b".to_string(),
+        "/dev".to_string(),
+        "-b".to_string(),
+        "/proc".to_string(),
+        "-0".to_string(),
+        "--link2symlink".to_string(),
+        "--sysvipc".to_string(),
+        "-L".to_string(),
+        format!("--kernel-release={FAKE_UTSNAME}"),
+        "-w".to_string(),
+        workdir,
+    ]);
+    for a in guest_argv {
+        argv.push((*a).to_string());
+    }
+    Ok((argv, env))
+}
+
+pub fn exec_in_guest(command: &str, timeout_s: u64) -> serde_json::Value {
+    let cfg = match get_config() {
+        Ok(c) => c,
+        Err(e) => return json!({ "ok": false, "error": e }),
+    };
+    let (argv, env) = match build_guest_launch(&cfg, &["/bin/sh", "-c", command], None, None) {
+        Ok(v) => v,
+        Err(e) => return json!({ "ok": false, "error": e }),
+    };
+
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..])
+        .env_clear()
+        .envs(&env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return json!({ "ok": false, "error": format!("spawn failed: {e}") }),
+    };
+
+    let stdout_handle = child.stdout.take().map(|mut s| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).to_string()
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut s| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).to_string()
+        })
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(timeout_s.max(1));
+    let exit_status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => break None,
+        }
+    };
+
+    match exit_status {
+        None => {
+            if let Some(h) = stdout_handle {
+                let _ = h.join();
+            }
+            if let Some(h) = stderr_handle {
+                let _ = h.join();
+            }
+            json!({ "ok": false, "error": "timeout" })
+        }
+        Some(st) => {
+            let stdout = stdout_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+            let stderr = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+            let code = st.code().unwrap_or(-1);
+            json!({
+                "ok": st.success(),
+                "exit": code,
+                "stdout": stdout,
+                "stderr": stderr,
+            })
+        }
+    }
+}
+
+pub fn status(walk: bool) -> serde_json::Value {
+    let cfg = match get_config() {
+        Ok(c) => c,
+        Err(_) => {
+            return json!({
+                "bootstrapped": false,
+                "rootfs_exists": false,
+                "distro": serde_json::Value::Null,
+                "loader_ok": false,
+                "size_mb": 0.0
+            })
+        }
+    };
+    let proot = cfg.linux_dir.join("bin").join("proot");
+    let rootfs = cfg.linux_dir.join("rootfs");
+    let os_release = rootfs.join("etc").join("os-release");
+    let mut distro: Option<String> = None;
+    if let Ok(text) = fs::read_to_string(&os_release) {
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("PRETTY_NAME=") {
+                distro = Some(rest.trim().trim_matches('"').to_string());
+                break;
+            }
+        }
+    }
+    let loader_ok = cfg.native_lib_dir.join(LOADER_LIB_NAME).exists();
+    let size_mb = {
+        let mut guard = size_cache().lock().unwrap();
+        if walk || guard.is_none() {
+            *guard = Some(rootfs_size_mb(&rootfs));
+        }
+        guard.unwrap_or(0.0)
+    };
+    let installed = proot.exists() && os_release.exists();
+    json!({
+        "bootstrapped": installed,
+        "rootfs_exists": installed,
+        "distro": distro,
+        "loader_ok": loader_ok,
+        "size_mb": size_mb
+    })
+}
+
+pub fn reset() -> serde_json::Value {
+    if let Ok(mut c) = size_cache().lock() {
+        *c = None;
+    }
+    let cfg = match get_config() {
+        Ok(c) => c,
+        Err(e) => return json!({ "ok": false, "error": e }),
+    };
+    if !cfg.linux_dir.exists() {
+        return json!({ "ok": true, "removed": true, "leftovers": [] });
+    }
+    let _ = fs::remove_dir_all(&cfg.linux_dir);
+    let _ = fs::remove_file(cfg.linux_dir.join(STAMP_NAME));
+    let mut leftovers = Vec::new();
+    if let Ok(rd) = fs::read_dir(&cfg.linux_dir) {
+        for ent in rd.flatten() {
+            leftovers.push(ent.file_name().to_string_lossy().to_string());
+        }
+    }
+    leftovers.sort();
+    json!({
+        "ok": true,
+        "removed": leftovers.is_empty(),
+        "leftovers": leftovers
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_member_blocks_escape_and_allows_guest_abs_symlink() {
+        let dest = Path::new("/tmp/test-rootfs");
+        assert!(check_tar_member(dest, Path::new("usr/bin/bash"), false, false, None).is_ok());
+        assert!(check_tar_member(dest, Path::new("/etc/passwd"), false, false, None).is_err());
+        assert!(check_tar_member(dest, Path::new("../evil"), false, false, None).is_err());
+        // Guest-absolute symlink is allowed
+        assert!(check_tar_member(
+            dest,
+            Path::new("etc/alternatives/awk"),
+            true,
+            false,
+            Some(Path::new("/usr/bin/mawk"))
+        )
+        .is_ok());
+        // Escaping relative symlink is blocked
+        assert!(check_tar_member(
+            dest,
+            Path::new("bin/bad"),
+            true,
+            false,
+            Some(Path::new("../../../etc/shadow"))
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn resolve_guest_cwd_maps_workspace() {
+        let tmp = std::env::temp_dir().join("moch-cwd-test");
+        let proj = tmp.join("myproj");
+        let _ = fs::create_dir_all(&proj);
+        assert_eq!(resolve_guest_cwd(None, &tmp), ("/workspace".into(), None));
+        assert_eq!(
+            resolve_guest_cwd(Some(proj.to_str().unwrap()), &tmp),
+            ("/workspace/myproj".into(), None)
+        );
+        assert_eq!(
+            resolve_guest_cwd(Some("/workspace/../etc"), &tmp),
+            ("/workspace".into(), None)
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

@@ -37,6 +37,35 @@ def start(notifier) -> None:
     threading.Thread(target=_loop, name="moch-cron-knocks", daemon=True).start()
 
 
+class _HttpKnockNotifier:
+    """Forwards cron knocks from inside proot to the host Rust control server."""
+
+    def __init__(self, control_url: str, control_token: str) -> None:
+        self._url = control_url.rstrip("/") + "/knock"
+        self._token = control_token
+
+    def knock(self, title: str, text: str) -> None:
+        import urllib.request
+
+        payload = json.dumps({"title": title, "text": text}).encode("utf-8")
+        req = urllib.request.Request(
+            self._url,
+            data=payload,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "X-Moch-Control-Token": self._token,
+            },
+        )
+        with urllib.request.urlopen(req, timeout=5):
+            pass
+
+
+def start_http(control_url: str, control_token: str) -> None:
+    """Start the watcher forwarding knocks to the host control HTTP endpoint."""
+    start(_HttpKnockNotifier(control_url, control_token))
+
+
 def _jobs_by_id(home: Path) -> dict[str, str]:
     try:
         data = json.loads((home / "cron" / "jobs.json").read_text(encoding="utf-8"))

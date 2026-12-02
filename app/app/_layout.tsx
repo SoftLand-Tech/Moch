@@ -34,6 +34,7 @@ import { pruneRelayMedia } from '../src/lib/mediaCache'
 import { C, loadTheme, useStyles } from '../src/lib/theme'
 import { loadActiveBot } from '../src/lib/fleet'
 import { loadThinker, loadOpencodeOneShot, thinkerAtom, ocOneShotAtom } from '../src/lib/thinker'
+import { hasNativeOpencodeEnsure } from '../src/lib/mochiRuntime'
 import { ocEnsureServer } from '../src/lib/opencodeClient'
 import { loadOnboarded } from '../src/lib/aboutMe'
 
@@ -264,7 +265,8 @@ export default function RootLayout() {
   // failures stay silent here because the picker and the send path both
   // re-ensure on demand (and surface the real error if that fails too).
   useEffect(() => {
-    if (!online || thinker !== 'opencode' || ocOneShot) return
+    if (thinker !== 'opencode' || ocOneShot) return
+    if (!online && !hasNativeOpencodeEnsure()) return
     void ocEnsureServer().catch(() => {})
   }, [online, thinker, ocOneShot])
 
@@ -375,7 +377,7 @@ export default function RootLayout() {
         <Stack.Screen name="onboarding/providers" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding/about" options={{ headerShown: false }} />
       </Stack>
-      {!online && state !== 'idle' && bootStruggling ? (
+      {!online && state !== 'idle' && bootStruggling && thinker !== 'opencode' ? (
         <View style={s.overlay}>
           {/* Mochi inside the veil — made VISIBLE so the connecting/offline
               states actually show. The overlay instance mounts cold per

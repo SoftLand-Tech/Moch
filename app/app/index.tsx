@@ -8,6 +8,7 @@ import { Card, GhostBtn, PrimaryBtn, Txt } from '../src/components/ui'
 import { C, useStyles } from '../src/lib/theme'
 import { useDir, useT } from '../src/lib/strings'
 import { connectThisPhone, loadSavedConfig, type ConnConfig } from '../src/lib/gateway'
+import { linuxStatus } from '../src/lib/mochiRuntime'
 import { logText } from '../src/lib/log'
 import { loadOnboarded, onboardedAtom } from '../src/lib/aboutMe'
 
@@ -46,9 +47,15 @@ export default function Onboarding() {
     setPhase('starting')
     setDetail('')
     try {
-      await connectThisPhone()
+      // Wait only for the native Rust bridge to respond — on first launch the
+      // Linux guest (where Hermes/OpenCode run) is not installed yet until the
+      // user goes through /onboarding/environment, so waiting on connectThisPhone()
+      // here would hang forever on a fresh install.
+      const st = await linuxStatus()
       if (!mounted.current) return
-      // Returning user → chat. First run → the four-step wizard.
+      if (st?.bootstrapped) {
+        void connectThisPhone().catch(() => {})
+      }
       if (onboardedAtom.get()) router.replace('/(tabs)/chat')
       else router.replace('/onboarding/environment')
     } catch (e) {

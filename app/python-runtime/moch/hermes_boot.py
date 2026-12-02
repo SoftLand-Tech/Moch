@@ -95,61 +95,34 @@ def _prepare_home(home: Path) -> None:
     # no PyPI wheels) — the prewarm loop's catalog rebuilds retried it on every
     # boot. With Tier A bundled (edge-tts/aiohttp/Pillow), fail FAST instead.
     os.environ.setdefault("HERMES_DISABLE_LAZY_INSTALLS", "1")
-    # Moch Linux: if the guest is installed, its shim dir goes AHEAD of the
-    # system paths so every `sh`/`bash` resolution lands in the guest. Before
-    # install the dir doesn't exist and the entry is inert.
-    linux_bin = home / "linux" / "bin"
-    if (home / "linux" / "rootfs").exists():
-        # Repair gate (M8 §4.5.3): shims missing OR their format marker
-        # absent/stale — M7.5 format-1 bodies bake the app-data loader path,
-        # dead under untrusted_app (targetSdk 29+). Without this gate,
-        # existing installs keep EACCES-ing forever after the M8 update:
-        # the wizard says "Already installed" and nothing prompts a
-        # bootstrap() re-run. Tiny idempotent files either way.
+    in_proot = os.environ.get("MOCH_IN_PROOT", "").strip() == "1"
+    # Moch Linux: when running host-side (Chaquopy), put linux/bin shims ahead
+    # of system paths so `sh`/`bash` enter the guest. When already inside proot,
+    # `/bin/bash` is native guest bash — never wrap in nested proot shims.
+    if not in_proot:
+        linux_bin = home / "linux" / "bin"
+        if (home / "linux" / "rootfs").exists():
+            try:
+                from moch.linux_env import ensure_shims, shims_current
+
+                if not shims_current(linux_bin):
+                    ensure_shims()
+            except Exception:  # noqa: BLE001 — routing falls back to native sh
+                pass
+        linux_bin_str = str(linux_bin)
+        if linux_bin_str not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = linux_bin_str + ":" + os.environ.get("PATH", "")
         try:
-            from moch.linux_env import ensure_shims, shims_current
+            from moch.linux_env import _native_lib_dir
 
-            if not shims_current(linux_bin):
-                ensure_shims()
-        except Exception:  # noqa: BLE001 — routing falls back to native sh
+            os.environ.setdefault("MOCH_NATIVE_LIB_DIR", _native_lib_dir())
+        except Exception:  # noqa: BLE001 — java bridge not ready; bootstrap() seeds it
             pass
-    linux_bin_str = str(linux_bin)
-    if linux_bin_str not in os.environ.get("PATH", ""):
-        os.environ["PATH"] = linux_bin_str + ":" + os.environ.get("PATH", "")
-    # M8 (targetSdk 36) env exports the guest launch chain depends on.
-    # 1. MOCH_NATIVE_LIB_DIR — the shim resolves PROOT_LOADER through it at
-    #    RUNTIME (nativeLibraryDir is re-randomized on every app update, so
-    #    it is never persisted into any file). Steady-state exporter: the
-    #    shim runs at every boot, while bootstrap()/ensure_shims() only run
-    #    at provisioning or repair. If the Chaquopy java bridge is not ready
-    #    yet, leave unset — bootstrap() seeds it later (§4.3).
-    try:
-        from moch.linux_env import _native_lib_dir
-
-        os.environ.setdefault("MOCH_NATIVE_LIB_DIR", _native_lib_dir())
-    except Exception:  # noqa: BLE001 — java bridge not ready; bootstrap() seeds it
-        pass
-    # 2. HERMES_EXEC_TRAMPOLINE — hermes execs the resolved shell (our PATH
-    #    shim, an app-data script) through /system/bin/sh: the kernel cannot
-    #    execve an app-data script under untrusted_app, but /system/bin/sh
-    #    (a system file) reading it is fine. UNCONDITIONAL, not gated on the
-    #    guest existing: the setup wizard provisions the guest mid-session
-    #    in this same process and boot() never re-runs _prepare_home — a
-    #    shim-gated trampoline would leave the agent's first post-wizard
-    #    commands dying EACCES until a manual restart.
-    if os.path.exists("/system/bin/sh"):
-        os.environ["HERMES_EXEC_TRAMPOLINE"] = "/system/bin/sh"
-    # Android child-VM shim (M5 hotfix): hermes spawns child interpreters
-    # (slash worker = automations "Run now", cron jobs, one-shots) via
-    # sys.executable, which under Chaquopy is an app_process64 launcher. The
-    # child VM needs a writable dalvik-cache; default $ANDROID_DATA (/data)
-    # is root-only and the spawn died with "Error changing dalvik-cache
-    # ownership: Permission denied". Point ANDROID_DATA at app storage.
-    android_data = home / "cache" / "android-data"
-    (android_data / "dalvik-cache").mkdir(parents=True, exist_ok=True)
-    # Unconditional: the app process inherits ANDROID_DATA=/data from zygote,
-    # and setdefault kept the unwritable root path (first hotfix miss).
-    os.environ["ANDROID_DATA"] = str(android_data)
+        if os.path.exists("/system/bin/sh"):
+            os.environ["HERMES_EXEC_TRAMPOLINE"] = "/system/bin/sh"
+        android_data = home / "cache" / "android-data"
+        (android_data / "dalvik-cache").mkdir(parents=True, exist_ok=True)
+        os.environ["ANDROID_DATA"] = str(android_data)
     # before importing run_agent and reset tempfile's cache so it takes hold.
     scratch = home / "cache" / "scratch"
     scratch.mkdir(parents=True, exist_ok=True)
@@ -196,7 +169,8 @@ def _arm_browser_gate_from_relay_file(home) -> None:
             relay = _json.loads(relay_state.read_text(encoding="utf-8"))
             _port, _token = int(relay.get("port") or 0), str(relay.get("token") or "")
             _pid = int(relay.get("pid") or 0)
-            if _port > 0 and _token and _pid == os.getpid():
+            expected_pid = int(os.environ.get("MOCH_HOST_PID") or os.getpid())
+            if _port > 0 and _token and _pid == expected_pid:
                 os.environ["BROWSER_CDP_URL"] = f"http://127.0.0.1:{_port}/{_token}"
                 os.environ.setdefault("MOCH_BROWSER_RELAY", "1")
     except Exception:  # noqa: BLE001 — never let the browser feature break boot

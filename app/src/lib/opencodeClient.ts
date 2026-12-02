@@ -15,7 +15,7 @@
 import { fetch as expoFetch } from 'expo/fetch'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { opencodePassword, opencodeBasicAuth, b64ascii, OC_PORT } from './opencodeSecret'
-import { linuxTermProbe, linuxTermStart, linuxTermWrite } from './mochiRuntime'
+import { hasNativeOpencodeEnsure, linuxTermProbe, linuxTermStart, linuxTermWrite, opencodeEnsureNative } from './mochiRuntime'
 import { ensureOpencodeInstalled, guestRun } from './thinker'
 import { rpc } from './gateway'
 import { log } from './log'
@@ -589,8 +589,10 @@ async function ensureServerOnce(): Promise<{ ok: boolean; error?: string }> {
     // health wait + browser-MCP seed. With no pty bridge, the python-side
     // launch is the remaining path (it uses the same hidden typing there).
     const pythonLaunches = !alive && !hasPty
-    const r = await rpc<{ ok?: boolean; error?: string; browser_mcp?: { ok?: boolean; port?: number; error?: string } }>(
-      'moch.opencode.ensure', { password, launch: pythonLaunches }, 90_000)
+    const r = hasNativeOpencodeEnsure()
+      ? await opencodeEnsureNative(password, pythonLaunches)
+      : await rpc<{ ok?: boolean; error?: string; browser_mcp?: { ok?: boolean; port?: number; error?: string } }>(
+          'moch.opencode.ensure', { password, launch: pythonLaunches }, 90_000)
     logBrowserMcp(r)
     if (!r?.ok && launchTyped) log('warn', 'opencode', 'typed launch did not come up in time — retry later')
     return { ok: r?.ok !== false, error: r?.error }

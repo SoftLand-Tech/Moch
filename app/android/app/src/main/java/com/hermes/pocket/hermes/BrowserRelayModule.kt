@@ -81,24 +81,21 @@ class BrowserRelayModule(reactContext: ReactApplicationContext) :
           // boot order. The promise resolves immediately — the caller only
           // needs the relay state.
           promise.resolve(statusMap())
-          // First-boot-after-install cold starts can take >60 s to reach a
-          // started Python; a fixed 30 s window exhausted on exactly those
-          // boots (observed on device). Poll cheaply instead: 1 s ticks, up
-          // to 120 s, arming the moment Python exists.
           val gen = relayGeneration.get()
           var armed = false
           var ticks = 0
           while (ticks < 120 && relayGeneration.get() == gen) {
             ticks++
-            if (com.chaquo.python.Python.isStarted()) {
+            if (HermesRuntime.isRunning) {
               try {
-                com.chaquo.python.Python.getInstance()
-                  .getModule("moch.browser_gate")
-                  .callAttr("activate", s.port, s.token)
-                armed = true
-                break
-              } catch (e: Throwable) {
-                // Python started but the module import raced the boot — retry.
+                MochNative.nativeNotifyBrowserGate(true, s.port, s.token ?: "")
+                val gwRaw = HermesRuntime.gatewayInfoJson()
+                val ready = gwRaw != null && JSONObject(gwRaw).optBoolean("ready", false)
+                if (ready) {
+                  armed = true
+                  break
+                }
+              } catch (_: Throwable) {
               }
             }
             Thread.sleep(1000)
@@ -115,23 +112,14 @@ class BrowserRelayModule(reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun stop(promise: Promise) {
-    // BH-000045 (BUG-99): a stop used to leave the Python-side gate ARMED
-    // (BROWSER_CDP_URL/MOCH_BROWSER_RELAY set, tools advertised) against a
-    // relay that would never answer — every browser tool then died as "No
-    // browser page…". Same thread shape as ensureRunning: the relay stops,
-    // then (when Python is up) moch.browser_gate.deactivate clears the env
-    // gates + tool caches, and ONLY THEN does the promise resolve — a
-    // follow-up ensureRunning can never race a still-pending deactivate.
     Thread {
       try {
         val s = CdpRelay.status()
         relayGeneration.incrementAndGet() // kill in-flight gate-arm loops first
         CdpRelay.stop() // also rewrites relay.json with pid:0 + closes tunnels
-        if (com.chaquo.python.Python.isStarted()) {
+        if (HermesRuntime.isRunning) {
           try {
-            com.chaquo.python.Python.getInstance()
-              .getModule("moch.browser_gate")
-              .callAttr("deactivate", s.port, s.token)
+            MochNative.nativeNotifyBrowserGate(false, s.port, s.token ?: "")
             android.util.Log.i("MochBrowserRelay", "gate deactivated (port=${s.port})")
           } catch (e: Throwable) {
             android.util.Log.w("MochBrowserRelay", "gate deactivate failed: $e")

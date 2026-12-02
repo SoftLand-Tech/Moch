@@ -20,4 +20,6 @@
 # Chaquopy Python->Java interop: methods called from Python must survive
 # R8 renaming (the release build renamed knock() and broke automations
 # knocks silently — (R8 renamed knock(); Python lookup failed)).
+# Keep JNI entrypoints and Rust->Kotlin callbacks intact under R8 minification.
 -keep class com.hermes.pocket.hermes.CronKnockNotifier { public *; }
+-keep class com.hermes.pocket.hermes.MochNative { *; }

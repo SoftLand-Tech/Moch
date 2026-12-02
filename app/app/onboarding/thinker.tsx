@@ -19,7 +19,8 @@ import {
   opencodeBaseUrl,
   type Thinker,
 } from '../../src/lib/thinker'
-import { linuxStatus } from '../../src/lib/mochiRuntime'
+import { hermesEnsure, linuxBootstrap, linuxStatus } from '../../src/lib/mochiRuntime'
+import { connectThisPhone } from '../../src/lib/gateway'
 
 /**
  * Onboarding step 2 — whose brain answers (mockup 17).
@@ -137,10 +138,27 @@ export default function ThinkerChoice() {
     }
     setBusy(true)
     try {
+      if (!guest) {
+        setBusyMsg({ key: 'setup.thinker.progress.starting' })
+        const boot = await linuxBootstrap('ubuntu-24.04')
+        if (!boot || !boot.ok) {
+          setErr(t('setup.env.installFailed'))
+          return
+        }
+        setGuest(true)
+      }
+      setBusyMsg({ key: 'setup.thinker.progress.starting' })
+      const ensured = await hermesEnsure()
+      if (ensured && !ensured.ok) {
+        setErr(ensured.error || t('setup.env.installFailed'))
+        return
+      }
       await setThinker('moch')
+      await connectThisPhone({ timeoutMs: 90_000 }).catch(() => {})
       router.push('/onboarding/providers')
     } finally {
       setBusy(false)
+      setBusyMsg(null)
     }
   }
 

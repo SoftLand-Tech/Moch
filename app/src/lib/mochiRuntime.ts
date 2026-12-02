@@ -34,7 +34,7 @@ interface HermesBridgeModule {
   stop(): Promise<boolean>
   restart(): Promise<boolean>
   requestBatteryExemption(): Promise<'already' | 'requested'>
-  linuxBootstrap(distro: string): Promise<{ ok: boolean; steps: string }>
+  linuxBootstrap(distro: string): Promise<{ ok: boolean; steps: string; error?: string }>
   /**
    * Exactly two JS arguments, always: the interop layer is name-keyed AND
    * exact-arity, so the optional timeout must be sent explicitly as null
@@ -68,6 +68,19 @@ interface HermesBridgeModule {
   linuxTermClearSession?(sessionId: string): Promise<boolean>
   linuxTermResizeSession?(sessionId: string, cols: number, rows: number): Promise<boolean>
   linuxTermKillSession?(sessionId: string): Promise<boolean>
+  /** Native Rust OpenCode ensure (bypasses Hermes gateway when available). */
+  opencodeEnsure?(
+    password: string,
+    launch: boolean,
+  ): Promise<{
+    ok: boolean
+    started?: boolean
+    error?: string
+    log?: string
+    browser_mcp?: { ok?: boolean; port?: number; error?: string }
+  }>
+  /** Install/verify Hermes Python runtime inside the proot Linux guest. */
+  hermesEnsure?(): Promise<{ ok: boolean; error?: string }>
 }
 
 
@@ -137,9 +150,32 @@ export function linuxReset(): Promise<boolean> {
   return enqueueLinuxFsOp(() => bridge.linuxReset())
 }
 
-export function linuxBootstrap(distro: string): Promise<{ ok: boolean; steps: string } | null> {
+export function linuxBootstrap(distro: string): Promise<{ ok: boolean; steps: string; error?: string } | null> {
   if (!bridge) return Promise.resolve(null)
   return enqueueLinuxFsOp(() => bridge.linuxBootstrap(distro))
+}
+
+export function hasNativeOpencodeEnsure(): boolean {
+  return typeof bridge?.opencodeEnsure === 'function'
+}
+
+export function opencodeEnsureNative(
+  password: string,
+  launch: boolean,
+): Promise<{
+  ok: boolean
+  started?: boolean
+  error?: string
+  log?: string
+  browser_mcp?: { ok?: boolean; port?: number; error?: string }
+} | null> {
+  if (!bridge?.opencodeEnsure) return Promise.resolve(null)
+  return bridge.opencodeEnsure(password, launch)
+}
+
+export function hermesEnsure(): Promise<{ ok: boolean; error?: string } | null> {
+  if (!bridge?.hermesEnsure) return Promise.resolve(null)
+  return enqueueLinuxFsOp(() => bridge.hermesEnsure!())
 }
 
 export interface LinuxExecResult {

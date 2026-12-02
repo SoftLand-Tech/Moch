@@ -7,17 +7,17 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 
 /**
- * React Native surface of the embedded Hermes runtime.
- *
- * Milestone 1 exposes read-only status; lifecycle (start/stop/restart) and the
- * JSON-RPC frame channel with streaming events grow here from Milestone 3.
- * Never expose raw Python eval or shell passthroughs through this module —
- * the bridge contract is typed methods plus events, nothing more.
+ * React Native surface of the Moch native runtime (`MochNative` Rust JNI +
+ * proot-hosted Hermes / OpenCode).
  */
 class HermesBridgeModule(reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
 
   override fun getName() = "HermesBridge"
+
+  private fun ensureReady() {
+    MochNative.ensureInitialized(reactApplicationContext)
+  }
 
   @ReactMethod
   fun status(promise: Promise) {
@@ -53,15 +53,6 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  /**
-   * User-controlled teardown of the background runtime (M6). BUG-129: this
-   * is a FULL stop — HermesService.stop routes through the same ACTION_STOP
-   * machinery as the notification's Stop action (stopForeground +
-   * stopService + process exit(0)), so the Python runtime and gateway
-   * really die. The app closing is the intended UX: the brain IS the
-   * process (Chaquopy can't unload it), and the next launch auto-starts
-   * the runtime fresh.
-   */
   @ReactMethod
   fun stop(promise: Promise) {
     try {
@@ -72,7 +63,6 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  /** True runtime restart (M6): fresh process = fresh CPython + gateway. */
   @ReactMethod
   fun restart(promise: Promise) {
     try {
@@ -83,7 +73,6 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  /** Opt-in battery-optimization exemption dialog (sanctioned system flow). */
   @ReactMethod
   fun requestBatteryExemption(promise: Promise) {
     try {
@@ -105,39 +94,68 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  /** Moch Linux (M7.5): bootstrap, exec, status. */
   @ReactMethod
   fun linuxBootstrap(distro: String, promise: Promise) {
     Thread {
       try {
-        val py = com.chaquo.python.Python.getInstance()
-        val result = py.getModule("moch.linux_env").callAttr("bootstrap", distro).toString()
+        ensureReady()
+        val result = MochNative.nativeLinuxBootstrap(distro)
+        android.util.Log.i("MochNative", "linuxBootstrap($distro) -> $result")
         val obj = org.json.JSONObject(result)
         val map = Arguments.createMap()
         map.putBoolean("ok", obj.optBoolean("ok", false))
         map.putString("steps", obj.optJSONArray("steps")?.toString() ?: "[]")
+        if (obj.has("error")) map.putString("error", obj.optString("error"))
         promise.resolve(map)
-      } catch (e: Exception) {
-        promise.reject("linux_bootstrap", e.message, e)
+      } catch (e: Throwable) {
+        android.util.Log.e("MochNative", "linuxBootstrap failed", e)
+        promise.reject("linux_bootstrap", e.message ?: e.javaClass.simpleName, e)
       }
     }.start()
   }
 
-  /**
-   * Run one shell command inside the guest, with a caller-chosen timeout.
-   *
-   * The timeout is what makes real package installs possible: apt-get update
-   * alone outlives python's hard-wired 30s default on first run, so every
-   * long stage used to come back "failed". `timeoutSec` is nullable (boxed
-   * Integer — an accepted interop param type); null keeps python's default.
-   * NOTE: RN exports exactly one method per NAME (TurboModuleInteropUtils
-   * throws on duplicate names, and the interop layer is exact-arity), so this
-   * single 2-arg method is the whole surface — JS always passes both
-   * arguments, null for the old 1-arg form. A null would reach python as
-   * None (subprocess timeout=None, i.e. forever), so it defaults here, never
-   * in python. Range is 1..3600: a guest apt install must be able to run for
-   * minutes, but nothing may pin a bridge thread for hours.
-   */
+  @ReactMethod
+  fun hermesEnsure(promise: Promise) {
+    Thread {
+      try {
+        ensureReady()
+        val obj = org.json.JSONObject(MochNative.nativeEnsureHermesInstalled())
+        val map = Arguments.createMap()
+        map.putBoolean("ok", obj.optBoolean("ok", false))
+        if (obj.has("error")) map.putString("error", obj.optString("error"))
+        promise.resolve(map)
+      } catch (e: Throwable) {
+        promise.reject("hermes_ensure", e.message ?: e.javaClass.simpleName, e)
+      }
+    }.start()
+  }
+
+  @ReactMethod
+  fun opencodeEnsure(password: String, launch: Boolean, promise: Promise) {
+    Thread {
+      try {
+        ensureReady()
+        val obj = org.json.JSONObject(MochNative.nativeOpencodeEnsure(password, launch))
+        val map = Arguments.createMap()
+        map.putBoolean("ok", obj.optBoolean("ok", false))
+        if (obj.has("started")) map.putBoolean("started", obj.optBoolean("started"))
+        if (obj.has("error")) map.putString("error", obj.optString("error"))
+        if (obj.has("log")) map.putString("log", obj.optString("log"))
+        val bm = obj.optJSONObject("browser_mcp")
+        if (bm != null) {
+          val bmap = Arguments.createMap()
+          bmap.putBoolean("ok", bm.optBoolean("ok", false))
+          if (bm.has("port")) bmap.putInt("port", bm.optInt("port"))
+          if (bm.has("error")) bmap.putString("error", bm.optString("error"))
+          map.putMap("browser_mcp", bmap)
+        }
+        promise.resolve(map)
+      } catch (e: Exception) {
+        promise.reject("opencode_ensure", e.message, e)
+      }
+    }.start()
+  }
+
   @ReactMethod
   fun linuxExec(command: String, timeoutSec: Int?, promise: Promise) {
     Thread {
@@ -147,11 +165,8 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
           promise.reject("linux_exec_timeout", "timeoutSec must be between 1 and 3600")
           return@Thread
         }
-        val py = com.chaquo.python.Python.getInstance()
-        val result =
-            py.getModule("moch.linux_env")
-                .callAttr("exec_in_guest", command, timeout)
-                .toString()
+        ensureReady()
+        val result = MochNative.nativeLinuxExec(command, timeout)
         val obj = org.json.JSONObject(result)
         val map = Arguments.createMap()
         map.putBoolean("ok", obj.optBoolean("ok", false))
@@ -169,9 +184,8 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun linuxStatus(promise: Promise) {
     try {
-      val py = com.chaquo.python.Python.getInstance()
-      val result = py.getModule("moch.linux_env").callAttr("status").toString()
-      val obj = org.json.JSONObject(result)
+      ensureReady()
+      val obj = org.json.JSONObject(MochNative.nativeLinuxStatus(false))
       val map = Arguments.createMap()
       map.putBoolean("bootstrapped", obj.optBoolean("bootstrapped", false))
       map.putDouble("sizeMb", obj.optDouble("size_mb", 0.0))
@@ -182,19 +196,12 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  /**
-   * Uncached status (walk=True): recomputes size_mb by stat()ing the whole
-   * rootfs — seconds of GIL-hot Python. Install-wizard progress only; the
-   * Settings poll uses the cached [linuxStatus]. Threaded like linuxExec so
-   * the walk never occupies the native-module call path.
-   */
   @ReactMethod
   fun linuxStatusLive(promise: Promise) {
     Thread {
       try {
-        val py = com.chaquo.python.Python.getInstance()
-        val result = py.getModule("moch.linux_env").callAttr("status", true).toString()
-        val obj = org.json.JSONObject(result)
+        ensureReady()
+        val obj = org.json.JSONObject(MochNative.nativeLinuxStatus(true))
         val map = Arguments.createMap()
         map.putBoolean("bootstrapped", obj.optBoolean("bootstrapped", false))
         map.putDouble("sizeMb", obj.optDouble("size_mb", 0.0))
@@ -209,27 +216,20 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun linuxReset(promise: Promise) {
     try {
-      val py = com.chaquo.python.Python.getInstance()
-      val result = py.getModule("moch.linux_env").callAttr("reset").toString()
-      val obj = org.json.JSONObject(result)
+      ensureReady()
+      val obj = org.json.JSONObject(MochNative.nativeLinuxReset())
       promise.resolve(obj.optBoolean("ok", false))
     } catch (e: Exception) {
       promise.reject("linux_reset", e.message, e)
     }
   }
 
-  /**
-   * Interactive guest terminal (M9) — JS polls linuxTermDrain on a timer
-   * while the terminal screen is mounted, so the bridge stays promise-only
-   * (no native event emitter; same threading shape as linuxExec).
-   */
   @ReactMethod
   fun linuxTermProbe(promise: Promise) {
     Thread {
       try {
-        val py = com.chaquo.python.Python.getInstance()
-        val result = py.getModule("moch.terminal").callAttr("probe").toString()
-        val obj = org.json.JSONObject(result)
+        ensureReady()
+        val obj = org.json.JSONObject(MochNative.nativeLinuxTermProbe())
         val map = Arguments.createMap()
         map.putBoolean("pty", obj.optBoolean("pty", false))
         map.putBoolean("guest", obj.optBoolean("guest", false))
@@ -246,9 +246,8 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   fun linuxTermStart(cols: Int, rows: Int, promise: Promise) {
     Thread {
       try {
-        val py = com.chaquo.python.Python.getInstance()
-        val result = py.getModule("moch.terminal").callAttr("start", cols, rows).toString()
-        val obj = org.json.JSONObject(result)
+        ensureReady()
+        val obj = org.json.JSONObject(MochNative.nativeLinuxTermStart(cols, rows))
         val map = Arguments.createMap()
         map.putBoolean("ok", obj.optBoolean("ok", false))
         map.putBoolean("alreadyRunning", obj.optBoolean("already_running", false))
@@ -263,9 +262,8 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun linuxTermWrite(dataB64: String, promise: Promise) {
     try {
-      val py = com.chaquo.python.Python.getInstance()
-      val result = py.getModule("moch.terminal").callAttr("write", dataB64).toString()
-      val obj = org.json.JSONObject(result)
+      ensureReady()
+      val obj = org.json.JSONObject(MochNative.nativeLinuxTermWrite(dataB64))
       if (obj.optBoolean("ok", false)) promise.resolve(true)
       else promise.reject("linux_term_write", obj.optString("error", "write failed"))
     } catch (e: Exception) {
@@ -276,9 +274,8 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun linuxTermDrain(promise: Promise) {
     try {
-      val py = com.chaquo.python.Python.getInstance()
-      val result = py.getModule("moch.terminal").callAttr("drain").toString()
-      val obj = org.json.JSONObject(result)
+      ensureReady()
+      val obj = org.json.JSONObject(MochNative.nativeLinuxTermDrain())
       val map = Arguments.createMap()
       val arr = Arguments.createArray()
       val raw = obj.optJSONArray("chunks")
@@ -296,9 +293,8 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun linuxTermReplay(promise: Promise) {
     try {
-      val py = com.chaquo.python.Python.getInstance()
-      val result = py.getModule("moch.terminal").callAttr("replay").toString()
-      val obj = org.json.JSONObject(result)
+      ensureReady()
+      val obj = org.json.JSONObject(MochNative.nativeLinuxTermReplay())
       val map = Arguments.createMap()
       map.putString("chunk", obj.optString("chunk", ""))
       map.putBoolean("alive", obj.optBoolean("alive", false))
@@ -311,8 +307,8 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun linuxTermResize(cols: Int, rows: Int, promise: Promise) {
     try {
-      val py = com.chaquo.python.Python.getInstance()
-      py.getModule("moch.terminal").callAttr("resize", cols, rows)
+      ensureReady()
+      MochNative.nativeLinuxTermResize(cols, rows)
       promise.resolve(true)
     } catch (e: Exception) {
       promise.reject("linux_term_resize", e.message, e)
@@ -322,22 +318,14 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun linuxTermKill(promise: Promise) {
     try {
-      val py = com.chaquo.python.Python.getInstance()
-      val result = py.getModule("moch.terminal").callAttr("kill").toString()
-      val obj = org.json.JSONObject(result)
+      ensureReady()
+      val obj = org.json.JSONObject(MochNative.nativeLinuxTermKill())
       promise.resolve(obj.optBoolean("ok", false))
     } catch (e: Exception) {
       promise.reject("linux_term_kill", e.message, e)
     }
   }
 
-  /**
-   * Multi-session terminal (slice B). One native method per session op; each
-   * promise resolves the same shapes as its legacy sibling, with the session
-   * id bound by JS. `cwd` is a HOST path (active project primaryPath) or
-   * null — python maps/binds it; the shell start stays off the bridge thread
-   * exactly like linuxTermStart.
-   */
   @ReactMethod
   fun linuxTermStartSession(
       sessionId: String,
@@ -348,12 +336,10 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   ) {
     Thread {
       try {
-        val py = com.chaquo.python.Python.getInstance()
-        val result =
-            py.getModule("moch.terminal")
-                .callAttr("start_session", sessionId, cwd, cols, rows)
-                .toString()
-        val obj = org.json.JSONObject(result)
+        ensureReady()
+        val obj =
+            org.json.JSONObject(
+                MochNative.nativeLinuxTermStartSession(sessionId, cwd, cols, rows))
         val map = Arguments.createMap()
         map.putBoolean("ok", obj.optBoolean("ok", false))
         map.putBoolean("alreadyRunning", obj.optBoolean("already_running", false))
@@ -368,12 +354,8 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun linuxTermWriteSession(sessionId: String, dataB64: String, promise: Promise) {
     try {
-      val py = com.chaquo.python.Python.getInstance()
-      val result =
-          py.getModule("moch.terminal")
-              .callAttr("write_session", sessionId, dataB64)
-              .toString()
-      val obj = org.json.JSONObject(result)
+      ensureReady()
+      val obj = org.json.JSONObject(MochNative.nativeLinuxTermWriteSession(sessionId, dataB64))
       if (obj.optBoolean("ok", false)) promise.resolve(true)
       else promise.reject("linux_term_write_session", obj.optString("error", "write failed"))
     } catch (e: Exception) {
@@ -384,10 +366,8 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun linuxTermDrainSession(sessionId: String, promise: Promise) {
     try {
-      val py = com.chaquo.python.Python.getInstance()
-      val result =
-          py.getModule("moch.terminal").callAttr("drain_session", sessionId).toString()
-      val obj = org.json.JSONObject(result)
+      ensureReady()
+      val obj = org.json.JSONObject(MochNative.nativeLinuxTermDrainSession(sessionId))
       val map = Arguments.createMap()
       val arr = Arguments.createArray()
       val raw = obj.optJSONArray("chunks")
@@ -405,10 +385,8 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun linuxTermReplaySession(sessionId: String, promise: Promise) {
     try {
-      val py = com.chaquo.python.Python.getInstance()
-      val result =
-          py.getModule("moch.terminal").callAttr("replay_session", sessionId).toString()
-      val obj = org.json.JSONObject(result)
+      ensureReady()
+      val obj = org.json.JSONObject(MochNative.nativeLinuxTermReplaySession(sessionId))
       val map = Arguments.createMap()
       map.putString("chunk", obj.optString("chunk", ""))
       map.putBoolean("alive", obj.optBoolean("alive", false))
@@ -421,10 +399,8 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun linuxTermClearSession(sessionId: String, promise: Promise) {
     try {
-      val py = com.chaquo.python.Python.getInstance()
-      val result =
-          py.getModule("moch.terminal").callAttr("clear_session", sessionId).toString()
-      val obj = org.json.JSONObject(result)
+      ensureReady()
+      val obj = org.json.JSONObject(MochNative.nativeLinuxTermClearSession(sessionId))
       promise.resolve(obj.optBoolean("ok", false))
     } catch (e: Exception) {
       promise.reject("linux_term_clear_session", e.message, e)
@@ -434,12 +410,8 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun linuxTermResizeSession(sessionId: String, cols: Int, rows: Int, promise: Promise) {
     try {
-      val py = com.chaquo.python.Python.getInstance()
-      val result =
-          py.getModule("moch.terminal")
-              .callAttr("resize_session", sessionId, cols, rows)
-              .toString()
-      val obj = org.json.JSONObject(result)
+      ensureReady()
+      val obj = org.json.JSONObject(MochNative.nativeLinuxTermResizeSession(sessionId, cols, rows))
       promise.resolve(obj.optBoolean("ok", false))
     } catch (e: Exception) {
       promise.reject("linux_term_resize_session", e.message, e)
@@ -449,10 +421,8 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun linuxTermKillSession(sessionId: String, promise: Promise) {
     try {
-      val py = com.chaquo.python.Python.getInstance()
-      val result =
-          py.getModule("moch.terminal").callAttr("kill_session", sessionId).toString()
-      val obj = org.json.JSONObject(result)
+      ensureReady()
+      val obj = org.json.JSONObject(MochNative.nativeLinuxTermKillSession(sessionId))
       promise.resolve(obj.optBoolean("ok", false))
     } catch (e: Exception) {
       promise.reject("linux_term_kill_session", e.message, e)

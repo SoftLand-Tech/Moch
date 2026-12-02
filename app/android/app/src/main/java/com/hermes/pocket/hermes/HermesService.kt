@@ -91,6 +91,9 @@ class HermesService : Service() {
      *  the notification's Stop action — the user is not looking at the app. */
     fun shutdownProcess(context: Context) {
       val app = context.applicationContext
+      try {
+        MochNative.nativeStopHermesGateway()
+      } catch (_: Throwable) {}
       app.stopService(Intent(app, HermesService::class.java))
       android.os.Handler(android.os.Looper.getMainLooper())
           .postDelayed(
@@ -101,11 +104,12 @@ class HermesService : Service() {
               600)
     }
 
-    /** True runtime restart: schedule the app's own relaunch, then exit.
-     *  Fresh process = fresh CPython + gateway (START_STICKY would also
-     *  restart, but only on the SYSTEM'S schedule and only after a kill). */
+    /** True runtime restart: schedule the app's own relaunch, then exit. */
     fun restartApp(context: Context) {
       val app = context.applicationContext
+      try {
+        MochNative.nativeStopHermesGateway()
+      } catch (_: Throwable) {}
       val intent =
           Intent(app, MainActivity::class.java)
               .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -136,10 +140,10 @@ class HermesService : Service() {
     if (intent?.action == ACTION_LINUX_TEST) {
       Thread {
         try {
-          val py = com.chaquo.python.Python.getInstance()
-          val report = py.getModule("moch.linux_env").callAttr("bootstrap").toString()
+          MochNative.ensureInitialized(applicationContext)
+          val report = MochNative.nativeLinuxBootstrap("ubuntu-24.04")
           Log.i(TAG, "linux bootstrap: $report")
-          val result = py.getModule("moch.linux_env").callAttr("exec_in_guest", "uname -a && head -2 /etc/os-release").toString()
+          val result = MochNative.nativeLinuxExec("uname -a && head -2 /etc/os-release", 30)
           Log.i(TAG, "linux exec: $result")
         } catch (e: Exception) {
           Log.e(TAG, "linux test failed", e)

@@ -665,7 +665,8 @@ def _run_server(port: int) -> None:
                 relay = _json.loads(
                     (_P(os.environ["HERMES_HOME"]) / "browser" / "relay.json").read_text(encoding="utf-8")
                 )
-                if int(relay.get("pid") or 0) == os.getpid() and int(relay.get("port") or 0) > 0:
+                expected_pid = int(os.environ.get("MOCH_HOST_PID") or os.getpid())
+                if int(relay.get("pid") or 0) == expected_pid and int(relay.get("port") or 0) > 0:
                     from moch import browser_gate as _bg
 
                     _bg.activate(int(relay["port"]), str(relay.get("token") or ""))
@@ -815,6 +816,29 @@ def _run_server(port: int) -> None:
         # BUG-120/#67: strip the headless root shim's token page BEFORE the
         # first request can arrive (never raises; see the neutralizer).
         _neutralize_root_token_handshake(_web_app)
+
+        # Register token-gated control route so native BrowserRelayModule can
+        # activate/deactivate browser tools when running inside proot.
+        try:
+            from fastapi import Request as _FastRequest
+            from fastapi.responses import JSONResponse as _FastJSONResponse
+
+            async def _moch_browser_gate(request: _FastRequest):
+                expected = os.environ.get("HERMES_DASHBOARD_SESSION_TOKEN", "")
+                got = request.headers.get("x-hermes-session-token", "")
+                if not expected or got != expected:
+                    return _FastJSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+                body = await request.json()
+                from moch import browser_gate as _bg
+                if body.get("active"):
+                    res = _bg.activate(int(body.get("port") or 0), str(body.get("token") or ""))
+                else:
+                    res = _bg.deactivate(int(body.get("port") or 0), str(body.get("token") or ""))
+                return _FastJSONResponse({"ok": True, "gate": res})
+
+            _web_app.post("/moch/browser-gate")(_moch_browser_gate)
+        except Exception:
+            pass
 
         start_server(host="127.0.0.1", port=port, open_browser=False, headless=True)
     except BaseException:  # noqa: BLE001 — thread boundary; recorded in state
