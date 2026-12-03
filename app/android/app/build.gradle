@@ -193,7 +193,32 @@ tasks.register("buildRustRuntime", Exec) {
     workingDir = file("../../rust-runtime")
     def cargoBin = new File(System.getProperty("user.home"), ".cargo/bin/cargo")
     def cargoExe = cargoBin.exists() ? cargoBin.absolutePath : "cargo"
-    commandLine cargoExe, "build", "--release", "--target", "aarch64-linux-android"
+    commandLine cargoExe, "build", "--release", "--locked", "--target", "aarch64-linux-android"
+    doFirst {
+        def ndkEnv = System.getenv("ANDROID_NDK_HOME") ?: System.getenv("ANDROID_NDK_ROOT")
+        def ndkDir = ndkEnv ? file(ndkEnv) : android.ndkDirectory
+        if (!ndkDir.exists()) {
+            throw new GradleException(
+                "Android NDK not found at ${ndkDir}. Install ndk;${android.ndkVersion} or set ANDROID_NDK_HOME."
+            )
+        }
+        def os = System.getProperty("os.name").toLowerCase(Locale.ROOT)
+        def hostTag = os.contains("mac") ? "darwin-x86_64" : (os.contains("win") ? "windows-x86_64" : "linux-x86_64")
+        def llvmBin = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin")
+        if (!llvmBin.exists() && hostTag == "darwin-x86_64") {
+            def armBin = new File(ndkDir, "toolchains/llvm/prebuilt/darwin-arm64/bin")
+            if (armBin.exists()) llvmBin = armBin
+        }
+        def arName = os.contains("win") ? "llvm-ar.exe" : "llvm-ar"
+        def linkerName = os.contains("win") ? "aarch64-linux-android24-clang.cmd" : "aarch64-linux-android24-clang"
+        def arFile = new File(llvmBin, arName)
+        def linkerFile = new File(llvmBin, linkerName)
+        if (!linkerFile.exists()) {
+            throw new GradleException("Android NDK clang linker not found at ${linkerFile}")
+        }
+        environment "CARGO_TARGET_AARCH64_LINUX_ANDROID_AR", arFile.absolutePath
+        environment "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", linkerFile.absolutePath
+    }
     doLast {
         def dstDir = file("src/main/jniLibs/arm64-v8a")
         dstDir.mkdirs()

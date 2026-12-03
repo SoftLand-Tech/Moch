@@ -28,11 +28,19 @@ jobs:
           java-version: 17
           cache: gradle
 
-      # Chaquopy requires a real Python 3.11 (buildPython) to prepare the
-      # embedded runtime; runner images don't ship python3.11 on PATH.
-      - uses: actions/setup-python@v5
+      # Rust JNI runtime (libmoch_runtime.so) cross-compiles to Android arm64.
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          python-version: '3.11'
+          targets: aarch64-linux-android
+
+      - name: Ensure Android NDK 27.1.12297006
+        shell: bash
+        run: |
+          NDK_DIR="${ANDROID_HOME}/ndk/27.1.12297006"
+          if [ ! -d "$NDK_DIR" ]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006"
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
 
       - name: Install JS dependencies
         working-directory: app
@@ -41,6 +49,10 @@ jobs:
       - name: Typecheck
         working-directory: app
         run: npm run typecheck
+
+      - name: Test Rust runtime
+        working-directory: app/rust-runtime
+        run: cargo test --locked
 
       # The repo's release gate (C-04) refuses to build without
       # keystore.properties. Signing keys, in priority order:
