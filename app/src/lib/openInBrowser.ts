@@ -28,9 +28,11 @@ let tabWatch: TabWatch | null = null
 /**
  * Sanitize (http/https only — trailing punctuation/angle brackets are
  * trimmed by normalizeTerminalUrl), open a fresh Browser tab with that URL,
- * and navigate to the screen. Invalid input is a no-op (the caller already
- * treated the tap as inert). Passing `watch` arms the one-shot return trip;
- * a call without one clears any watcher left armed.
+ * and navigate to the screen, returning the new tab id (null on invalid
+ * input). Invalid input is a no-op (the caller already treated the tap as
+ * inert). Passing `watch` arms the one-shot return trip; a call without one
+ * clears any watcher left armed. Callers whose flow ends first must call
+ * `disarmTabWatch` themselves — a callback that arrives later is stale.
  *
  * Known deferred quirk: while the Browser screen is closed, this addTab's
  * syncActiveUrl can race the hidden AgentBrowserHost tab's own sync for the
@@ -38,19 +40,25 @@ let tabWatch: TabWatch | null = null
  * still mounts with the right URL, and the agent's targeting re-syncs on
  * the screen's next navigation event.
  */
-export function openInAppBrowserTab(url: string, watch?: TabWatch): void {
+export function openInAppBrowserTab(url: string, watch?: TabWatch): string | null {
   const clean = normalizeTerminalUrl(url)
-  if (!clean) return
+  if (!clean) return null
   // Arm (or clear) the watcher BEFORE the tab mounts — arming after would
   // race nothing on the JS thread, but this order reads as the contract.
   tabWatch = watch ?? null
-  addTab(clean)
+  const tab = addTab(clean)
   try {
     router.navigate('/(tabs)/browser')
   } catch {
     // Router not mounted yet (early launch) — the tab exists in the store;
     // opening the screen manually shows it.
   }
+  return tab.id
+}
+
+/** Drop an armed return trip when its flow ends before the callback arrives. */
+export function disarmTabWatch(): void {
+  tabWatch = null
 }
 
 /**

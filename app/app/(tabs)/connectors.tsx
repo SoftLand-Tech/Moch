@@ -30,7 +30,8 @@ import {
   type DotKind,
 } from '../../src/components/ui'
 import { connConfig, isConnected as isConnectedAtom } from '../../src/lib/gateway'
-import { openInAppBrowserTab } from '../../src/lib/openInBrowser'
+import { disarmTabWatch, openInAppBrowserTab } from '../../src/lib/openInBrowser'
+import { switchTab } from '../../src/lib/browserRelay'
 import { MCP_LOGOS } from '../../src/lib/mcpLogos'
 import {
   mcpServers, mcpRuntime, mcpCatalog, mcpUnsupported, mcpLoading, catalogLoading, mcpListError,
@@ -566,7 +567,7 @@ function ServerSheet({
   const [enabled, setEnabled] = useState(false)
   const [toggling, setToggling] = useState(false)
   /** In-app OAuth sign-in: waiting on the browser, failed, or timed out. */
-  const [oauthFlow, setOauthFlow] = useState<{ phase: 'waiting' | 'error' | 'timeout'; message?: string; authUrl?: string } | null>(null)
+  const [oauthFlow, setOauthFlow] = useState<{ phase: 'waiting' | 'error' | 'timeout'; message?: string; authUrl?: string; tabId?: string } | null>(null)
   /**
    * Sign-in is running in the built-in Browser tab: the sheet's Modal hides
    * while it is up (a Modal floats above every tab, so the browser would be
@@ -583,8 +584,14 @@ function ServerSheet({
    * knows the name.
    */
   const activeName = useRef<string | null>(null)
+  /** Bumped on every stop so a start RPC resolving after a cancel is ignored. */
+  const flowGen = useRef(0)
 
   const stopOauthPolling = useCallback(() => {
+    flowGen.current++
+    // The flow is over (or being superseded): a loopback callback that
+    // arrives later must not close a tab or yank the user back here.
+    disarmTabWatch()
     if (pollTimer.current) { clearInterval(pollTimer.current); pollTimer.current = null }
     activeSession.current = null
     activeName.current = null
@@ -605,14 +612,11 @@ function ServerSheet({
   }, [server?.name, stopOauthPolling])
 
   // Coming back to this screen — via the callback watcher's navigate, or by
-  // hand after closing the browser tab early — brings the sheet back over
-  // the still-running poll (the focus fires whenever the tab regains focus).
-  // NOT while an in-app OAuth tab is up: the Modal floats above every tab, so
-  // re-showing it strands the Browser tab behind it, and closing the sheet
-  // would cancel the flow. The poll restores it when the flow ends.
-  useFocusEffect(useCallback(() => {
-    if (!activeSession.current) setInBrowser(false)
-  }, []))
+  // hand after closing the browser tab early — restores the sheet with the
+  // still-running poll's Cancel + system-browser fallback. The in-app tab is
+  // still open, so the waiting row also offers "Back to sign-in tab" to hide
+  // the sheet again and return to it (a Modal floats above every tab).
+  useFocusEffect(useCallback(() => { setInBrowser(false) }, []))
 
   // The switch mirrors the server snapshot it was opened with (and any
   // refreshed one the parent swaps in after a toggle).
@@ -638,32 +642,41 @@ function ServerSheet({
 
   const startSignIn = async () => {
     stopOauthPolling()
+    // Cancel or a sheet close while start_flow is in flight bumps the gen;
+    // its resolved session must then be cancelled, not armed into a flow.
+    const gen = flowGen.current
     setOauthFlow({ phase: 'waiting' })
     let session: string
     let authUrl: string
     try {
       const started = await startMcpOauth(server.name)
+      if (gen !== flowGen.current) {
+        void cancelMcpOauth(server.name, started.session_id).catch(() => {})
+        return
+      }
       session = started.session_id
       authUrl = started.auth_url
     } catch (err) {
+      if (gen !== flowGen.current) return
       setOauthFlow({ phase: 'error', message: err instanceof Error ? err.message : String(err) })
       return
     }
     activeSession.current = session
     activeName.current = server.name
-    setOauthFlow({ phase: 'waiting', authUrl })
     // Sign-in runs in a built-in Browser tab (real cookies, no app switch).
     // The sheet hides while the tab is up, and when the provider redirects to
     // the gateway's loopback callback the one-shot watcher closes that tab
     // and returns here — the poll below completes the flow either way.
     setInBrowser(true)
-    openInAppBrowserTab(authUrl, {
+    const tabId = openInAppBrowserTab(authUrl, {
       match: OAUTH_CALLBACK_RE,
       onMatch: () => {
+        setOauthFlow((f) => (f ? { ...f, tabId: undefined } : f))
         setInBrowser(false)
         router.navigate('/(tabs)/connectors')
       },
     })
+    setOauthFlow({ phase: 'waiting', authUrl, tabId: tabId ?? undefined })
     const startedAt = Date.now()
     pollTimer.current = setInterval(() => {
       if (activeSession.current !== session) { stopOauthPolling(); return }
@@ -755,6 +768,8 @@ function ServerSheet({
   }
 
   const oauthMissing = server.auth === 'oauth' && server.oauth_tokens_present === false
+  // The in-app OAuth tab is still open when the sheet is restored on focus.
+  const resumeTabId = oauthFlow?.tabId
   let testLine = ''
   if (result?.ok) {
     testLine = t('connectors.detail.testOk', { n: result.tools.length })
@@ -852,6 +867,20 @@ function ServerSheet({
                     >
                       <Txt size={12} color={C.textDim}>{t('connectors.oauth.systemBrowser')}</Txt>
                     </Pressable>
+                    {resumeTabId ? (
+                      <Pressable
+                        onPress={() => {
+                          switchTab(resumeTabId)
+                          setInBrowser(true)
+                          router.navigate('/(tabs)/browser')
+                        }}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('connectors.oauth.resumeInBrowser')}
+                      >
+                        <Txt size={12} color={C.textDim}>{t('connectors.oauth.resumeInBrowser')}</Txt>
+                      </Pressable>
+                    ) : null}
                   </View>
                 ) : (
                   <View style={[s.oauthRow, { flexDirection: dir.row }]}>
