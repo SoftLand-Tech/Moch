@@ -38,8 +38,11 @@ jobs:
         run: |
           NDK_DIR="${ANDROID_HOME}/ndk/27.1.12297006"
           if [ ! -d "$NDK_DIR" ]; then
+            set +o pipefail
             yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006"
+            set -o pipefail
           fi
+          test -d "$NDK_DIR"
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
 
       - name: Install JS dependencies
