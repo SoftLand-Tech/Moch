@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useFocusEffect } from 'expo-router'
-import { View, FlatList, StyleSheet, Pressable, Modal, ScrollView, Linking } from 'react-native'
+import { useFocusEffect, router } from 'expo-router'
+import { View, FlatList, Image, StyleSheet, Pressable, Modal, ScrollView, Linking } from 'react-native'
 import { KeyboardAvoidingView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -25,16 +25,20 @@ import {
   SheetCard,
   SheetGrabber,
   Spinner,
+  Toggle,
   Txt,
   type DotKind,
 } from '../../src/components/ui'
 import { connConfig, isConnected as isConnectedAtom } from '../../src/lib/gateway'
+import { disarmTabWatch, openInAppBrowserTab } from '../../src/lib/openInBrowser'
+import { switchTab } from '../../src/lib/browserRelay'
+import { MCP_LOGOS } from '../../src/lib/mcpLogos'
 import {
   mcpServers, mcpRuntime, mcpCatalog, mcpUnsupported, mcpLoading, catalogLoading, mcpListError,
   loadMcpServers, loadMcpCatalog, refreshMcpRuntime, installCatalogServer, addCustomServer,
-  removeMcpServer, testMcpServer, saveMcpApiKey, reloadAgentMcp,
+  removeMcpServer, testMcpServer, saveMcpApiKey, setMcpServerEnabled, reloadAgentMcp,
   startMcpOauth, pollMcpOauth, cancelMcpOauth,
-  type McpServer, type McpRuntime, type McpTestResult,
+  type McpServer, type McpRuntime, type McpSuggest, type McpTestResult,
 } from '../../src/lib/mcpState'
 
 /**
@@ -44,12 +48,14 @@ import {
  * holds no connector state of its own.
  *
  * Redesign pass (mockup screen 11): search + "+ Add" row, a Yours (n) |
- * Browse segmented switch, server cards with an accent letter tile, mono
- * transport badge, amber desktop-only pill and a colored status line;
+ * Browse segmented switch, server cards with an accent letter tile (with the
+ * server's own site icon on top when one resolves), mono transport badge,
+ * amber desktop-only pill and a colored status line;
  * a two-column browse grid with full-width Install buttons; and the server
  * detail / add / API-key bottom sheets rebuilt on the shared sheet kit.
  * Every behavior is unchanged: refresh-on-focus + 5s runtime poll, the
- * deduped refresh, OAuth sign-in/poll/cancel, API-key save, tool tester,
+ * deduped refresh, OAuth poll/cancel (sign-in opens in the built-in Browser
+ * tab, with the system browser one link away), API-key save, tool tester,
  * remove confirm, custom-server form, desktop-only flags, the offline and
  * unsupported states, and the BUG-133 keyboard-avoidance patterns (kbPad on
  * the lists, RNKC KeyboardAvoidingView as every sheet Modal's full-screen
@@ -100,23 +106,63 @@ function statusOf(
  * the computer only.
  */
 function isCommandServer(srv: McpServer): boolean {
-  return srv.transport === 'stdio' || !!srv.command
+  // A url makes it a web server even when stray command/args keys ride along.
+  return !srv.url && (srv.transport === 'stdio' || !!srv.command)
 }
 
-// ── Brand-less letter tile (mockup: accentSoft square, accent ink) ──────────
+// ── Server tile — the site's own icon over the brand-less letter tile ───────
 
-function LetterTile({ name, size }: { name: string; size: number }) {
+/** The gateway's loopback OAuth callback — the sign-in return trip. */
+const OAUTH_CALLBACK_RE = /^http:\/\/127\.0\.0\.1:\d+\/callback/
+
+/** Best site-icon host: the catalog's suggest.hosts[0], else the url's host. */
+function iconHostOf(srv: { url?: string | null; suggest?: McpSuggest | null }): string | null {
+  const host = srv.suggest?.hosts?.[0]
+  if (host) return host
+  try {
+    return srv.url ? (new URL(srv.url).host || null) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The mockup's accent letter tile, upgraded with a real mark when one
+ * resolves: the bundled brand logo keyed by server/catalog name, else the
+ * server's own site icon (apple-touch-icon.png, then favicon.ico — each
+ * <Image> step falls back on error), else the bare letter. Tile size, shape
+ * and colors stay the letter tile's.
+ */
+function ServerIcon({ name, size, server }: { name: string; size: number; server: { url?: string | null; suggest?: McpSuggest | null } }) {
   const s = useStyles(makeS)
-  const letter = name.replace(/[^a-z0-9]/gi, '').charAt(0).toUpperCase() || '?'
+  const [step, setStep] = useState(0)
+  const host = iconHostOf(server)
+  const uris = host ? [`https://${host}/apple-touch-icon.png`, `https://${host}/favicon.ico`] : []
+  const radius = size >= 36 ? 10 : 8
+  const bundled = MCP_LOGOS[name]
   return (
     <View
-      style={[s.tile, { width: size, height: size, borderRadius: size >= 36 ? 10 : 8 }]}
+      style={[s.tile, { width: size, height: size, borderRadius: radius }]}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
       <Txt size={size * 0.42} weight="800" color={C.accent}>
-        {letter}
+        {name.replace(/[^a-z0-9]/gi, '').charAt(0).toUpperCase() || '?'}
       </Txt>
+      {bundled ? (
+        // Bundled marks assume a light background — dark logos (Square,
+        // Vercel…) vanish on the dark accentSoft tile, so they sit on a
+        // white chip (the pre-redesign TileAvatar pattern).
+        <View style={[s.tileLogoChip, { width: size, height: size, borderRadius: radius }]}>
+          <Image source={bundled} style={{ width: size * 0.78, height: size * 0.78 }} resizeMode="contain" />
+        </View>
+      ) : step < uris.length ? (
+        <Image
+          source={{ uri: uris[step] }}
+          style={{ position: 'absolute', width: size, height: size, borderRadius: radius }}
+          onError={() => setStep((cur) => cur + 1)}
+        />
+      ) : null}
     </View>
   )
 }
@@ -367,7 +413,7 @@ export default function Connectors() {
                     accessibilityLabel={item.name}
                   >
                     <View style={[s.serverRow, { flexDirection: dir.row }]}>
-                      <LetterTile name={item.name} size={36} />
+                      <ServerIcon name={item.name} size={36} server={item} />
                       <View style={s.serverBody}>
                         <View style={[s.serverHead, { flexDirection: dir.row }]}>
                           <Txt size={13} weight="700" numberOfLines={1} style={s.serverName}>
@@ -420,7 +466,7 @@ export default function Connectors() {
               renderItem={({ item }) => (
                 <Card style={s.gridCard}>
                   <View style={[s.gridTop, { flexDirection: dir.row }]}>
-                    <LetterTile name={item.name} size={30} />
+                    <ServerIcon name={item.name} size={30} server={item} />
                     {item.requires.length > 0 ? (
                       <Txt size={9.5} mono color={C.textFaint} numberOfLines={1}>
                         {t('connectors.apiKeyTag')}
@@ -463,6 +509,11 @@ export default function Connectors() {
         desktopOnly={loopbackHost && !!open && isCommandServer(open)}
         onClose={() => setOpen(null)}
         onChanged={() => { void loadMcpServers(); void loadMcpCatalog() }}
+        onToggled={(name, value) => {
+          // Keep the open snapshot (status line) in step with the switch.
+          setOpen((prev) => (prev && prev.name === name ? { ...prev, enabled: value } : prev))
+          void offerReload(tr(value ? 'connectors.alert.enabled' : 'connectors.alert.disabled', { name }))
+        }}
         onRemoved={onRemoved}
         onNeedKey={(name) => setKeyFor(name)}
       />
@@ -494,7 +545,7 @@ export default function Connectors() {
 // ── Server detail sheet ─────────────────────────────────────────────────────
 
 function ServerSheet({
-  server, runtime, desktopOnly, onClose, onChanged, onRemoved, onNeedKey,
+  server, runtime, desktopOnly, onClose, onChanged, onToggled, onRemoved, onNeedKey,
 }: {
   server: McpServer | null
   runtime?: McpRuntime
@@ -502,6 +553,7 @@ function ServerSheet({
   desktopOnly?: boolean
   onClose: () => void
   onChanged: () => void
+  onToggled: (name: string, enabled: boolean) => void | Promise<void>
   onRemoved: (name: string) => void
   onNeedKey: (name: string) => void
 }) {
@@ -511,8 +563,17 @@ function ServerSheet({
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<McpTestResult | null>(null)
   const [removing, setRemoving] = useState(false)
+  /** Enabled switch — optimistic while the PUT is in flight. */
+  const [enabled, setEnabled] = useState(false)
+  const [toggling, setToggling] = useState(false)
   /** In-app OAuth sign-in: waiting on the browser, failed, or timed out. */
-  const [oauthFlow, setOauthFlow] = useState<{ phase: 'waiting' | 'error' | 'timeout'; message?: string } | null>(null)
+  const [oauthFlow, setOauthFlow] = useState<{ phase: 'waiting' | 'error' | 'timeout'; message?: string; authUrl?: string; tabId?: string } | null>(null)
+  /**
+   * Sign-in is running in the built-in Browser tab: the sheet's Modal hides
+   * while it is up (a Modal floats above every tab, so the browser would be
+   * unreachable behind it) and the poll keeps going here.
+   */
+  const [inBrowser, setInBrowser] = useState(false)
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null)
   const activeSession = useRef<string | null>(null)
   /**
@@ -523,8 +584,14 @@ function ServerSheet({
    * knows the name.
    */
   const activeName = useRef<string | null>(null)
+  /** Bumped on every stop so a start RPC resolving after a cancel is ignored. */
+  const flowGen = useRef(0)
 
   const stopOauthPolling = useCallback(() => {
+    flowGen.current++
+    // The flow is over (or being superseded): a loopback callback that
+    // arrives later must not close a tab or yank the user back here.
+    disarmTabWatch()
     if (pollTimer.current) { clearInterval(pollTimer.current); pollTimer.current = null }
     activeSession.current = null
     activeName.current = null
@@ -539,9 +606,21 @@ function ServerSheet({
     if (session && name) void cancelMcpOauth(name, session).catch(() => {})
     stopOauthPolling()
     setOauthFlow(null)
+    setInBrowser(false)
     setResult(null)
     return undefined
   }, [server?.name, stopOauthPolling])
+
+  // Coming back to this screen — via the callback watcher's navigate, or by
+  // hand after closing the browser tab early — restores the sheet with the
+  // still-running poll's Cancel + system-browser fallback. The in-app tab is
+  // still open, so the waiting row also offers "Back to sign-in tab" to hide
+  // the sheet again and return to it (a Modal floats above every tab).
+  useFocusEffect(useCallback(() => { setInBrowser(false) }, []))
+
+  // The switch mirrors the server snapshot it was opened with (and any
+  // refreshed one the parent swaps in after a toggle).
+  useEffect(() => { setEnabled(!!server?.enabled) }, [server?.name, server?.enabled])
 
   useEffect(
     () => () => {
@@ -563,22 +642,41 @@ function ServerSheet({
 
   const startSignIn = async () => {
     stopOauthPolling()
+    // Cancel or a sheet close while start_flow is in flight bumps the gen;
+    // its resolved session must then be cancelled, not armed into a flow.
+    const gen = flowGen.current
     setOauthFlow({ phase: 'waiting' })
     let session: string
     let authUrl: string
     try {
       const started = await startMcpOauth(server.name)
+      if (gen !== flowGen.current) {
+        void cancelMcpOauth(server.name, started.session_id).catch(() => {})
+        return
+      }
       session = started.session_id
       authUrl = started.auth_url
     } catch (err) {
+      if (gen !== flowGen.current) return
       setOauthFlow({ phase: 'error', message: err instanceof Error ? err.message : String(err) })
       return
     }
     activeSession.current = session
     activeName.current = server.name
-    // The embedded gateway's loopback callback is on the paired machine —
-    // reachable from the phone's own browser, so open the URL there.
-    void Linking.openURL(authUrl).catch(() => {})
+    // Sign-in runs in a built-in Browser tab (real cookies, no app switch).
+    // The sheet hides while the tab is up, and when the provider redirects to
+    // the gateway's loopback callback the one-shot watcher closes that tab
+    // and returns here — the poll below completes the flow either way.
+    setInBrowser(true)
+    const tabId = openInAppBrowserTab(authUrl, {
+      match: OAUTH_CALLBACK_RE,
+      onMatch: () => {
+        setOauthFlow((f) => (f ? { ...f, tabId: undefined } : f))
+        setInBrowser(false)
+        router.navigate('/(tabs)/connectors')
+      },
+    })
+    setOauthFlow({ phase: 'waiting', authUrl, tabId: tabId ?? undefined })
     const startedAt = Date.now()
     pollTimer.current = setInterval(() => {
       if (activeSession.current !== session) { stopOauthPolling(); return }
@@ -587,6 +685,7 @@ function ServerSheet({
         stopOauthPolling()
         void cancelMcpOauth(name, session).catch(() => {})
         setOauthFlow({ phase: 'timeout' })
+        setInBrowser(false) // the flow ended — the sheet owes the user a "Try again"
         return
       }
       void pollMcpOauth(server.name, session)
@@ -595,11 +694,13 @@ function ServerSheet({
           if (status.status === 'approved') {
             stopOauthPolling()
             setOauthFlow(null)
+            setInBrowser(false)
             void loadMcpServers()
             onChanged()
           } else if (status.status === 'error') {
             stopOauthPolling()
-            setOauthFlow({ phase: 'error', message: status.error })
+            setOauthFlow({ phase: 'error', message: status.error ?? status.error_message })
+            setInBrowser(false)
           }
         })
         .catch(() => { /* transient RPC hiccup — keep polling */ })
@@ -649,7 +750,26 @@ function ServerSheet({
     }
   }
 
+  /** Config-only write (the server stays listed) — takes effect on reload. */
+  const runToggle = async (value: boolean) => {
+    if (toggling) return
+    setToggling(true)
+    setEnabled(value)
+    try {
+      await setMcpServerEnabled(server.name, value)
+      onChanged()
+      void onToggled(server.name, value)
+    } catch (err) {
+      setEnabled(!value)
+      void showAlert(tr('connectors.alert.toggleFailed'), err instanceof Error ? err.message : String(err))
+    } finally {
+      setToggling(false)
+    }
+  }
+
   const oauthMissing = server.auth === 'oauth' && server.oauth_tokens_present === false
+  // The in-app OAuth tab is still open when the sheet is restored on focus.
+  const resumeTabId = oauthFlow?.tabId
   let testLine = ''
   if (result?.ok) {
     testLine = t('connectors.detail.testOk', { n: result.tools.length })
@@ -658,13 +778,13 @@ function ServerSheet({
   }
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={!inBrowser} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView style={s.sheetRoot} behavior="padding">
         <SheetBackdrop onPress={onClose} />
         <SheetCard style={s.sheetCard}>
           <SheetGrabber />
           <View style={[s.sheetHead, { flexDirection: dir.row }]}>
-            <LetterTile name={server.name} size={36} />
+            <ServerIcon name={server.name} size={36} server={server} />
             <View style={s.sheetHeadBody}>
               <View style={[s.sheetTitleRow, { flexDirection: dir.row }]}>
                 <Txt size={13.5} weight="800" numberOfLines={1} style={s.sheetTitleText}>{server.name}</Txt>
@@ -685,6 +805,15 @@ function ServerSheet({
           </View>
 
           <ScrollView style={s.sheetScroll} contentContainerStyle={s.sheetScrollBody} keyboardShouldPersistTaps="handled">
+            <View style={[s.toggleRow, { flexDirection: dir.row }]}>
+              <Txt size={12.5} weight="600" style={s.toggleLabel}>{t('connectors.detail.enabledLabel')}</Txt>
+              <Toggle
+                value={enabled}
+                onChange={(v) => void runToggle(v)}
+                accessibilityLabel={t('connectors.detail.toggleA11y', { name: server.name })}
+              />
+            </View>
+            <Txt size={12} color={C.textFaint} style={s.hint}>{t('connectors.detail.toggleHint')}</Txt>
             {server.url ? (
               <Txt size={12.5} mono ltr color={C.textDim} numberOfLines={2}>{server.url}</Txt>
             ) : null}
@@ -711,17 +840,47 @@ function ServerSheet({
             {oauthMissing ? (
               oauthFlow ? (
                 oauthFlow.phase === 'waiting' ? (
-                  <View style={[s.oauthRow, { flexDirection: dir.row }]}>
-                    <Spinner size="small" color={C.textDim} />
-                    <Txt size={12.5} color={C.textDim} style={s.oauthMsg}>{t('connectors.oauth.waiting')}</Txt>
+                  <View style={s.oauthWaiting}>
+                    <View style={[s.oauthRow, { flexDirection: dir.row }]}>
+                      <Spinner size="small" color={C.textDim} />
+                      <Txt size={12.5} color={C.textDim} style={s.oauthMsg}>{t('connectors.oauth.waiting')}</Txt>
+                      <Pressable
+                        onPress={cancelSignIn}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('connectors.oauth.cancelA11y')}
+                      >
+                        <Txt size={12.5} weight="700" color={C.accent}>{t('common.cancel')}</Txt>
+                      </Pressable>
+                    </View>
+                    {/* Some providers (Google) refuse app-internal browsers —
+                        the system-browser path stays one tap away; the poll
+                        completes the flow either way. */}
                     <Pressable
-                      onPress={cancelSignIn}
+                      onPress={() => {
+                        const url = oauthFlow.authUrl
+                        if (url) void Linking.openURL(url).catch(() => {})
+                      }}
                       hitSlop={8}
                       accessibilityRole="button"
-                      accessibilityLabel={t('connectors.oauth.cancelA11y')}
+                      accessibilityLabel={t('connectors.oauth.systemBrowserA11y')}
                     >
-                      <Txt size={12.5} weight="700" color={C.accent}>{t('common.cancel')}</Txt>
+                      <Txt size={12} color={C.textDim}>{t('connectors.oauth.systemBrowser')}</Txt>
                     </Pressable>
+                    {resumeTabId ? (
+                      <Pressable
+                        onPress={() => {
+                          switchTab(resumeTabId)
+                          setInBrowser(true)
+                          router.navigate('/(tabs)/browser')
+                        }}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('connectors.oauth.resumeInBrowser')}
+                      >
+                        <Txt size={12} color={C.textDim}>{t('connectors.oauth.resumeInBrowser')}</Txt>
+                      </Pressable>
+                    ) : null}
                   </View>
                 ) : (
                   <View style={[s.oauthRow, { flexDirection: dir.row }]}>
@@ -1116,8 +1275,15 @@ const makeS = () => StyleSheet.create({
   installedBtn: { opacity: 0.8 },
   installBtnText: { fontSize: 11 },
 
-  // Letter tile (accentSoft square, accent ink — the mockup's brand-less tile)
+  // Server tile (accentSoft square, accent ink — the mockup's brand-less tile)
   tile: { alignItems: 'center', justifyContent: 'center', backgroundColor: C.accentSoft, flexShrink: 0 },
+  // White chip under a bundled brand logo (dark marks vanish on accentSoft)
+  tileLogoChip: {
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+  },
 
   // Empty / centered states
   emptyText: { marginTop: 48 },
@@ -1147,7 +1313,10 @@ const makeS = () => StyleSheet.create({
   sheetScrollBody: { gap: 6 },
   hint: { lineHeight: 17 },
   oauthRow: { alignItems: 'center', gap: 8 },
+  oauthWaiting: { gap: 4 },
   oauthMsg: { flex: 1 },
+  toggleRow: { alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  toggleLabel: { flexShrink: 1 },
   testResult: { gap: 4, paddingTop: 4 },
   sheetActions: { gap: 8, marginTop: 6 },
   actionPrimary: { flex: 1, minHeight: 36, paddingVertical: 6, paddingHorizontal: 10 },

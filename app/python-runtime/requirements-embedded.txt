@@ -68,9 +68,9 @@ tenacity==9.1.4
 # on-device at runtime; without the module hermes can't even try).
 # croniter: automations scheduler; pathspec: gitignore-aware matching;
 # jsonschema (+rpds-py android wheel): tool_search/delegation schema
-# validation; PyJWT (no [crypto] extra): dashboard auth base; Markdown:
+# validation; pyjwt[crypto]: dashboard auth base; Markdown:
 # send_message HTML path; wcwidth: markdown table rendering.
-PyJWT==2.13.0
+pyjwt[crypto]==2.13.0
 Markdown==3.10.2
 croniter==6.0.0
 jsonschema==4.26.0
@@ -78,3 +78,10 @@ pathspec==1.1.1
 ptyprocess==0.7.0
 rpds-py==0.30.0
 prompt_toolkit==3.0.52
+
+# ---- MCP client: mcp SDK + transitive closure (1.x, httpx-based) ----
+mcp==1.30.0
+httpx-sse==0.4.3
+pydantic-settings==2.16.3
+sse-starlette==3.7.1
+cryptography==42.0.8   # from https://chaquo.com/pypi-13.1 (cp311, android_24, arm64_v8a)

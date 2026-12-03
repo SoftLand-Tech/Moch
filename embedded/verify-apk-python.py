@@ -23,7 +23,9 @@ pins: dict[str, str] = {}
 req = (ROOT / "app/python-runtime/requirements-embedded.txt").read_text()
 for line in req.splitlines():
     line = line.split("#")[0].strip()
-    m = re.match(r"^([A-Za-z0-9_.-]+)==([0-9][A-Za-z0-9.*+!-]*)$", line)
+    # Pins may carry PEP 508 extras (e.g. pyjwt[crypto]==2.13.0): key on the
+    # project name so a syntactically valid pin never escapes this verifier.
+    m = re.match(r"^([A-Za-z0-9_.-]+)(?:\[[A-Za-z0-9_.,-]+\])?==([0-9][A-Za-z0-9.*+!-]*)$", line)
     if m:
         pins[norm(m.group(1))] = m.group(2)
 
@@ -60,10 +62,25 @@ module_check = {
     "psutil": "psutil/", "jiter": "jiter/", "starlette": "starlette/",
     "tenacity": "tenacity/", "jinja2": "jinja2/", "httpx": "httpx/",
     "websockets": "websockets/", "anyio": "anyio/",
+    "mcp": "mcp/", "pyjwt": "jwt/",
 }
 for dist, prefix in module_check.items():
     if dist in pins and not any(n.startswith(prefix) for n in all_names):
         missing.append(f"{dist} — module files absent (metadata-only): {prefix}")
+
+# The MCP Browse catalog ships as data files in the hermes-src source set —
+# same .imy zips as the modules — so one bundled manifest must be present or
+# Connectors → Browse goes back to answering [] (BUG-118). Pick the probe
+# entry from the vendored catalog itself (airtable is expected to exist).
+catalog_dir = ROOT / "app/hermes-src/optional-mcps"
+catalog_entry = "airtable" if (catalog_dir / "airtable/manifest.yaml").is_file() else next(
+    (d.name for d in sorted(catalog_dir.iterdir())
+     if d.is_dir() and (d / "manifest.yaml").is_file()), None)
+if catalog_entry is None:
+    missing.append("optional-mcps — no bundled catalog manifest under app/hermes-src/optional-mcps/")
+elif not any(n.endswith(f"optional-mcps/{catalog_entry}/manifest.yaml") for n in all_names):
+    missing.append(
+        f"optional-mcps — bundled catalog manifest absent: optional-mcps/{catalog_entry}/manifest.yaml")
 
 print(f"{len(pins)} pins checked against {APK.name}")
 if missing:

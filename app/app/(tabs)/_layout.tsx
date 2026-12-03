@@ -10,8 +10,8 @@ import { thinkerAtom } from '../../src/lib/thinker'
  * kept because the drawer routes to these screens.
  *
  * When the thinker is OpenCode (OPENCODE-MODE contract), the hermes-only
- * surfaces (crew, fleet, agent, sessions, automations, skills, connectors,
- * inbox) drop out of the tab registry with `href: null` — still routed for
+ * surfaces (crew, fleet, agent, sessions, automations, skills, plugins,
+ * connectors, inbox) drop out of the tab registry with `href: null` — still routed for
  * deep links, but not part of this app's surface. Chat, Terminal, Settings
  * stay — and so does the Browser (issue 15): OpenCode drives it through the
  * moch-browser MCP adapter (oc_browser_mcp + the CDP relay), so the screen
@@ -41,6 +41,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="terminal" />
       <Tabs.Screen name="automations" options={ocHidden} />
       <Tabs.Screen name="skills" options={ocHidden} />
+      <Tabs.Screen name="plugins" options={ocHidden} />
       <Tabs.Screen name="connectors" options={ocHidden} />
       <Tabs.Screen name="inbox" options={ocHidden} />
       <Tabs.Screen name="settings" />
