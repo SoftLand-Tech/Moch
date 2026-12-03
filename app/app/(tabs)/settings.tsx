@@ -744,6 +744,11 @@ function SettingsInner() {
               onPress={() => router.push('/(tabs)/skills')}
             />
             <Row
+              label={t('plugins.title')}
+              chevron
+              onPress={() => router.push('/(tabs)/plugins')}
+            />
+            <Row
               label={t('settings.agent.models')}
               chevron
               onPress={() => router.push('/(tabs)/agent')}

@@ -15,6 +15,7 @@ import { chat } from './chat'
 import { sessions } from './sessions'
 import { inbox } from './inbox'
 import { skills } from './skills'
+import { plugins } from './plugins'
 import { agent } from './agent'
 import { terminal } from './terminal'
 import { browser } from './browser'
@@ -35,6 +36,7 @@ export const DOMAINS: Catalog[] = [
   sessions,
   inbox,
   skills,
+  plugins,
   agent,
   terminal,
   browser,
