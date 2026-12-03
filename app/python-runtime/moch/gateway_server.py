@@ -816,7 +816,18 @@ def _run_server(port: int) -> None:
         # first request can arrive (never raises; see the neutralizer).
         _neutralize_root_token_handshake(_web_app)
 
-        start_server(host="127.0.0.1", port=port, open_browser=False, headless=True)
+        start_server(
+            host="127.0.0.1",
+            port=port,
+            open_browser=False,
+            headless=True,
+            # MCP discovery is ON: the mcp SDK now ships in the APK
+            # (requirements-embedded.txt) and the catalog is bundled
+            # (hermes-src/optional-mcps). Deferred to after-bind like the
+            # desktop serve path so the SDK import can't stall the pre-bind
+            # ready sentinel.
+            start_mcp_discovery_after_bind=True,
+        )
     except BaseException:  # noqa: BLE001 — thread boundary; recorded in state
         _STATE["error"] = traceback.format_exc(limit=12)
 
