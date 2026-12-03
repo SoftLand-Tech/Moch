@@ -25,8 +25,8 @@
 set -euo pipefail
 
 TERMUX_BASE="https://packages.termux.dev/apt/termux-main/pool/main"
-DEB_URL="${TERMUX_BASE}/p/proot/proot_5.1.107.96_aarch64.deb"
-LOADER_SHA256="cbdef0e652c2b78af25d867e1719fdebbb0915e25aae2dd35b3b5c1835f6b551"
+DEB_URL="${TERMUX_BASE}/p/proot/proot_5.1.107.104_aarch64.deb"
+LOADER_SHA256="1da54355333cca3fb6ee10e3b82a24df24fb230c99241ce83809bf9e240609b5"
 LOADER_SIZE=18136
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

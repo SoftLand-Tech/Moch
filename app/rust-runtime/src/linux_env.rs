@@ -13,7 +13,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const PROOT_URL: &str =
-    "https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.102_aarch64.deb";
+    "https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.104_aarch64.deb";
 pub const LIBTALLOC_URL: &str =
     "https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb";
 pub const SHMEM_URL: &str =
@@ -24,7 +24,7 @@ pub const UBUNTU_URL: &str =
 pub const DEBIAN_URL: &str =
     "https://github.com/debuerreotype/docker-debian-artifacts/raw/dist-arm64v8/bookworm/oci/blobs/rootfs.tar.gz";
 
-pub const PROOT_SHA256: &str = "10a394b585c2fc2b2c8502544f4e5f1be581dc8bfff79e8ba62f16207423e030";
+pub const PROOT_SHA256: &str = "deecd14c8f2e05f2235d9edddc211ba288033091e10dbc06c0619a5af6f064db";
 pub const LIBTALLOC_SHA256: &str = "556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7";
 pub const SHMEM_SHA256_REAL: &str = "0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6";
 pub const UBUNTU_SHA256: &str = "04207713ece899c3740823d33690441ad3a7f0ded1101aca744e2b0f37ac7ff2";
