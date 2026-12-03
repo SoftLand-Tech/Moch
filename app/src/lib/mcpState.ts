@@ -16,6 +16,12 @@ import { apiFetch } from './http'
 import { JsonRpcGatewayError, JSON_RPC_METHOD_NOT_FOUND } from '../protocol/json-rpc-gateway'
 import { log } from './log'
 
+/** Catalog `suggest` block — composer-brand hints; `hosts` feeds icon lookup. */
+export interface McpSuggest {
+  keywords?: string[]
+  hosts?: string[]
+}
+
 /** One configured server — `mcp.servers.list`'s summary (no secret values). */
 export interface McpServer {
   name: string
@@ -32,6 +38,8 @@ export interface McpServer {
   enabled?: boolean
   /** Configured tool allowlist, when the server pins one. */
   tools?: string[] | null
+  /** Catalog suggestion hints (hosts drive the connector icon), when known. */
+  suggest?: McpSuggest | null
 }
 
 /** Cached runtime state — `mcp.servers.status` (never connects/probes). */
@@ -61,6 +69,8 @@ export interface McpCatalogEntry {
   args?: string[]
   /** True when the entry needs a git bootstrap (installed as a background action). */
   needsInstall?: boolean
+  /** Catalog suggestion hints (hosts drive the connector icon), when present. */
+  suggest?: McpSuggest | null
 }
 
 /** `mcp.servers.test` outcome — a real connect + tools/list, so it's slow. */
@@ -167,6 +177,7 @@ interface RestCatalogEntry {
   needs_install: boolean
   installed: boolean
   enabled: boolean
+  suggest?: McpSuggest | null
 }
 
 /**
@@ -189,6 +200,7 @@ async function fetchCatalog(): Promise<McpCatalogEntry[]> {
       command: e.command,
       args: e.args ?? [],
       needsInstall: !!e.needs_install,
+      suggest: e.suggest,
     }))
   } catch (err) {
     log('warn', 'mcp', `REST catalog failed, falling back to RPC: ${String(err)}`)
@@ -209,6 +221,19 @@ export async function installCatalogServer(name: string): Promise<void> {
     body: { name, enable: true, env: {} },
     timeoutMs: 120_000,
   })
+}
+
+/**
+ * Toggle a server on/off — the dashboard's `PUT /api/mcp/servers/{name}/enabled`
+ * (`{enabled}` in, `{ok, name, enabled}` out). Config-only write: disabled
+ * servers stay configured, and the change lands in the running agent on the
+ * next reload, so the caller offers one after it succeeds.
+ */
+export async function setMcpServerEnabled(name: string, enabled: boolean): Promise<void> {
+  await apiFetch<{ ok: boolean; name: string; enabled: boolean }>(
+    `/api/mcp/servers/${encodeURIComponent(name)}/enabled`,
+    { method: 'PUT', body: { enabled }, timeoutMs: 20_000 },
+  )
 }
 
 export interface CustomServerInput {
@@ -263,6 +288,8 @@ export interface McpOauthStart {
 export interface McpOauthPoll {
   status: 'pending' | 'approved' | 'error'
   error?: string
+  /** The gateway reports the failure here — `error` is the phone-side alias. */
+  error_message?: string
 }
 
 /**
