@@ -607,7 +607,12 @@ function ServerSheet({
   // Coming back to this screen — via the callback watcher's navigate, or by
   // hand after closing the browser tab early — brings the sheet back over
   // the still-running poll (the focus fires whenever the tab regains focus).
-  useFocusEffect(useCallback(() => { setInBrowser(false) }, []))
+  // NOT while an in-app OAuth tab is up: the Modal floats above every tab, so
+  // re-showing it strands the Browser tab behind it, and closing the sheet
+  // would cancel the flow. The poll restores it when the flow ends.
+  useFocusEffect(useCallback(() => {
+    if (!activeSession.current) setInBrowser(false)
+  }, []))
 
   // The switch mirrors the server snapshot it was opened with (and any
   // refreshed one the parent swaps in after a toggle).

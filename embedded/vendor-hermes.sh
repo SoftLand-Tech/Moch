@@ -41,9 +41,10 @@ for pkg in "${PKGS[@]}"; do
   rsync -a "${RSYNC_FILTERS[@]}" "$SRC/$pkg" "$DST/"
 done
 
-# MCP Browse catalog (manifest.yaml data files, no code) — hermes_boot points
-# HERMES_OPTIONAL_MCPS at this bundled copy so Connectors → Browse has entries
-# on-device (the $HERMES_HOME/optional-mcps dir it also creates stays empty).
+# MCP Browse catalog (manifest.yaml data files, no code) — hermes_boot seeds
+# these vendored entries into $HERMES_HOME/optional-mcps and points
+# HERMES_OPTIONAL_MCPS at that home dir, so Connectors → Browse has entries
+# on-device.
 [[ -d "$SRC/optional-mcps" ]] || { echo "error: optional-mcps missing in $SRC" >&2; exit 1; }
 rsync -a "${RSYNC_FILTERS[@]}" "$SRC/optional-mcps" "$DST/"
 

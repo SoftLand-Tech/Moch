@@ -200,11 +200,13 @@ def _prepare_home(home: Path) -> None:
 
 def _seed_bundled_mcps(optional_mcps: Path) -> None:
     """Seed the vendored catalog (app/hermes-src/optional-mcps/<name>/) into the
-    home optional-mcps dir, one <name>/ at a time. An existing target of that
-    name is never touched — a hand-dropped entry or a previous boot's seed wins
-    — so a steady-state boot scans the vendored dir and copies nothing. Copy,
-    never symlink: the vendored paths live inside the APK's assets and are not
-    stable on Android.
+    home optional-mcps dir, one <name>/ at a time. An existing target with a
+    manifest is never touched — a hand-dropped entry or a previous boot's seed
+    wins — so a steady-state boot scans the vendored dir and copies nothing. A
+    target WITHOUT a manifest is an interrupted seed: list_catalog skips those
+    directories, so leaving it would hide that bundled entry on every later
+    boot. Re-seed it instead. Copy, never symlink: the vendored paths live
+    inside the APK's assets and are not stable on Android.
     """
     vendored = _vendored_root()
     if vendored is None:
@@ -218,7 +220,11 @@ def _seed_bundled_mcps(optional_mcps: Path) -> None:
                 continue
             target = optional_mcps / entry.name
             if target.exists():
-                continue
+                if (target / "manifest.yaml").is_file():
+                    continue
+                # Partial seed from an interrupted copy: list_catalog skips
+                # manifest-less dirs, so it would never appear in Browse.
+                shutil.rmtree(target)
             shutil.copytree(entry, target)
         except Exception:  # noqa: BLE001 — a failed seed must never break boot
             continue

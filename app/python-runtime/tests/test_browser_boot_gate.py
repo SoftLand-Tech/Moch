@@ -204,6 +204,18 @@ class OptionalMcpsCatalogTests(unittest.TestCase):
         self.assertEqual(seeded.read_text(encoding="utf-8"), "locally edited\n",
                          "the second boot must not re-copy an already-seeded entry")
 
+    def test_incomplete_seed_is_retried(self):
+        """An interrupted copy leaves a target dir with no manifest. That is
+        not a catalog entry (list_catalog skips it), so the next boot must
+        re-seed it instead of treating it as an existing entry forever."""
+        self._bundle("airtable")
+        partial = self.home / "optional-mcps" / "airtable"
+        partial.mkdir(parents=True)
+        (partial / "partial.txt").write_text("interrupted", encoding="utf-8")
+        self._prepare_with_vendored()
+        self.assertTrue((partial / "manifest.yaml").is_file(),
+                        "a manifest-less partial seed must be re-seeded on the next boot")
+
 
 class RelayDownErrorTests(unittest.TestCase):
     """``webview_navigate`` must tell a dead relay from a live one with no page."""
