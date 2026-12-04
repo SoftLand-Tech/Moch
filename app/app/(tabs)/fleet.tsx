@@ -1,26 +1,38 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { FlatList, Pressable, StyleSheet, View } from 'react-native'
-import { Ionicons } from '@expo/vector-icons'
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
-import Animated, { useAnimatedStyle } from 'react-native-reanimated'
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { useStore } from '@nanostores/react'
 import { useRouter } from 'expo-router'
 import { ScreenShell } from '../../src/components/ScreenShell'
 import {
-  Card,
-  Dot,
+  DataChip,
   Elev,
   Field,
+  FilterChip,
   GhostBtn,
   HeaderButton,
-  Pill,
+  IconTile,
+  ListGroup,
+  PillBtn,
   PrimaryBtn,
+  ProjectCard,
+  Row,
+  ScreenScroll,
+  SectionLabel,
+  SheetBackdrop,
+  SheetCard,
+  SheetGrabber,
+  SheetHeader,
+  SheetTabs,
   Spinner,
+  Tag,
+  Toggle,
   Txt,
 } from '../../src/components/ui'
 import { Icon } from '../../src/components/Icon'
 import { MochiMark } from '../../src/components/MochiMark'
+import { BotAvatar } from '../../src/components/BotAvatar'
 import { C, useStyles } from '../../src/lib/theme'
 import { useDir, useT } from '../../src/lib/strings'
 import {
@@ -46,11 +58,11 @@ import { openBotChat } from '../../src/lib/botChat'
 import { showAlert } from '../../src/components/AlertDialog'
 
 /** §2.7 starter templates: tappable job seeds — zero typing path. */
-const STARTERS: { labelKey: string; jobKey: string }[] = [
-  { labelKey: 'fleet.starter.research', jobKey: 'fleet.starter.research.job' },
-  { labelKey: 'fleet.starter.deals', jobKey: 'fleet.starter.deals.job' },
-  { labelKey: 'fleet.starter.code', jobKey: 'fleet.starter.code.job' },
-  { labelKey: 'fleet.starter.journal', jobKey: 'fleet.starter.journal.job' },
+const STARTERS: { labelKey: string; jobKey: string; icon: 'search' | 'tag' | 'code' | 'lock' }[] = [
+  { labelKey: 'fleet.starter.research', jobKey: 'fleet.starter.research.job', icon: 'search' },
+  { labelKey: 'fleet.starter.deals', jobKey: 'fleet.starter.deals.job', icon: 'tag' },
+  { labelKey: 'fleet.starter.code', jobKey: 'fleet.starter.code.job', icon: 'code' },
+  { labelKey: 'fleet.starter.journal', jobKey: 'fleet.starter.journal.job', icon: 'lock' },
 ]
 
 /**
@@ -58,10 +70,11 @@ const STARTERS: { labelKey: string; jobKey: string }[] = [
  * screen is a friendly entry point; the chat experience never changes. Runtime
  * status (queue/waiting) renders only when the gateway runs the fleet runtime.
  *
- * Redesign (mockup screen 7): runtime queue strip → bot cards (status dot +
- * name + Active/Frozen pill, description, Chat / Freeze-Unfreeze row) →
- * create-bot card (idea chips, job field, suggested name, BUG-139 checklist,
- * Cancel/Create) or a full-width "+ New Bot" button.
+ * Redesign (showcase `#fleet/list` · `#fleet/create`): the runtime queue strip
+ * and the bot cards (portrait, `@name` + Frozen tag, job line, chat/model data
+ * chips, state tag + Chat / Freeze actions), a section row with the count and
+ * the New bot action, and the create flow as the reference sheet (starter tabs,
+ * the job field, the BUG-139 checklist rows with toggles).
  */
 export default function Fleet() {
   const s = useStyles(makeS)
@@ -93,7 +106,7 @@ export default function Fleet() {
 
   useEffect(refresh, [refresh])
 
-  // Open the create box → restore the user's last checklist + fetch skills
+  // Open the create sheet → restore the user's last checklist + fetch skills
   // (moch.skills.list; older gateways answer nothing and the picker renders
   // its empty state — the checklist never blocks creation).
   useEffect(() => {
@@ -169,44 +182,21 @@ export default function Fleet() {
 
   const waiting = status?.queue.waiting ?? []
 
-  // BUG-133: edge-to-edge means the OS never resizes this screen for the IME —
-  // the create-bot box (input + hint + Cancel/Create) docked at the bottom was
-  // fully covered the instant autoFocus opened the keyboard. Port of the chat
-  // composer's proven pad: the root gets paddingBottom = keyboard height (0
-  // closed → full IME open), and createWrap becomes the SINGLE bottom-inset
-  // owner (chat's BUG-037/BUG-133 clamp — resting gap above the nav bar, 0
-  // while the keys are up, continuous ramp between).
-  const insets = useSafeAreaInsets()
-  const kb = useReanimatedKeyboardAnimation()
-  const kbPad = useAnimatedStyle(() => ({ paddingBottom: -kb.height.value }))
-  const createPad = useAnimatedStyle(() => ({
-    paddingBottom: Math.max(Math.max(insets.bottom, 10) + kb.height.value, 0),
-  }))
-
   const toggleCheck = (key: 'copyUserMemory' | 'copyMemory') =>
     setChecklist((c) => ({ ...c, [key]: !c[key] }))
 
-  const checkRow = (
-    checked: boolean,
-    label: string,
-    hint: string,
-    onToggle: () => void,
-  ) => (
-    <Pressable
-      accessibilityRole="checkbox"
-      accessibilityState={{ checked }}
-      accessibilityHint={hint}
-      style={[s.checkRow, { flexDirection: dir.row }]}
-      onPress={onToggle}
-    >
-      <Ionicons
-        name={checked ? 'checkbox-outline' : 'square-outline'}
-        size={16}
-        color={checked ? C.accent : C.textFaint}
-      />
-      <Txt size={11.5} color={C.textDim} style={s.checkLabel}>{label}</Txt>
-    </Pressable>
-  )
+  const openCreate = () => {
+    setCreateErr('')
+    setPartial(false)
+    setCreating(true)
+  }
+
+  const starterValue = STARTERS.find((st) => job === t(st.jobKey))?.labelKey ?? ''
+  const starterTabs = STARTERS.map((st) => ({
+    key: st.labelKey,
+    label: t(st.labelKey),
+    icon: st.icon,
+  }))
 
   return (
     <SafeAreaView style={s.safe} edges={[]}>
@@ -219,157 +209,200 @@ export default function Fleet() {
           </HeaderButton>
         }
       >
-        <Animated.View style={[s.body, kbPad]}>
-          {error ? (
-            <View style={[s.banner, { flexDirection: dir.row }]}>
-              <Icon name="alert-circle" size={14} color={C.red} />
-              <Txt size={11.5} color={C.red} numberOfLines={2} style={s.bannerText}>
-                {`${t('fleet.offline')}: ${error}`}
+        {error ? (
+          <View style={[s.banner, { flexDirection: dir.row }]}>
+            <Icon name="circle-x" size={14} color={C.red} />
+            <Txt size={11.5} color={C.red} numberOfLines={2} style={s.bannerText}>
+              {`${t('fleet.offline')}: ${error}`}
+            </Txt>
+          </View>
+        ) : null}
+
+        {loading && online ? (
+          <View style={s.spinWrap}>
+            <Spinner />
+          </View>
+        ) : (
+          <ScreenScroll contentContainerStyle={s.listContent}>
+            {status ? (
+              <Elev style={[s.strip, { flexDirection: dir.row }]}>
+                <View style={[s.stripLeft, { flexDirection: dir.row }]}>
+                  <IconTile name="activity" size="sm" />
+                  <Txt
+                    size={11.5}
+                    weight="600"
+                    color={status.fleetEnabled ? C.greenSoft : C.textDim}
+                    numberOfLines={1}
+                    style={s.stripText}
+                  >
+                    {status.fleetEnabled
+                      ? t('fleet.runtime.slots', {
+                        active: status.queue.active,
+                        slots: status.queue.slots,
+                      })
+                      : t('fleet.runtime.idle')}
+                  </Txt>
+                </View>
+                {waiting.length > 0 ? (
+                  <Txt
+                    size={11.5}
+                    color={C.textFaint}
+                    accessibilityLabel={t('fleet.waiting', {
+                      n: waiting.length,
+                      prios: waiting.map((w) => w.priority).join(', '),
+                    })}
+                  >
+                    {t('fleet.runtime.waiting', { n: waiting.length })}
+                  </Txt>
+                ) : null}
+              </Elev>
+            ) : null}
+
+            {partial ? (
+              <Txt size={11.5} color={C.accent} style={s.partial}>
+                {t('fleet.create.partial')}
               </Txt>
-            </View>
-          ) : null}
+            ) : null}
 
-          {loading && online ? (
-            <View style={s.spinWrap}>
-              <Spinner />
-            </View>
-          ) : (
-            <FlatList
-              data={profiles}
-              keyExtractor={(item) => item.name}
-              contentContainerStyle={s.listContent}
-              ListHeaderComponent={
-                <>
-                  {status ? (
-                    <Elev style={[s.strip, { flexDirection: dir.row }]}>
-                      <View style={[s.stripLeft, { flexDirection: dir.row }]}>
-                        <Dot kind={status.fleetEnabled ? 'green' : 'idle'} />
-                        <Txt
-                          size={11.5}
-                          weight="700"
-                          color={status.fleetEnabled ? C.greenSoft : C.textDim}
-                          numberOfLines={1}
-                          style={s.stripText}
-                        >
-                          {status.fleetEnabled
-                            ? t('fleet.runtime.slots', {
-                              active: status.queue.active,
-                              slots: status.queue.slots,
-                            })
-                            : t('fleet.runtime.idle')}
-                        </Txt>
-                      </View>
-                      {waiting.length > 0 ? (
-                        <Txt
-                          size={11.5}
-                          color={C.textFaint}
-                          accessibilityLabel={t('fleet.waiting', {
-                            n: waiting.length,
-                            prios: waiting.map((w) => w.priority).join(', '),
-                          })}
-                        >
-                          {t('fleet.runtime.waiting', { n: waiting.length })}
-                        </Txt>
-                      ) : null}
-                    </Elev>
-                  ) : null}
-                  {partial ? (
-                    <Txt size={11.5} color={C.accent} style={s.partial}>
-                      {t('fleet.create.partial')}
-                    </Txt>
-                  ) : null}
-                </>
-              }
-              ListEmptyComponent={
-                <View style={s.empty}>
-                  <MochiMark size={56} />
-                  <Txt size={15} weight="700" center style={s.emptyTitle}>
-                    {t('fleet.empty.title')}
+            <SectionLabel
+              icon="bot"
+              count={profiles.length}
+              action={
+                <PrimaryBtn
+                  small
+                  onPress={openCreate}
+                  disabled={!online}
+                  accessibilityLabel={t('fleet.newBot')}
+                >
+                  <Icon name="plus" size={13} color={C.onAccent} />
+                  <Txt size={12} weight="500" color={C.onAccent}>
+                    {t('fleet.newBot')}
                   </Txt>
-                  <Txt size={11.5} color={C.textDim} center style={s.emptyBody}>
-                    {t('fleet.empty.body')}
-                  </Txt>
-                </View>
+                </PrimaryBtn>
               }
-              renderItem={({ item }) => {
-                const frozen = frozenSet.has(item.name)
-                return (
-                  <Card style={frozen ? s.cardFrozen : null}>
-                    <View style={[s.cardHead, { flexDirection: dir.row }]}>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={item.title}
-                        hitSlop={4}
-                        onPress={() => router.push({ pathname: '/bot', params: { name: item.name } } as never)}
-                        style={[s.nameHit, { flexDirection: dir.row }]}
-                      >
-                        <Dot kind={frozen ? 'idle' : 'green'} />
-                        <Txt size={13.5} weight="800" numberOfLines={1} style={s.cardName}>
-                          {item.title}
-                        </Txt>
-                      </Pressable>
-                      <Pill kind={frozen ? 'amber' : 'green'}>
-                        {frozen ? t('fleet.frozen') : t('common.active')}
-                      </Pill>
-                    </View>
-                    {item.description ? (
-                      <Txt size={12} color={C.textDim} numberOfLines={2} style={s.cardDesc}>
-                        {item.description}
-                      </Txt>
-                    ) : null}
-                    <View style={[s.cardBtns, { flexDirection: dir.row }]}>
-                      <PrimaryBtn
-                        small
-                        label={opening === item.name ? t('common.loading') : t('fleet.chat.cta')}
-                        accessibilityLabel={t('fleet.chat', { name: item.name })}
-                        disabled={opening !== null}
-                        onPress={() => { void openBotConversation(item.name) }}
-                        style={s.chatBtn}
+            >
+              {t('fleet.section.bots')}
+            </SectionLabel>
+
+            {profiles.length === 0 ? (
+              <View style={s.empty}>
+                <MochiMark size={56} />
+                <Txt size={15} weight="700" center style={s.emptyTitle}>
+                  {t('fleet.empty.title')}
+                </Txt>
+                <Txt size={11.5} color={C.textDim} center style={s.emptyBody}>
+                  {t('fleet.empty.body')}
+                </Txt>
+              </View>
+            ) : null}
+
+            {profiles.map((item) => {
+              const frozen = frozenSet.has(item.name)
+              const chats = item.canonicalSession?.messageCount
+              return (
+                <View key={item.name} style={frozen ? s.cardFrozen : null}>
+                  <ProjectCard
+                    lead={
+                      <BotAvatar
+                        profile={item.name}
+                        isDefault={item.isDefault}
+                        size={36}
+                        frozen={frozen}
                       />
-                      {item.isDefault ? null : (
-                      <GhostBtn
-                        small
-                        disabled={busy === item.name}
-                        accessibilityLabel={frozen
-                          ? t('fleet.unfreeze', { name: item.name })
-                          : t('fleet.freeze', { name: item.name })}
-                        onPress={() => toggleFreeze(item)}
-                        style={s.freezeBtn}
-                      >
-                        {busy === item.name ? (
-                          <Spinner size="small" />
-                        ) : (
-                          <Txt size={11.5} weight="600" color={C.text}>
-                            {frozen ? t('fleet.unfreeze.cta') : t('fleet.freeze.cta')}
+                    }
+                    title={
+                      <View style={[s.titleRow, { flexDirection: dir.row }]}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={item.title}
+                          hitSlop={4}
+                          onPress={() => router.push({ pathname: '/bot', params: { name: item.name } } as never)}
+                          style={s.nameHit}
+                        >
+                          <Txt size={14.5} weight="700" numberOfLines={1} style={s.cardName}>
+                            {`@${item.title}`}
                           </Txt>
+                        </Pressable>
+                        {frozen ? <Tag kind="amber">{t('fleet.frozen')}</Tag> : null}
+                      </View>
+                    }
+                    chips={
+                      <>
+                        {chats != null ? (
+                          <DataChip icon="message-square">
+                            {t('sessions.meta.messages', { n: chats })}
+                          </DataChip>
+                        ) : null}
+                        {item.model?.default ? (
+                          <DataChip icon="cpu">{item.model.default}</DataChip>
+                        ) : null}
+                      </>
+                    }
+                    subtitle={item.description || undefined}
+                    foot={
+                      <>
+                        <Tag kind={frozen ? 'amber' : 'green'}>
+                          {frozen ? t('fleet.frozen') : t('common.active')}
+                        </Tag>
+                        <View style={s.spacer} />
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={t('fleet.chat', { name: item.name })}
+                          disabled={opening !== null}
+                          onPress={() => { void openBotConversation(item.name) }}
+                        >
+                          <PillBtn
+                            label={opening === item.name ? t('common.loading') : t('fleet.chat.cta')}
+                            icon="message-square"
+                          />
+                        </Pressable>
+                        {item.isDefault ? null : busy === item.name ? (
+                          <View style={s.busyPill}>
+                            <Spinner size="small" color={C.accentText} />
+                          </View>
+                        ) : (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={frozen
+                              ? t('fleet.unfreeze', { name: item.name })
+                              : t('fleet.freeze', { name: item.name })}
+                            onPress={() => { void toggleFreeze(item) }}
+                          >
+                            <PillBtn
+                              label={frozen ? t('fleet.unfreeze.cta') : t('fleet.freeze.cta')}
+                              icon={frozen ? 'play' : 'pause'}
+                            />
+                          </Pressable>
                         )}
-                      </GhostBtn>
-                      )}
-                    </View>
-                  </Card>
-                )
-              }}
-            />
-          )}
-
-          <Animated.View style={[s.createWrap, createPad]}>
-            {creating ? (
-              <Card style={s.createBox}>
-                <Txt size={13} weight="800" style={s.createTitle}>{t('fleet.create.title')}</Txt>
-                <View style={[s.chips, { flexDirection: dir.row }]}>
-                  {STARTERS.map((st) => {
-                    const active = job === t(st.jobKey)
-                    return (
-                      <Pill
-                        key={st.labelKey}
-                        kind={active ? 'accent' : 'neutral'}
-                        onPress={() => setJob(t(st.jobKey))}
-                      >
-                        {t(st.labelKey)}
-                      </Pill>
-                    )
-                  })}
+                      </>
+                    }
+                  />
                 </View>
+              )
+            })}
+          </ScreenScroll>
+        )}
+
+        <Modal visible={creating} transparent animationType="slide" onRequestClose={() => setCreating(false)}>
+          <KeyboardAvoidingView style={s.sheetRoot} behavior="padding">
+            <SheetBackdrop onPress={() => { if (busy !== 'create') setCreating(false) }} />
+            <SheetCard style={s.sheetCard}>
+              <SheetGrabber />
+              <SheetHeader title={t('fleet.create.title')} />
+              <ScrollView
+                style={s.sheetBody}
+                contentContainerStyle={s.sheetContent}
+                keyboardShouldPersistTaps="handled"
+              >
+                <SheetTabs
+                  tabs={starterTabs}
+                  value={starterValue}
+                  onChange={(key) => {
+                    const st = STARTERS.find((x) => x.labelKey === key)
+                    if (st) setJob(t(st.jobKey))
+                  }}
+                />
+
                 <Field
                   value={job}
                   onChangeText={setJob}
@@ -390,36 +423,47 @@ export default function Fleet() {
                     skills/), never prompt-stuffing — files persist, are
                     visible/editable in bot detail, and ride hermes' memory
                     machinery. Existing files are never overwritten. */}
-                {checkRow(
-                  checklist.copyUserMemory,
-                  t('fleet.create.copyUser'),
-                  t('fleet.create.ideas.hint'),
-                  () => toggleCheck('copyUserMemory'),
-                )}
-                {checkRow(
-                  checklist.copyMemory,
-                  t('fleet.create.copyMemory'),
-                  t('fleet.create.memory.hint'),
-                  () => toggleCheck('copyMemory'),
-                )}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: skillsOpen }}
-                  style={[s.checkRow, { flexDirection: dir.row }]}
-                  onPress={() => setSkillsOpen((v) => !v)}
-                >
-                  <Ionicons
-                    name={skillsOpen ? 'chevron-down-outline' : 'chevron-forward-outline'}
-                    size={14}
-                    color={C.textFaint}
+                <ListGroup>
+                  <Row
+                    lead={<IconTile name="copy" />}
+                    title={t('fleet.create.copyUser')}
+                    end={
+                      <Toggle
+                        value={checklist.copyUserMemory}
+                        onChange={() => toggleCheck('copyUserMemory')}
+                        accessibilityLabel={t('fleet.create.copyUser')}
+                      />
+                    }
+                    onPress={() => toggleCheck('copyUserMemory')}
+                    accessibilityLabel={t('fleet.create.copyUser')}
                   />
-                  <Txt size={11.5} color={C.textDim} style={s.checkLabel}>
-                    {t('fleet.create.skill')}
-                  </Txt>
-                  {checklist.skills.length > 0 ? (
-                    <Pill kind="accent">{String(checklist.skills.length)}</Pill>
-                  ) : null}
-                </Pressable>
+                  <Row
+                    lead={<IconTile name="folder" />}
+                    title={t('fleet.create.copyMemory')}
+                    end={
+                      <Toggle
+                        value={checklist.copyMemory}
+                        onChange={() => toggleCheck('copyMemory')}
+                        accessibilityLabel={t('fleet.create.copyMemory')}
+                      />
+                    }
+                    onPress={() => toggleCheck('copyMemory')}
+                    accessibilityLabel={t('fleet.create.copyMemory')}
+                  />
+                  <Row
+                    lead={<IconTile name="book-open" />}
+                    title={t('fleet.create.skill')}
+                    end={
+                      checklist.skills.length > 0
+                        ? <Tag kind="accent">{String(checklist.skills.length)}</Tag>
+                        : undefined
+                    }
+                    chevron
+                    onPress={() => setSkillsOpen((v) => !v)}
+                    accessibilityLabel={t('fleet.create.skill')}
+                  />
+                </ListGroup>
+
                 {skillsOpen ? (
                   skillsLoaded && skillsList.length === 0 ? (
                     <Txt size={10.5} color={C.textFaint} style={s.skillsHint}>
@@ -430,9 +474,9 @@ export default function Fleet() {
                       {skillsList.map((sk) => {
                         const on = checklist.skills.includes(sk.name)
                         return (
-                          <Pill
+                          <FilterChip
                             key={sk.path}
-                            kind={on ? 'accent' : 'neutral'}
+                            selected={on}
                             onPress={() =>
                               setChecklist((c) => ({
                                 ...c,
@@ -442,44 +486,41 @@ export default function Fleet() {
                               }))}
                           >
                             {sk.name}
-                          </Pill>
+                          </FilterChip>
                         )
                       })}
                     </View>
                   )
                 ) : null}
+
                 {createErr ? (
                   <Txt size={11} color={C.red} style={s.createErr}>{createErr}</Txt>
                 ) : null}
-                <View style={[s.rowBtns, { flexDirection: dir.row }]}>
-                  <GhostBtn
-                    label={t('fleet.cancel')}
-                    onPress={() => setCreating(false)}
-                    style={s.rowBtn}
-                  />
-                  <PrimaryBtn
-                    label={t('fleet.create.submit')}
-                    onPress={create}
-                    disabled={!job.trim() || busy === 'create'}
-                    style={s.rowBtn}
-                    children={busy === 'create' ? <Spinner size="small" color={C.onAccent} /> : undefined}
-                  />
-                </View>
-              </Card>
-            ) : (
-              <PrimaryBtn
-                label={t('fleet.create.new')}
-                onPress={() => {
-                  setCreateErr('')
-                  setPartial(false)
-                  setCreating(true)
-                }}
-                disabled={!online}
-                style={s.newBtn}
-              />
-            )}
-          </Animated.View>
-        </Animated.View>
+              </ScrollView>
+
+              <View style={[s.sheetActions, { flexDirection: dir.row }]}>
+                <GhostBtn
+                  label={t('fleet.cancel')}
+                  onPress={() => setCreating(false)}
+                  disabled={busy === 'create'}
+                  style={s.rowBtn}
+                />
+                <PrimaryBtn
+                  label={t('fleet.create.submit')}
+                  onPress={create}
+                  disabled={!job.trim() || busy === 'create'}
+                  style={s.rowBtn}
+                >
+                  {busy === 'create' ? (
+                    <Spinner size="small" color={C.onAccent} />
+                  ) : (
+                    <Txt size={13} weight="500" color={C.onAccent}>{t('fleet.create.submit')}</Txt>
+                  )}
+                </PrimaryBtn>
+              </View>
+            </SheetCard>
+          </KeyboardAvoidingView>
+        </Modal>
       </ScreenShell>
     </SafeAreaView>
   )
@@ -488,7 +529,6 @@ export default function Fleet() {
 const makeS = () =>
   StyleSheet.create({
     safe: { flex: 1, backgroundColor: C.bg },
-    body: { flex: 1 },
     banner: {
       alignItems: 'center',
       gap: 6,
@@ -498,46 +538,47 @@ const makeS = () =>
     bannerText: { flex: 1 },
     spinWrap: { marginTop: 24, alignItems: 'center' },
     refreshBtn: { width: 28, height: 28 },
-    listContent: { paddingTop: 10, paddingHorizontal: 14, paddingBottom: 4 },
+    listContent: { paddingTop: 0, paddingBottom: 24 },
     strip: {
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 8,
-      marginBottom: 10,
+      marginTop: 8,
+      marginBottom: 4,
     },
     stripLeft: { alignItems: 'center', gap: 6, flexShrink: 1 },
     stripText: { flexShrink: 1 },
-    partial: { marginBottom: 8 },
+    partial: { marginTop: 6, marginBottom: 2 },
     empty: { alignItems: 'center', paddingHorizontal: 12, paddingTop: 32, paddingBottom: 20 },
     emptyTitle: { marginTop: 12 },
     emptyBody: { marginTop: 6, lineHeight: 17 },
     cardFrozen: { opacity: 0.68 },
-    cardHead: {
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 8,
-      marginBottom: 4,
-    },
-    nameHit: { alignItems: 'center', gap: 7, flexShrink: 1, flexGrow: 1 },
+    titleRow: { alignItems: 'center', gap: 6, minWidth: 0 },
+    nameHit: { flexShrink: 1, minWidth: 0 },
     cardName: { flexShrink: 1 },
-    cardDesc: { marginTop: 4, marginBottom: 10, lineHeight: 17 },
-    cardBtns: { gap: 6 },
-    // Mockup card buttons are compact (padding 6×10) — the kit's 36dp minimum
-    // would make the footer taller than the reference.
-    chatBtn: { flex: 1, minHeight: 28 },
-    freezeBtn: { minHeight: 28 },
-    createWrap: { paddingTop: 8, paddingHorizontal: 14 },
-    createBox: { borderColor: C.accent, marginBottom: 0 },
-    createTitle: { marginBottom: 6 },
-    chips: { flexWrap: 'wrap', gap: 4, marginBottom: 7 },
-    jobInput: { fontSize: 12, minHeight: 60 },
-    jobInputWrap: { marginBottom: 5 },
-    suggested: { marginBottom: 8 },
-    checkRow: { alignItems: 'center', gap: 4, paddingVertical: 3 },
-    checkLabel: { flexShrink: 1 },
-    skillsHint: { marginTop: 2, marginBottom: 6 },
-    createErr: { marginTop: 6 },
-    rowBtns: { gap: 6, marginTop: 10 },
+    spacer: { flex: 1 },
+    busyPill: {
+      height: 28,
+      minWidth: 44,
+      paddingHorizontal: 10,
+      borderRadius: 7,
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    // Create sheet
+    sheetRoot: { flex: 1, justifyContent: 'flex-end' },
+    sheetCard: { flexShrink: 1, overflow: 'hidden' },
+    sheetBody: { flexShrink: 1, minHeight: 0, marginTop: 10 },
+    sheetContent: { paddingBottom: 4 },
+    jobInput: { fontSize: 12, minHeight: 56 },
+    jobInputWrap: { marginTop: 10, marginBottom: 5 },
+    suggested: { marginBottom: 10 },
+    skillsHint: { marginTop: 6, marginBottom: 2 },
+    chips: { flexWrap: 'wrap', gap: 5, marginTop: 8 },
+    createErr: { marginTop: 8 },
+    sheetActions: { gap: 6, marginTop: 10 },
     rowBtn: { flex: 1 },
-    newBtn: { width: '100%' },
   })

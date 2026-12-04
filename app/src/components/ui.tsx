@@ -792,12 +792,14 @@ export function FilterChip({
   icon,
   count,
   children,
+  accessibilityLabel,
 }: {
   selected?: boolean
   onPress?: () => void
   icon?: IconName
   count?: number
   children: React.ReactNode
+  accessibilityLabel?: string
 }) {
   const s = useStyles(makeS)
   const dir = useDir()
@@ -815,7 +817,12 @@ export function FilterChip({
   const boxStyle = [s.filterChip, { flexDirection: dir.row }, selected && s.filterChipOn]
   if (!onPress) return <View style={boxStyle}>{content}</View>
   return (
-    <PressableSurface onPress={onPress} accessibilityState={selected != null ? { selected } : undefined} style={boxStyle}>
+    <PressableSurface
+      onPress={onPress}
+      accessibilityState={selected != null ? { selected } : undefined}
+      accessibilityLabel={accessibilityLabel}
+      style={boxStyle}
+    >
       {content}
     </PressableSurface>
   )
@@ -1092,12 +1099,14 @@ export function NestedCard({
   subtitle,
   end,
   onPress,
+  accessibilityLabel,
 }: {
   lead?: React.ReactNode
   title: React.ReactNode
   subtitle?: string
   end?: React.ReactNode
   onPress?: () => void
+  accessibilityLabel?: string
 }) {
   const s = useStyles(makeS)
   const dir = useDir()
@@ -1119,7 +1128,11 @@ export function NestedCard({
   )
   if (onPress) {
     return (
-      <PressableSurface onPress={onPress} style={[s.nested, { flexDirection: dir.row }]}>
+      <PressableSurface
+        onPress={onPress}
+        accessibilityLabel={accessibilityLabel}
+        style={[s.nested, { flexDirection: dir.row }]}
+      >
         {content}
       </PressableSurface>
     )

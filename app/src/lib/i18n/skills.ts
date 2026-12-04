@@ -7,6 +7,8 @@ import type { Catalog } from './types'
 export const skills: Catalog = {
   en: {
     'skills.title': 'Skills',
+    'skills.group.commands': 'Commands',
+    'skills.group.skills': 'Skills',
     'skills.filter.placeholder': 'Filter commands or skills…',
     'skills.filter.a11y': 'Filter commands and skills',
     'skills.tab.commands': 'Commands ({n})',
@@ -23,6 +25,8 @@ export const skills: Catalog = {
   },
   ar: {
     'skills.title': 'المهارات',
+    'skills.group.commands': 'الأوامر',
+    'skills.group.skills': 'المهارات',
     'skills.filter.placeholder': 'صفِّ الأوامر أو المهارات…',
     'skills.filter.a11y': 'تصفية الأوامر والمهارات',
     'skills.tab.commands': 'الأوامر ({n})',
@@ -39,6 +43,8 @@ export const skills: Catalog = {
   },
   zh: {
     'skills.title': '技能',
+    'skills.group.commands': '命令',
+    'skills.group.skills': '技能',
     'skills.filter.placeholder': '筛选命令或技能…',
     'skills.filter.a11y': '筛选命令和技能',
     'skills.tab.commands': '命令 ({n})',
@@ -55,6 +61,8 @@ export const skills: Catalog = {
   },
   fr: {
     'skills.title': 'Compétences',
+    'skills.group.commands': 'Commandes',
+    'skills.group.skills': 'Compétences',
     'skills.filter.placeholder': 'Filtrer les commandes ou les compétences…',
     'skills.filter.a11y': 'Filtrer les commandes et les compétences',
     'skills.tab.commands': 'Commandes ({n})',

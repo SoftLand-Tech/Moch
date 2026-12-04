@@ -1,9 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { View, StyleSheet, Pressable, RefreshControl } from 'react-native'
-import {
-  KeyboardAwareScrollView,
-  type KeyboardAwareScrollViewRef,
-} from 'react-native-keyboard-controller'
+import React, { useCallback, useEffect, useState } from 'react'
+import { View, StyleSheet, Pressable, RefreshControl, Modal, ScrollView } from 'react-native'
+import { KeyboardAwareScrollView, KeyboardAvoidingView } from 'react-native-keyboard-controller'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useStore } from '@nanostores/react'
 import * as Clipboard from 'expo-clipboard'
@@ -11,8 +8,25 @@ import { Icon } from '../../src/components/Icon'
 import { ScreenShell } from '../../src/components/ScreenShell'
 import { showAlert } from '../../src/components/AlertDialog'
 import { MochiMark } from '../../src/components/MochiMark'
-import { Card, Field, GhostBtn, Kicker, Pill, PrimaryBtn, Spinner, Txt } from '../../src/components/ui'
-import { C, useStyles } from '../../src/lib/theme'
+import {
+  DataChip,
+  Field,
+  GhostBtn,
+  IconTile,
+  Kicker,
+  PillBtn,
+  PrimaryBtn,
+  ProjectCard,
+  SectionLabel,
+  SheetBackdrop,
+  SheetCard,
+  SheetGrabber,
+  SheetHeader,
+  Spinner,
+  Tag,
+  Txt,
+} from '../../src/components/ui'
+import { C, S, useStyles } from '../../src/lib/theme'
 import { rpc, isConnected as isConnectedAtom, retryNow } from '../../src/lib/gateway'
 import { ensureSession } from '../../src/lib/chat'
 import { runningAutomationCount, countRunningJobs } from '../../src/lib/automationsState'
@@ -75,16 +89,25 @@ function fmtFull(iso: string | null | undefined, locale: string): string {
   }
 }
 
+/** Last-run status → the card's status tag kind. */
+function statusKind(status: string | null | undefined): 'green' | 'red' | 'amber' | 'gray' {
+  const s = (status ?? '').toLowerCase()
+  if (s === 'ok' || s === 'done' || s === 'complete' || s === 'success') return 'green'
+  if (s === 'failed' || s === 'error' || s === 'blocked') return 'red'
+  if (s === 'running' || s === 'pending') return 'amber'
+  return 'gray'
+}
+
 /**
  * Scheduled automations — the Hermes equivalent of ChatGPT's "Scheduled".
  * Backed by the real surface: `cron.manage` (list/add/get/remove/pause/resume)
  * and `slash.exec /cron` for run-now and edit (edit flags are shell-quoted).
  *
- * Redesign (mockup screen 9): the new/edit form is an accent-bordered Card at
- * the top of the app-scroll (it used to be a full-screen Modal), the whole
- * scroll is a KeyboardAwareScrollView so the multiline prompt clears the IME
- * (BUG-133 form pattern), and every visible string is localized in four
- * locales.
+ * Redesign (showcase `#automations/list` · `#automations/edit`): jobs are
+ * project cards — name with the next-run or Paused tag, the prompt line, the
+ * last-status data chip, and a foot with the schedule chip and Run / Edit
+ * actions. An expanded card shows the fact grid (next, last, repeat, deliver,
+ * id) and the four actions. The new/edit form is the reference sheet.
  */
 export default function Automations() {
   const s = useStyles(makeS)
@@ -109,9 +132,8 @@ function AutomationsInner() {
   const [expanded, setExpanded] = useState<string | null>(null)
   const [busyJob, setBusyJob] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
-  // Which job id was just copied — drives the mockup's "Copied ✓" chip state.
+  // Which job id was just copied — drives the "Copied ✓" chip state.
   const [copiedId, setCopiedId] = useState<string | null>(null)
-  const scrollRef = useRef<KeyboardAwareScrollViewRef>(null)
   // Add/edit form. jobId === null → add mode; set → edit mode.
   // loadedPrompt: the prompt exactly as loaded from the gateway (full text
   // after the 'get' fetch) — the save dirty-check compares against it so a
@@ -250,15 +272,9 @@ function AutomationsInner() {
     }
   }
 
-  /** Form sits at the top of the scroll — make sure it is on screen. */
-  const revealForm = () => {
-    requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: 0, animated: true }))
-  }
-
   const openAdd = () => {
     if (form?.saving) return
     setForm({ jobId: null, name: '', schedule: '', prompt: '', loadedPrompt: null, promptDegraded: false, saving: false })
-    revealForm()
   }
 
   /**
@@ -270,7 +286,6 @@ function AutomationsInner() {
    */
   const openEdit = async (j: Job) => {
     setForm({ jobId: j.job_id, name: j.name ?? '', schedule: j.schedule ?? '', prompt: j.prompt_preview ?? '', loadedPrompt: null, promptDegraded: false, saving: false })
-    revealForm()
     try {
       const r = await rpc<{ job?: { prompt?: string } }>('cron.manage', { action: 'get', name: j.job_id })
       const full = r?.job?.prompt
@@ -304,7 +319,7 @@ function AutomationsInner() {
           accessibilityLabel={t('automations.newA11y')}
           style={({ pressed }) => [s.fab, pressed && s.pressed]}
         >
-          <Icon name="add" size={18} color={C.onAccent} />
+          <Icon name="plus" size={18} color={C.onAccent} />
         </Pressable>
       }
     >
@@ -312,7 +327,6 @@ function AutomationsInner() {
           keyboardShouldPersistTaps="handled" so the cron/prompt fields clear
           the IME (the repo's proven form pattern, mockup §7). */}
       <KeyboardAwareScrollView
-        ref={scrollRef}
         style={s.scroll}
         contentContainerStyle={s.content}
         keyboardShouldPersistTaps="handled"
@@ -333,7 +347,7 @@ function AutomationsInner() {
 
         {status ? (
           <View style={[s.statusRow, { flexDirection: dir.row }]}>
-            <Icon name="checkmark-circle" size={13} color={C.greenSoft} />
+            <Icon name="circle-check" size={13} color={C.greenSoft} />
             <Txt size={12} weight="600" color={C.greenSoft} style={s.statusText}>
               {status}
             </Txt>
@@ -375,88 +389,24 @@ function AutomationsInner() {
           </View>
         ) : null}
 
-        {/* New / edit automation — accent-bordered Card at the top of the
-            scroll (mockup screen 9 `stateKey === 'modal'`). */}
-        {form ? (
-          <Card style={s.formCard}>
-            <Txt size={13.5} weight="800" style={s.formTitle}>
-              {form.jobId ? t('automations.form.editTitle') : t('automations.form.newTitle')}
-            </Txt>
-
-            <Kicker style={s.formKicker}>{t('automations.form.name')}</Kicker>
-            {form.jobId ? (
-              <Txt size={13} color={C.textDim} numberOfLines={1} style={s.formLocked}>
-                {form.name || form.jobId}
+        <SectionLabel
+          icon="timer"
+          count={jobs.length}
+          action={
+            <PrimaryBtn
+              small
+              onPress={openAdd}
+              accessibilityLabel={t('automations.newA11y')}
+            >
+              <Icon name="plus" size={13} color={C.onAccent} />
+              <Txt size={12} weight="500" color={C.onAccent}>
+                {t('automations.new.cta')}
               </Txt>
-            ) : (
-              <Field
-                value={form.name}
-                onChangeText={(v) => setForm((f) => (f ? { ...f, name: v } : f))}
-                placeholder={t('automations.form.name.placeholder')}
-                autoCapitalize="none"
-                accessibilityLabel={t('automations.form.nameA11y')}
-              />
-            )}
-
-            <Kicker style={s.formKicker}>{t('automations.form.schedule')}</Kicker>
-            <Field
-              value={form.schedule}
-              onChangeText={(v) => setForm((f) => (f ? { ...f, schedule: v } : f))}
-              placeholder={t('automations.form.schedule.placeholder')}
-              mono
-              ltr
-              autoCapitalize="none"
-              autoCorrect={false}
-              accessibilityLabel={t('automations.form.scheduleA11y')}
-            />
-            <Txt size={10.5} color={C.textFaint} style={s.formHint}>
-              {t('automations.form.schedule.hint')}
-            </Txt>
-
-            <Kicker style={s.formKicker}>{t('automations.form.prompt')}</Kicker>
-            {form.promptDegraded ? (
-              <Txt size={10.5} color={C.amber} style={s.formWarn}>
-                {tr('automations.promptLoadFailed')}
-              </Txt>
-            ) : null}
-            <Field
-              value={form.prompt}
-              onChangeText={(v) => setForm((f) => (f ? { ...f, prompt: v } : f))}
-              placeholder={t('automations.form.prompt.placeholder')}
-              multiline
-              accessibilityLabel={t('automations.form.promptA11y')}
-            />
-            <Txt size={10.5} color={C.textFaint} style={s.formHint}>
-              {t('automations.form.prompt.hint')}
-            </Txt>
-
-            <View style={[s.formActions, { flexDirection: dir.row }]}>
-              <GhostBtn
-                label={t('common.cancel')}
-                onPress={() => {
-                  if (!form.saving) setForm(null)
-                }}
-                disabled={form.saving}
-                style={s.formBtn}
-              />
-              <PrimaryBtn
-                onPress={() => {
-                  void saveForm()
-                }}
-                disabled={form.saving}
-                style={s.formBtn}
-              >
-                {form.saving ? (
-                  <Spinner size="small" color={C.onAccent} />
-                ) : (
-                  <Txt size={13} weight="700" color={C.onAccent}>
-                    {form.jobId ? t('common.save') : t('automations.form.create')}
-                  </Txt>
-                )}
-              </PrimaryBtn>
-            </View>
-          </Card>
-        ) : null}
+            </PrimaryBtn>
+          }
+        >
+          {t('automations.section.jobs')}
+        </SectionLabel>
 
         {jobs.map((j) => {
           const paused = j.enabled === false || j.state === 'paused'
@@ -468,11 +418,13 @@ function AutomationsInner() {
           if (j.next_run_at) details.push({ key: 'automations.detail.next', value: fmtFull(j.next_run_at, locale) })
           if (j.last_run_at) details.push({ key: 'automations.detail.last', value: fmtFull(j.last_run_at, locale) })
           if (j.repeat) details.push({ key: 'automations.detail.repeat', value: j.repeat })
+          details.push({ key: 'automations.detail.deliver', value: j.deliver ?? '—' })
+          details.push({ key: 'automations.detail.id', value: j.job_id })
           if (j.paused_reason) details.push({ key: 'automations.detail.pausedBecause', value: j.paused_reason })
           if (lastError) details.push({ key: 'automations.detail.lastError', value: String(lastError).slice(0, 300), danger: true })
           return (
-            <Card key={j.job_id} style={[s.jobCard, paused && s.jobPaused]}>
-              {/* Tap-to-expand summary. Kept as its own Pressable (not the Card
+            <View key={j.job_id} style={paused ? s.jobPaused : null}>
+              {/* Tap-to-expand summary. Kept as its own Pressable (not the card
                   itself) so the copy chip and action buttons inside the
                   expanded section are not nested in a pressable parent. */}
               <Pressable
@@ -484,42 +436,45 @@ function AutomationsInner() {
                 )}
                 style={({ pressed }) => [pressed && s.pressed]}
               >
-                <View style={[s.jobHead, { flexDirection: dir.row }]}>
-                  <Txt size={13.5} weight="800" numberOfLines={1} style={s.jobName}>
-                    {j.name ?? j.job_id}
-                  </Txt>
-                  {paused ? (
-                    <Pill kind="amber">{t('automations.card.paused')}</Pill>
-                  ) : next ? (
-                    <Pill kind="accent">{next}</Pill>
-                  ) : null}
-                </View>
-
-                {j.prompt_preview ? (
-                  <Txt size={12} color={C.textDim} numberOfLines={open ? undefined : 2} style={s.jobPrompt}>
-                    {j.prompt_preview}
-                  </Txt>
-                ) : null}
-
-                {j.schedule || j.last_status ? (
-                  <View style={[s.metaRow, { flexDirection: dir.row }]}>
-                    {j.schedule ? (
-                      <Txt size={10.5} mono ltr color={C.textFaint}>
-                        {j.schedule}
+                <ProjectCard
+                  lead={<IconTile name="timer" />}
+                  title={
+                    <View style={[s.jobTitle, { flexDirection: dir.row }]}>
+                      <Txt size={14.5} weight="700" numberOfLines={1} style={s.jobName}>
+                        {j.name ?? j.job_id}
                       </Txt>
-                    ) : null}
-                    {j.schedule && j.last_status ? (
-                      <Txt size={10.5} color={C.textFaint}>
-                        ·
-                      </Txt>
-                    ) : null}
-                    {j.last_status ? (
-                      <Txt size={10.5} color={C.textFaint} numberOfLines={1} style={s.metaLast}>
-                        {t('automations.card.last', { status: j.last_status })}
-                      </Txt>
-                    ) : null}
-                  </View>
-                ) : null}
+                      {paused ? (
+                        <Tag kind="amber">{t('automations.card.paused')}</Tag>
+                      ) : next ? (
+                        <Tag kind="accent">{next}</Tag>
+                      ) : null}
+                    </View>
+                  }
+                  chips={
+                    j.last_status ? (
+                      <DataChip icon={statusKind(j.last_status) === 'red' ? 'circle-x' : 'circle-check'}>
+                        {j.last_status}
+                      </DataChip>
+                    ) : null
+                  }
+                  subtitle={j.prompt_preview || undefined}
+                  foot={
+                    <>
+                      {j.schedule ? <DataChip icon="calendar">{j.schedule}</DataChip> : null}
+                      <View style={s.spacer} />
+                      <PillBtn
+                        label={t('automations.action.run')}
+                        icon="play"
+                        onPress={busy ? undefined : () => { void runNow(j) }}
+                      />
+                      <PillBtn
+                        label={t('automations.action.edit')}
+                        icon="pencil"
+                        onPress={() => { void openEdit(j) }}
+                      />
+                    </>
+                  }
+                />
               </Pressable>
 
               {open ? (
@@ -537,9 +492,7 @@ function AutomationsInner() {
                           label/hint sit in their own non-mono runs so Arabic
                           keeps natural reading order. */}
                       <View style={[s.idChipInner, { flexDirection: dir.row }]}>
-                        <Txt size={10.5} color={C.textDim}>
-                          {t('automations.card.idLabel')}
-                        </Txt>
+                        <Icon name="copy" size={12} color={C.textFaint} />
                         <Txt size={10.5} mono ltr color={C.textDim} numberOfLines={1} style={s.idChipId}>
                           {j.job_id}
                         </Txt>
@@ -553,30 +506,25 @@ function AutomationsInner() {
                         </Txt>
                       </View>
                     </Pressable>
-                    <Txt size={10.5} color={C.greenSoft} numberOfLines={1} style={s.deliver}>
-                      {t('automations.card.deliver', { target: j.deliver ?? '—' })}
-                    </Txt>
                   </View>
 
-                  {details.length > 0 ? (
-                    <View style={s.detailRows}>
-                      {details.map((d) => (
-                        <View key={d.key} style={[s.detailRow, { flexDirection: dir.row }]}>
-                          <Txt size={10.5} color={C.textFaint} style={s.detailLabel}>
-                            {t(d.key)}
-                          </Txt>
-                          <Txt
-                            size={10.5}
-                            color={d.danger ? C.red : C.textDim}
-                            numberOfLines={2}
-                            style={s.detailValue}
-                          >
-                            {d.value}
-                          </Txt>
-                        </View>
-                      ))}
-                    </View>
-                  ) : null}
+                  <View style={s.facts}>
+                    {details.map((d) => (
+                      <View key={d.key} style={s.fact}>
+                        <Txt size={10} color={C.textFaint} style={s.factLabel}>
+                          {t(d.key)}
+                        </Txt>
+                        <Txt
+                          size={11.5}
+                          color={d.danger ? C.red : C.text}
+                          numberOfLines={d.key === 'automations.detail.lastError' ? 3 : 2}
+                          style={s.factValue}
+                        >
+                          {d.value}
+                        </Txt>
+                      </View>
+                    ))}
+                  </View>
 
                   <View style={[s.actions, { flexDirection: dir.row }]}>
                     {busy ? (
@@ -621,7 +569,7 @@ function AutomationsInner() {
                   </View>
                 </View>
               ) : null}
-            </Card>
+            </View>
           )
         })}
 
@@ -642,6 +590,100 @@ function AutomationsInner() {
           </View>
         ) : null}
       </KeyboardAwareScrollView>
+
+      {/* New / edit automation — the reference sheet (showcase
+          `#automations/edit`), with the cron/prompt hints kept. */}
+      <Modal visible={form != null} transparent animationType="slide" onRequestClose={() => { if (!form?.saving) setForm(null) }}>
+        <KeyboardAvoidingView style={s.sheetRoot} behavior="padding">
+          <SheetBackdrop onPress={() => { if (!form?.saving) setForm(null) }} />
+          <SheetCard style={s.sheetCard}>
+            <SheetGrabber />
+            <SheetHeader
+              title={form?.jobId ? t('automations.form.editTitle') : t('automations.form.newTitle')}
+            />
+            {form ? (
+              <ScrollView
+                style={s.sheetBody}
+                contentContainerStyle={s.sheetContent}
+                keyboardShouldPersistTaps="handled"
+              >
+                <Kicker style={s.formKicker}>{t('automations.form.name')}</Kicker>
+                {form.jobId ? (
+                  <Txt size={13} color={C.textDim} numberOfLines={1} style={s.formLocked}>
+                    {form.name || form.jobId}
+                  </Txt>
+                ) : (
+                  <Field
+                    value={form.name}
+                    onChangeText={(v) => setForm((f) => (f ? { ...f, name: v } : f))}
+                    placeholder={t('automations.form.name.placeholder')}
+                    autoCapitalize="none"
+                    accessibilityLabel={t('automations.form.nameA11y')}
+                  />
+                )}
+
+                <Kicker style={s.formKicker}>{t('automations.form.schedule')}</Kicker>
+                <Field
+                  value={form.schedule}
+                  onChangeText={(v) => setForm((f) => (f ? { ...f, schedule: v } : f))}
+                  placeholder={t('automations.form.schedule.placeholder')}
+                  mono
+                  ltr
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  accessibilityLabel={t('automations.form.scheduleA11y')}
+                />
+                <Txt size={10.5} color={C.textFaint} style={s.formHint}>
+                  {t('automations.form.schedule.hint')}
+                </Txt>
+
+                <Kicker style={s.formKicker}>{t('automations.form.prompt')}</Kicker>
+                {form.promptDegraded ? (
+                  <Txt size={10.5} color={C.amber} style={s.formWarn}>
+                    {tr('automations.promptLoadFailed')}
+                  </Txt>
+                ) : null}
+                <Field
+                  value={form.prompt}
+                  onChangeText={(v) => setForm((f) => (f ? { ...f, prompt: v } : f))}
+                  placeholder={t('automations.form.prompt.placeholder')}
+                  multiline
+                  accessibilityLabel={t('automations.form.promptA11y')}
+                />
+                <Txt size={10.5} color={C.textFaint} style={s.formHint}>
+                  {t('automations.form.prompt.hint')}
+                </Txt>
+              </ScrollView>
+            ) : null}
+
+            <View style={[s.formActions, { flexDirection: dir.row }]}>
+              <GhostBtn
+                label={t('common.cancel')}
+                onPress={() => {
+                  if (!form?.saving) setForm(null)
+                }}
+                disabled={form?.saving}
+                style={s.formBtn}
+              />
+              <PrimaryBtn
+                onPress={() => {
+                  void saveForm()
+                }}
+                disabled={form?.saving}
+                style={s.formBtn}
+              >
+                {form?.saving ? (
+                  <Spinner size="small" color={C.onAccent} />
+                ) : (
+                  <Txt size={13} weight="500" color={C.onAccent}>
+                    {form?.jobId ? t('common.save') : t('automations.form.create')}
+                  </Txt>
+                )}
+              </PrimaryBtn>
+            </View>
+          </SheetCard>
+        </KeyboardAvoidingView>
+      </Modal>
     </ScreenShell>
   )
 }
@@ -649,7 +691,7 @@ function AutomationsInner() {
 const makeS = () => StyleSheet.create({
   frame: { flex: 1, backgroundColor: C.bg },
   scroll: { flex: 1 },
-  content: { paddingTop: 10, paddingHorizontal: 14, paddingBottom: 28 },
+  content: { paddingTop: 10, paddingBottom: 28 },
   intro: { marginHorizontal: 2, marginBottom: 10 },
   pressed: { opacity: 0.72 },
   fab: {
@@ -683,33 +725,24 @@ const makeS = () => StyleSheet.create({
   noticeError: { backgroundColor: C.redSoft },
   noticeOffline: { backgroundColor: C.amberSoft },
   loadWrap: { paddingVertical: 28, alignItems: 'center' },
-  // New / edit form
-  formCard: { borderColor: C.accent, marginBottom: 10 },
-  formTitle: { marginBottom: 2 },
-  formKicker: { marginTop: 10, marginBottom: 5, marginHorizontal: 0 },
-  formLocked: { paddingVertical: 4 },
-  formHint: { marginTop: 5, lineHeight: 15 },
-  formWarn: { marginBottom: 5, lineHeight: 15 },
-  formActions: { gap: 6, marginTop: 12 },
-  formBtn: { flex: 1 },
   // Job cards
-  jobCard: { marginBottom: 10 },
-  jobPaused: { opacity: 0.72 },
-  jobHead: { alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 },
+  jobPaused: { opacity: 0.7 },
+  jobTitle: { alignItems: 'center', gap: 6, minWidth: 0 },
   jobName: { flexShrink: 1 },
-  jobPrompt: { lineHeight: 17, marginBottom: 6 },
-  metaRow: { alignItems: 'center', gap: 4, flexWrap: 'wrap' },
-  metaLast: { flexShrink: 1 },
+  spacer: { flex: 1 },
   detailWrap: {
-    marginTop: 9,
-    paddingTop: 9,
-    borderTopWidth: 1,
-    borderTopColor: C.borderSoft,
+    marginTop: 8,
+    marginBottom: 8,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: S.radiusCard,
+    backgroundColor: C.bgWell,
   },
   detailTop: { alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 },
   idChip: {
     flexShrink: 1,
-    backgroundColor: C.bgElev,
+    backgroundColor: C.bgWell,
     borderWidth: 1,
     borderColor: C.border,
     borderRadius: 6,
@@ -719,11 +752,10 @@ const makeS = () => StyleSheet.create({
   idChipInner: { alignItems: 'center', gap: 4 },
   idChipId: { flexShrink: 1 },
   idChipHint: { flexShrink: 1 },
-  deliver: { flexShrink: 1, maxWidth: '45%' },
-  detailRows: { gap: 4, marginBottom: 9 },
-  detailRow: { alignItems: 'flex-start', gap: 8 },
-  detailLabel: { width: 96, flexShrink: 0 },
-  detailValue: { flex: 1, lineHeight: 15 },
+  facts: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 8 },
+  fact: { width: '50%', paddingVertical: 3, paddingEnd: 8 },
+  factLabel: { opacity: 0.9 },
+  factValue: { marginTop: 1 },
   actions: { gap: 5 },
   actionGrow: { flex: 1 },
   actionEdit: { paddingHorizontal: 9 },
@@ -733,4 +765,15 @@ const makeS = () => StyleSheet.create({
   emptyTitle: { marginTop: 10 },
   emptyBody: { marginTop: 4, lineHeight: 18, maxWidth: 280 },
   emptyBtn: { marginTop: 14 },
+  // Edit sheet
+  sheetRoot: { flex: 1, justifyContent: 'flex-end' },
+  sheetCard: { flexShrink: 1, overflow: 'hidden' },
+  sheetBody: { flexShrink: 1, minHeight: 0, marginTop: 6 },
+  sheetContent: { paddingBottom: 4 },
+  formKicker: { marginTop: 10, marginBottom: 5, marginHorizontal: 0 },
+  formLocked: { paddingVertical: 4 },
+  formHint: { marginTop: 5, lineHeight: 15 },
+  formWarn: { marginBottom: 5, lineHeight: 15 },
+  formActions: { gap: 6, marginTop: 12 },
+  formBtn: { flex: 1 },
 })
