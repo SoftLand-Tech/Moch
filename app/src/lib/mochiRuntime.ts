@@ -42,8 +42,8 @@ interface HermesBridgeModule {
    * (native default 30s) rather than omitted.
    */
   linuxExec(command: string, timeoutSec: number | null): Promise<LinuxExecResult>
-  linuxStatus(): Promise<{ bootstrapped: boolean; sizeMb: number; distro: string }>
-  linuxStatusLive(): Promise<{ bootstrapped: boolean; sizeMb: number; distro: string }>
+  linuxStatus(): Promise<{ bootstrapped: boolean; sizeMb: number; distro: string; reinstallReplaces?: boolean }>
+  linuxStatusLive(): Promise<{ bootstrapped: boolean; sizeMb: number; distro: string; reinstallReplaces?: boolean }>
   linuxReset(): Promise<boolean>
   linuxTermProbe(): Promise<{ pty: boolean; guest: boolean; shell: boolean; error?: string }>
   linuxTermStart(cols: number, rows: number): Promise<{ ok: boolean; alreadyRunning: boolean; error?: string }>
@@ -130,6 +130,12 @@ export interface LinuxGuestStatus {
   bootstrapped: boolean
   sizeMb: number
   distro: string
+  /**
+   * True when reinstalling would REPLACE the guest tree (a distro switch, or a
+   * bundle/download pin change), not just repair it. Everything installed
+   * inside the guest is lost, so confirm before bootstrapping.
+   */
+  reinstallReplaces?: boolean
 }
 
 // Serialize guest-mutating filesystem operations (bootstrap / reset) so two

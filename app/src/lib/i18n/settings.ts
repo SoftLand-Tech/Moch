@@ -63,6 +63,8 @@ export const settings: Catalog = {
     'settings.linux.reinstall.title': 'Reinstall Linux environment?',
     'settings.linux.reinstall.body':
       'Re-runs provisioning for the installed guest and restores proot or the shim libraries if they are missing, keeping what is installed inside. To rebuild the rootfs itself, use Reset.',
+    'settings.linux.reinstall.replaceBody':
+      'This app update ships a different Linux guest image, so reinstalling replaces the guest and everything installed inside it. Use Reset to do that from scratch instead.',
     'settings.linux.reinstall.confirm': 'Reinstall',
     'settings.linux.install.sub': 'Sets up the Linux guest (Alpine installs offline from the APK; Ubuntu and Debian download)',
     'settings.linux.reset': 'Reset Linux environment',
@@ -215,6 +217,8 @@ export const settings: Catalog = {
     'settings.linux.reinstall.title': 'إعادة تثبيت بيئة لينكس؟',
     'settings.linux.reinstall.body':
       'يعيد تشغيل التهيئة للضيف المثبّت ويستعيد proot أو مكتبات shim إن كانت مفقودة، مع الحفاظ على ما هو مثبّت بالداخل. لإعادة بناء نظام الملفات نفسه، استخدم إعادة التعيين.',
+    'settings.linux.reinstall.replaceBody':
+      'يأتي تحديث التطبيق هذا بصورة ضيف Linux مختلفة، لذا تستبدل إعادة التثبيت الضيف وكل ما هو مثبّت بداخله. استخدم إعادة التعيين للقيام بذلك من الصفر بدلاً من ذلك.',
     'settings.linux.reinstall.confirm': 'إعادة التثبيت',
     'settings.linux.install.sub': 'يثبّت ضيف Linux (Alpine يُثبّت دون اتصال من التطبيق؛ Ubuntu وDebian يقومان بالتنزيل)',
     'settings.linux.reset': 'إعادة تعيين بيئة لينكس',
@@ -366,6 +370,8 @@ export const settings: Catalog = {
     'settings.linux.reinstall.title': '重新安装 Linux 环境？',
     'settings.linux.reinstall.body':
       '为已安装的客户机重新执行配置，并在 proot 或 shim 库缺失时将其恢复，同时保留已安装的内容。若要重建根文件系统本身，请使用重置。',
+    'settings.linux.reinstall.replaceBody':
+      '此应用更新包含不同的 Linux 客户机镜像，因此重新安装会替换客户机及其内部已安装的所有内容。若要从头执行此操作，请改用重置。',
     'settings.linux.reinstall.confirm': '重新安装',
     'settings.linux.install.sub': '设置 Linux 客户机（Alpine 从应用内部离线安装；Ubuntu 和 Debian 需要下载）',
     'settings.linux.reset': '重置 Linux 环境',
@@ -517,6 +523,8 @@ export const settings: Catalog = {
     'settings.linux.reinstall.title': "Réinstaller l'environnement Linux ?",
     'settings.linux.reinstall.body':
       "Relance le provisionnement de l'invité installé et restaure proot ou les bibliothèques shim si elles manquent, en conservant ce qui est installé à l'intérieur. Pour reconstruire le système de fichiers, utilisez Réinitialiser.",
+    'settings.linux.reinstall.replaceBody':
+      "Cette mise à jour de l'application fournit une image d'invité Linux différente : réinstaller remplace donc l'invité et tout ce qui est installé à l'intérieur. Pour repartir de zéro, utilisez Réinitialiser.",
     'settings.linux.reinstall.confirm': 'Réinstaller',
     'settings.linux.install.sub': "Installe l'invité Linux (Alpine s'installe hors ligne depuis l'application ; Ubuntu et Debian se téléchargent)",
     'settings.linux.reset': "Réinitialiser l'environnement Linux",

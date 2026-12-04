@@ -442,9 +442,19 @@ function SettingsInner() {
   }
 
   const confirmLinuxReinstall = () => {
-    showAlert(t('settings.linux.reinstall.title'), t('settings.linux.reinstall.body'), [
+    // A stale stamp (a bundle bump) or a different distro makes bootstrap
+    // rebuild the tree: every package and the venv inside is lost. Say that
+    // instead of promising the contents are kept.
+    const body = linux.st?.reinstallReplaces
+      ? t('settings.linux.reinstall.replaceBody')
+      : t('settings.linux.reinstall.body')
+    showAlert(t('settings.linux.reinstall.title'), body, [
       { text: t('common.cancel'), style: 'cancel' },
-      { text: t('settings.linux.reinstall.confirm'), onPress: () => { void linux.runInstall() } },
+      {
+        text: t('settings.linux.reinstall.confirm'),
+        style: linux.st?.reinstallReplaces ? 'destructive' : 'default',
+        onPress: () => { void linux.runInstall() },
+      },
     ])
   }
 

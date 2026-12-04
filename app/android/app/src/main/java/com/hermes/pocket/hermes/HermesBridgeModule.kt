@@ -190,6 +190,7 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
       map.putBoolean("bootstrapped", obj.optBoolean("bootstrapped", false))
       map.putDouble("sizeMb", obj.optDouble("size_mb", 0.0))
       map.putString("distro", obj.optString("distro", ""))
+      map.putBoolean("reinstallReplaces", obj.optBoolean("reinstall_replaces", false))
       promise.resolve(map)
     } catch (e: Exception) {
       promise.reject("linux_status", e.message, e)
@@ -206,6 +207,7 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
         map.putBoolean("bootstrapped", obj.optBoolean("bootstrapped", false))
         map.putDouble("sizeMb", obj.optDouble("size_mb", 0.0))
         map.putString("distro", obj.optString("distro", ""))
+        map.putBoolean("reinstallReplaces", obj.optBoolean("reinstall_replaces", false))
         promise.resolve(map)
       } catch (e: Exception) {
         promise.reject("linux_status_live", e.message, e)

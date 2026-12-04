@@ -1132,13 +1132,45 @@ pub fn status(walk: bool) -> serde_json::Value {
         guard.unwrap_or(0.0)
     };
     let installed = proot.exists() && os_release.exists();
+    // Report whether reinstalling would REPLACE the tree. bootstrap() rebuilds
+    // when the on-device stamp names a different rootfs — a distro switch, or
+    // the same distro after a bundle bump (ALPINE_BUNDLE_STAMP changed with a
+    // new image) or a changed download pin. Callers must confirm that before
+    // tapping reinstall, because every package and the venv inside the guest
+    // is lost.
+    let stamp = read_stamp(&cfg.linux_dir);
+    let expected = expected_rootfs_stamp(distro.as_deref());
+    let reinstall_replaces = installed
+        && match (stamp.rootfs.as_deref(), expected) {
+            (Some(have), Some(want)) => have != want,
+            // No stamp at all: bootstrap rebuilds.
+            (None, _) => true,
+            // Unknown guest: assume the safe answer.
+            (Some(_), None) => false,
+        };
     json!({
         "bootstrapped": installed,
         "rootfs_exists": installed,
         "distro": distro,
         "loader_ok": loader_ok,
-        "size_mb": size_mb
+        "size_mb": size_mb,
+        "reinstall_replaces": reinstall_replaces
     })
+}
+
+/// The rootfs stamp a freshly-provisioned guest of this PRETTY_NAME would get:
+/// the bundle constant for Alpine, the pinned URL for a download.
+fn expected_rootfs_stamp(pretty_name: Option<&str>) -> Option<&'static str> {
+    let name = pretty_name.unwrap_or_default().to_ascii_lowercase();
+    if name.contains("alpine") {
+        Some(ALPINE_BUNDLE_STAMP)
+    } else if name.contains("ubuntu") {
+        Some(UBUNTU_URL)
+    } else if name.contains("debian") {
+        Some(DEBIAN_URL)
+    } else {
+        None
+    }
 }
 
 pub fn reset() -> serde_json::Value {
@@ -1211,6 +1243,15 @@ mod tests {
             Some(Path::new("../../../etc/shadow"))
         )
         .is_err());
+    }
+
+    #[test]
+    fn expected_rootfs_stamp_matches_each_guest() {
+        assert_eq!(expected_rootfs_stamp(Some("Alpine Linux v3.22")), Some(ALPINE_BUNDLE_STAMP));
+        assert_eq!(expected_rootfs_stamp(Some("Ubuntu 24.04.4 LTS")), Some(UBUNTU_URL));
+        assert_eq!(expected_rootfs_stamp(Some("Debian GNU/Linux 12 (bookworm)")), Some(DEBIAN_URL));
+        assert_eq!(expected_rootfs_stamp(None), None);
+        assert_eq!(expected_rootfs_stamp(Some("Something Else")), None);
     }
 
     #[test]
