@@ -416,6 +416,42 @@ struct ProvisionStamp {
     rootfs: Option<String>,
 }
 
+/// What to do with an existing rootfs on the bundled path.
+#[derive(Debug, PartialEq, Eq)]
+enum RootfsAction {
+    /// Leave the tree alone: it matches the bundle and is complete.
+    Keep,
+    /// The tree is current but proot or a shim library vanished: copy just
+    /// those files back from the bundle. Packages stay installed.
+    RepairInPlace,
+    /// Different or unknown tree, or a rootfs that cannot be repaired:
+    /// replace it wholesale.
+    Rebuild,
+}
+
+fn bundled_rootfs_action(
+    stamp_rootfs: Option<&str>,
+    expected: &str,
+    rootfs_ok: bool,
+    proot_ok: bool,
+    libs_ok: bool,
+) -> RootfsAction {
+    if stamp_rootfs != Some(expected) {
+        // Different distro (a switch) or no stamp at all — not salvageable.
+        return RootfsAction::Rebuild;
+    }
+    if proot_ok && libs_ok {
+        return RootfsAction::Keep;
+    }
+    if rootfs_ok {
+        // Matching stamp and a real tree: only the launcher/shim files are
+        // gone, so restore them without touching what the user installed.
+        RootfsAction::RepairInPlace
+    } else {
+        RootfsAction::Rebuild
+    }
+}
+
 fn read_stamp(linux_dir: &Path) -> ProvisionStamp {
     let path = linux_dir.join(STAMP_NAME);
     fs::read_to_string(path)
@@ -635,18 +671,73 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
     // than leave a mis-sized tree.
     let stamp_mismatch =
         stamp.rootfs.is_some() && stamp.rootfs.as_deref() != Some(rootfs_id.as_str());
+    let rootfs_ok = rootfs.join("etc").join("os-release").exists();
+    let proot_ok = proot_bin.exists();
+    let libs_ok =
+        lib_dir.join("libtalloc.so.2").exists() && lib_dir.join("libandroid-shmem.so").exists();
     // The bundled guest is complete only when proot AND both shim libs are
     // present — os-release alone is not a guest (BUG-123's lesson). An
     // interrupted reset can leave exactly this state with a matching stamp;
     // status() then reports "not installed" and Settings offers Install, so
     // repair from the local bundle instead of dead-ending on "reinstall from
     // Settings" (which hits this same check).
-    let bundled_incomplete = bundled
-        && (!proot_bin.exists()
-            || !lib_dir.join("libtalloc.so.2").exists()
-            || !lib_dir.join("libandroid-shmem.so").exists());
-    if rootfs.exists()
-        && (stamp_mismatch || (bundled && (stamp.rootfs.is_none() || bundled_incomplete)))
+    let action = if bundled {
+        bundled_rootfs_action(stamp.rootfs.as_deref(), rootfs_id.as_str(), rootfs_ok, proot_ok, libs_ok)
+    } else if stamp_mismatch || !rootfs_ok {
+        RootfsAction::Rebuild
+    } else {
+        RootfsAction::Keep
+    };
+    // The bundled image is local: prove it is there BEFORE anything is deleted,
+    // otherwise a build that shipped without it turns "switch to Alpine" into
+    // "no guest at all" (the old rootfs was already removed by then).
+    if bundled && !cfg.guest_bundle_tar.exists() {
+        let e = format!(
+            "bundled Alpine image missing ({ALPINE_ASSET_NAME}) — this build was made without scripts/package-alpine-guest.sh output"
+        );
+        steps.push(format!("alpine bundle: FAILED {e}"));
+        let _ = fs::remove_dir_all(&tmp_base);
+        return json!({ "ok": false, "error": e, "steps": steps });
+    }
+    // Repair in place: the guest tree is intact and current, only proot or a
+    // shim library vanished (an interrupted reset can leave this). Re-extract
+    // just those files from the bundle — deleting the rootfs here would throw
+    // away every package the user installed, which the Settings dialog does
+    // not promise.
+    if bundled && rootfs.exists() && action == RootfsAction::RepairInPlace
+    {
+        let staging = tmp_base.join("alpine_bundle");
+        let res = extract_tar_auto(&cfg.guest_bundle_tar, &staging).and_then(|_| {
+            for rel in ["bin/proot", "bin/lib/libtalloc.so.2", "bin/lib/libandroid-shmem.so"] {
+                let src = staging.join(rel);
+                if !src.exists() {
+                    continue;
+                }
+                let dst = cfg.linux_dir.join(rel);
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+                }
+                fs::copy(&src, &dst).map_err(|e| format!("copy {rel}: {e}"))?;
+            }
+            Ok(())
+        });
+        if let Err(e) = res {
+            steps.push(format!("alpine bundle: FAILED {e}"));
+            let _ = fs::remove_dir_all(&tmp_base);
+            return json!({ "ok": false, "error": e, "steps": steps });
+        }
+        if proot_bin.exists() {
+            let _ = fs::set_permissions(&proot_bin, fs::Permissions::from_mode(0o755));
+        }
+        if !proot_bin.exists() || !lib_dir.join("libtalloc.so.2").exists() || !lib_dir.join("libandroid-shmem.so").exists() {
+            let e = format!("{ALPINE_ASSET_NAME} could not repair bin/proot or the shim libraries");
+            steps.push(format!("alpine bundle: FAILED {e}"));
+            let _ = fs::remove_dir_all(&tmp_base);
+            return json!({ "ok": false, "error": e, "steps": steps });
+        }
+        steps.push("alpine bundle: repaired in place (offline)".to_string());
+    }
+    if rootfs.exists() && action == RootfsAction::Rebuild
     {
         // Processes may still be running inside the old tree (a distro
         // switch): stop the guest services and let the Hermes supervisor exit
@@ -1120,6 +1211,23 @@ mod tests {
             Some(Path::new("../../../etc/shadow"))
         )
         .is_err());
+    }
+
+    #[test]
+    fn bundled_rootfs_action_repairs_in_place_instead_of_wiping() {
+        use RootfsAction::*;
+        // Matching stamp, complete tree: nothing to do.
+        assert_eq!(bundled_rootfs_action(Some("s"), "s", true, true, true), Keep);
+        // Matching stamp, rootfs intact, proot/shim gone: repair, never wipe —
+        // the user's packages must survive a "reinstall".
+        assert_eq!(bundled_rootfs_action(Some("s"), "s", true, false, true), RepairInPlace);
+        assert_eq!(bundled_rootfs_action(Some("s"), "s", true, true, false), RepairInPlace);
+        assert_eq!(bundled_rootfs_action(Some("s"), "s", true, false, false), RepairInPlace);
+        // No tree left: rebuild from the bundle.
+        assert_eq!(bundled_rootfs_action(Some("s"), "s", false, false, false), Rebuild);
+        // Another distro's stamp (a switch) or no stamp: rebuild.
+        assert_eq!(bundled_rootfs_action(Some("other"), "s", true, true, true), Rebuild);
+        assert_eq!(bundled_rootfs_action(None, "s", true, true, true), Rebuild);
     }
 
     #[test]
