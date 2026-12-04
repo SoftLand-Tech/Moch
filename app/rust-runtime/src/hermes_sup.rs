@@ -130,15 +130,26 @@ pub fn ensure_hermes_guest_installed() -> Result<(), String> {
         return Ok(());
     }
 
-    // Install python3/venv/pip if needed, create venv, install requirements, compileall.
+    // Install python3/venv/pip if needed, create venv, install requirements,
+    // compileall. Distro-aware: Ubuntu/Debian use apt; Alpine (the default
+    // guest) has no apt — apk there, and its python3 lacks ensurepip so the
+    // venv comes from py3-virtualenv instead of `python3 -m venv`.
     let setup_cmd = r#"set -e
-if ! command -v python3 >/dev/null 2>&1 || ! python3 -m venv --help >/dev/null 2>&1 || ! python3 -m pip --version >/dev/null 2>&1; then
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update
-  apt-get install -y --no-install-recommends python3 python3-venv python3-pip ca-certificates
+if command -v apk >/dev/null 2>&1; then
+  if ! command -v python3 >/dev/null 2>&1 || ! command -v pip3 >/dev/null 2>&1 || ! python3 -m virtualenv --version >/dev/null 2>&1; then
+    apk add --no-cache python3 py3-pip py3-virtualenv ca-certificates
+  fi
+  VENV="python3 -m virtualenv"
+else
+  if ! command -v python3 >/dev/null 2>&1 || ! python3 -m venv --help >/dev/null 2>&1 || ! python3 -m pip --version >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends python3 python3-venv python3-pip ca-certificates
+  fi
+  VENV="python3 -m venv"
 fi
 if [ ! -x /opt/moch-hermes/venv/bin/python3 ]; then
-  python3 -m venv /opt/moch-hermes/venv
+  $VENV /opt/moch-hermes/venv
 fi
 /opt/moch-hermes/venv/bin/pip install --no-cache-dir --prefer-binary -r /opt/moch-hermes/app/requirements-guest.txt
 /opt/moch-hermes/venv/bin/python3 -m compileall -q /opt/moch-hermes/app/moch /opt/moch-hermes/app/hermes-src || true

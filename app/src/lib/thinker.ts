@@ -15,6 +15,7 @@
 import { atom } from 'nanostores'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { log } from './log'
+import { DEFAULT_DISTRO, distroIsAlpine } from './linuxDistro'
 import { linuxBootstrap, linuxExec, linuxStatus } from './mochiRuntime'
 
 export type Thinker = 'moch' | 'opencode'
@@ -121,7 +122,8 @@ export async function opencodeInstalled(): Promise<boolean> {
  * app's own filesystem — Chaquopy HOME and Expo Paths.document are the same
  * app-internal dir), then untarred in the guest. A freshly bootstrapped
  * rootfs has NO curl/wget, so the guest can never fetch it itself — and the
- * OpenCode choice must not depend on apt.
+ * OpenCode choice must not depend on apt/apk. The Alpine guest (musl) gets
+ * the -musl build; the glibc build dies at loader resolution there.
  */
 export async function installOpencode(onProgress?: (pct: number) => void): Promise<GuestRunResult> {
   const hermesDir = new Directory(Paths.document, '.hermes')
@@ -133,11 +135,13 @@ export async function installOpencode(onProgress?: (pct: number) => void): Promi
   if (!tmpDir.exists) {
     return { ok: false, code: 1, stdout: '', stderr: 'The Linux guest looks broken (/tmp is missing) — reinstall it under Settings → Runtime & agent.' }
   }
+  const st = await linuxStatus().catch(() => null)
+  const variant = distroIsAlpine(st?.distro) ? 'opencode-linux-arm64-musl.tar.gz' : 'opencode-linux-arm64.tar.gz'
   const dest = new File(tmpDir, 'opencode-arm64.tgz')
   try {
     if (dest.exists) dest.delete()
     const task = File.createDownloadTask(
-      'https://opencode.ai/update/api/latest/cli/opencode/opencode-linux-arm64.tar.gz',
+      `https://opencode.ai/update/api/latest/cli/opencode/${variant}`,
       dest,
       {
         onProgress: (p) => {
@@ -200,7 +204,7 @@ async function runEnsureOpencodeInstalled(
       }
     }
     onStage('guest')
-    const boot = await linuxBootstrap('ubuntu-24.04')
+    const boot = await linuxBootstrap(DEFAULT_DISTRO)
     if (!boot || !boot.ok) {
       const stepDetail = boot?.steps && boot.steps !== '[]' ? boot.steps : ''
       return { ok: false, code: 1, stdout: '', stderr: stepDetail || 'Failed to install the Linux guest.' }
