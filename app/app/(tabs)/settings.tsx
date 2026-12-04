@@ -122,16 +122,17 @@ function useLinuxGuest() {
       // bootstrapDefaultDistro so an OTA JS on a pre-Alpine native (which
       // rejects 'alpine' with "unsupported distro") falls back to ubuntu.
       //
-      // `st` is null until the first poll lands (or forever if it failed), and
-      // "Install" is tappable in that window. Always re-read the real status
-      // here: bootstrapping blind would re-provision an installed Ubuntu/Debian
-      // guest as Alpine, and a *stale* status (a Reset in the last 60 s poll
-      // interval) would send a fresh install to the old distro by download
-      // instead of the offline Alpine default. bootstrapDefaultDistro also
-      // pins to an installed guest, so this is belt-and-braces.
-      const fresh = await linuxStatus().catch(() => null)
-      const known = fresh ?? st
-      setSt(fresh)
+      // `st` is null until the first poll lands, and "Install" is tappable in
+      // that window — so re-read the real status. The poll is also up to 60 s
+      // stale, so a Reset in that window leaves st saying "installed" for a
+      // directory that is already gone. Never fall back to the cached value:
+      // if this read fails, the outer catch reports it instead of guessing at
+      // a distro and re-provisioning (deleting) a guest.
+      // bootstrapDefaultDistro also pins to an installed guest, so this is
+      // belt-and-braces.
+      const fresh = await linuxStatus()
+      if (fresh) setSt(fresh)
+      const known = fresh
       const r = await (known?.bootstrapped
         ? linuxBootstrap(distroIdFromName(known.distro))
         : bootstrapDefaultDistro())
