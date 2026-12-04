@@ -36,6 +36,16 @@ pub const STAMP_NAME: &str = ".provision-stamp";
 pub const STAMP_MECHANISM: u32 = 2;
 pub const SHIM_FORMAT: u32 = 7;
 
+/// The bundled Alpine distro id (onboarding's default tile). Its whole guest
+/// tree ships inside the APK as moch-alpine-guest.tgz — bootstrap unpacks it
+/// and downloads NOTHING for this path.
+pub const ALPINE_DISTRO: &str = "alpine";
+/// Stamp value for the bundled Alpine guest. Bump with the bundle (script +
+/// ALPINE version) so a stale on-device tree re-provisions instead of riding
+/// an existence check.
+pub const ALPINE_BUNDLE_STAMP: &str = "bundled:alpine-3.22.8";
+pub const ALPINE_ASSET_NAME: &str = "moch-alpine-guest.tgz";
+
 pub const FAKE_UTSNAME: &str =
     "\\Linux\\localhost\\6.17.0-moch\\#1 SMP PREEMPT_DYNAMIC\\aarch64\\localdomain\\-1\\";
 
@@ -381,6 +391,18 @@ pub fn ensure_guest_sh_is_bash(linux_dir: &Path) {
     }
 }
 
+/// The guest's interactive shell: /bin/bash on Ubuntu/Debian, /bin/sh
+/// (busybox ash) on Alpine — a stock Alpine minirootfs ships no bash. The
+/// shim and the PTY terminal both go through this; NOTHING may hardcode
+/// /bin/bash (an Alpine terminal would die at execve).
+pub fn guest_shell_path(rootfs: &Path) -> &'static str {
+    if rootfs.join("bin").join("bash").exists() || rootfs.join("usr/bin/bash").exists() {
+        "/bin/bash"
+    } else {
+        "/bin/sh"
+    }
+}
+
 #[derive(Default, Deserialize, Serialize)]
 struct ProvisionStamp {
     mechanism: Option<u32>,
@@ -434,6 +456,7 @@ fn rootfs_size_mb(rootfs: &Path) -> f64 {
 }
 
 fn shim_body(linux_dir: &Path) -> String {
+    let shell = guest_shell_path(&linux_dir.join("rootfs"));
     format!(
         "#!/system/bin/sh\n# moch-shim-format: {SHIM_FORMAT}\n\
          : \"${{MOCH_NATIVE_LIB_DIR:?moch linux: MOCH_NATIVE_LIB_DIR unset}}\"\n\
@@ -450,7 +473,7 @@ fn shim_body(linux_dir: &Path) -> String {
          exec {LINKER64} \"$LD/bin/proot\" -r \"$LD/rootfs\" \\\n\
            -b \"$WS:/workspace\" -b \"$WS:$WS\" -b \"$SC:$SC\" -b /dev -b /proc -0 \\\n\
            --link2symlink --sysvipc -L --kernel-release='{FAKE_UTSNAME}' \\\n\
-           -w /workspace /bin/bash \"$@\"\n",
+           -w /workspace {shell} \"$@\"\n",
         ld = linux_dir.display()
     )
 }
@@ -477,12 +500,22 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
             "steps": ["Skipped — no Linux guest installed"]
         });
     }
-    let Some(rootfs_url) = rootfs_url_for_distro(distro) else {
-        return json!({
-            "ok": false,
-            "error": format!("unsupported distro: {distro}"),
-            "steps": []
-        });
+    // "alpine" never downloads: its whole guest tree ships in the APK
+    // (moch-alpine-guest.tgz). Ubuntu/Debian keep the pinned-download flow.
+    let bundled = distro == ALPINE_DISTRO;
+    let rootfs_id: String = if bundled {
+        ALPINE_BUNDLE_STAMP.to_string()
+    } else {
+        match rootfs_url_for_distro(distro) {
+            Some(u) => u.to_string(),
+            None => {
+                return json!({
+                    "ok": false,
+                    "error": format!("unsupported distro: {distro}"),
+                    "steps": []
+                });
+            }
+        }
     };
     if std::env::consts::ARCH != "aarch64" {
         return json!({
@@ -523,66 +556,126 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
     let _ = fs::remove_dir_all(&tmp_base);
     let _ = fs::create_dir_all(&tmp_base);
 
-    // 1. proot
     let proot_bin = bin_dir.join("proot");
-    if !proot_bin.exists() || stamp.proot.as_deref() != Some(PROOT_URL) {
-        let deb = tmp_base.join("proot.deb");
-        let work = tmp_base.join("proot_work");
-        let res = download_and_verify(PROOT_URL, &deb, dl)
-            .and_then(|_| deb_extract_file(&deb, &work, "usr/bin/proot"))
-            .and_then(|src| {
-                fs::copy(&src, &proot_bin).map_err(|e| format!("copy proot: {e}"))?;
-                fs::set_permissions(&proot_bin, fs::Permissions::from_mode(0o755))
-                    .map_err(|e| format!("chmod proot: {e}"))
-            });
-        if let Err(e) = res {
-            steps.push(format!("proot: FAILED {e}"));
-            let _ = fs::remove_dir_all(&tmp_base);
-            return json!({ "ok": false, "error": e, "steps": steps });
+    if bundled {
+        // The bundle carries proot + libs; nothing is downloaded for Alpine.
+        steps.push("proot: bundled".to_string());
+    } else {
+        // 1. proot
+        if !proot_bin.exists() || stamp.proot.as_deref() != Some(PROOT_URL) {
+            let deb = tmp_base.join("proot.deb");
+            let work = tmp_base.join("proot_work");
+            let res = download_and_verify(PROOT_URL, &deb, dl)
+                .and_then(|_| deb_extract_file(&deb, &work, "usr/bin/proot"))
+                .and_then(|src| {
+                    fs::copy(&src, &proot_bin).map_err(|e| format!("copy proot: {e}"))?;
+                    fs::set_permissions(&proot_bin, fs::Permissions::from_mode(0o755))
+                        .map_err(|e| format!("chmod proot: {e}"))
+                });
+            if let Err(e) = res {
+                steps.push(format!("proot: FAILED {e}"));
+                let _ = fs::remove_dir_all(&tmp_base);
+                return json!({ "ok": false, "error": e, "steps": steps });
+            }
+            steps.push("proot: ok".to_string());
         }
-        steps.push("proot: ok".to_string());
-    }
-    let _ = fs::set_permissions(&proot_bin, fs::Permissions::from_mode(0o755));
+        let _ = fs::set_permissions(&proot_bin, fs::Permissions::from_mode(0o755));
 
-    // 2. libtalloc
-    let talloc_dst = lib_dir.join("libtalloc.so.2");
-    if !talloc_dst.exists() || stamp.libtalloc.as_deref() != Some(LIBTALLOC_URL) {
-        let deb = tmp_base.join("libtalloc.deb");
-        let work = tmp_base.join("talloc_work");
-        let res = download_and_verify(LIBTALLOC_URL, &deb, dl)
-            .and_then(|_| deb_extract_file(&deb, &work, "libtalloc.so.2"))
-            .and_then(|src| {
-                fs::copy(&src, &talloc_dst).map_err(|e| format!("copy libtalloc: {e}"))?;
-                Ok(())
-            });
-        if let Err(e) = res {
-            steps.push(format!("libtalloc: FAILED {e}"));
-            let _ = fs::remove_dir_all(&tmp_base);
-            return json!({ "ok": false, "error": e, "steps": steps });
+        // 2. libtalloc
+        let talloc_dst = lib_dir.join("libtalloc.so.2");
+        if !talloc_dst.exists() || stamp.libtalloc.as_deref() != Some(LIBTALLOC_URL) {
+            let deb = tmp_base.join("libtalloc.deb");
+            let work = tmp_base.join("talloc_work");
+            let res = download_and_verify(LIBTALLOC_URL, &deb, dl)
+                .and_then(|_| deb_extract_file(&deb, &work, "libtalloc.so.2"))
+                .and_then(|src| {
+                    fs::copy(&src, &talloc_dst).map_err(|e| format!("copy libtalloc: {e}"))?;
+                    Ok(())
+                });
+            if let Err(e) = res {
+                steps.push(format!("libtalloc: FAILED {e}"));
+                let _ = fs::remove_dir_all(&tmp_base);
+                return json!({ "ok": false, "error": e, "steps": steps });
+            }
+            steps.push("libtalloc: ok".to_string());
         }
-        steps.push("libtalloc: ok".to_string());
-    }
 
-    // 3. libandroid-shmem
-    let shmem_dst = lib_dir.join("libandroid-shmem.so");
-    if !shmem_dst.exists() || stamp.shmem.as_deref() != Some(SHMEM_URL) {
-        let deb = tmp_base.join("shmem.deb");
-        let work = tmp_base.join("shmem_work");
-        let res = download_and_verify(SHMEM_URL, &deb, dl)
-            .and_then(|_| deb_extract_file(&deb, &work, "libandroid-shmem.so"))
-            .and_then(|src| {
-                fs::copy(&src, &shmem_dst).map_err(|e| format!("copy shmem: {e}"))?;
-                Ok(())
-            });
-        if let Err(e) = res {
-            steps.push(format!("libandroid-shmem: FAILED {e}"));
-            let _ = fs::remove_dir_all(&tmp_base);
-            return json!({ "ok": false, "error": e, "steps": steps });
+        // 3. libandroid-shmem
+        let shmem_dst = lib_dir.join("libandroid-shmem.so");
+        if !shmem_dst.exists() || stamp.shmem.as_deref() != Some(SHMEM_URL) {
+            let deb = tmp_base.join("shmem.deb");
+            let work = tmp_base.join("shmem_work");
+            let res = download_and_verify(SHMEM_URL, &deb, dl)
+                .and_then(|_| deb_extract_file(&deb, &work, "libandroid-shmem.so"))
+                .and_then(|src| {
+                    fs::copy(&src, &shmem_dst).map_err(|e| format!("copy shmem: {e}"))?;
+                    Ok(())
+                });
+            if let Err(e) = res {
+                steps.push(format!("libandroid-shmem: FAILED {e}"));
+                let _ = fs::remove_dir_all(&tmp_base);
+                return json!({ "ok": false, "error": e, "steps": steps });
+            }
+            steps.push("libandroid-shmem: ok".to_string());
         }
-        steps.push("libandroid-shmem: ok".to_string());
     }
 
-    // 4. shims
+    // 4. rootfs — BEFORE the shims, so ensure_shims sees the extracted tree
+    // and picks the right guest shell (bash on Ubuntu/Debian, /bin/sh on
+    // Alpine; a stock minirootfs has no bash).
+    if stamp.rootfs.is_some() && stamp.rootfs.as_deref() != Some(rootfs_id.as_str()) && rootfs.exists()
+    {
+        let _ = fs::remove_dir_all(&rootfs);
+    }
+    if !rootfs.join("etc").join("os-release").exists() {
+        if bundled {
+            let bundle = &cfg.guest_bundle_tar;
+            let res = if !bundle.exists() {
+                Err(format!(
+                    "bundled Alpine image missing ({ALPINE_ASSET_NAME}) — this build was made without scripts/package-alpine-guest.sh output"
+                ))
+            } else {
+                // The bundle layout IS the guest tree layout (bin/proot,
+                // bin/lib/*, rootfs/*) — one extraction installs everything.
+                extract_tar_auto(bundle, &cfg.linux_dir)
+            };
+            if let Err(e) = res {
+                steps.push(format!("alpine bundle: FAILED {e}"));
+                let _ = fs::remove_dir_all(&tmp_base);
+                return json!({ "ok": false, "error": e, "steps": steps });
+            }
+            if !proot_bin.exists() {
+                let e = format!("{ALPINE_ASSET_NAME} carried no bin/proot");
+                steps.push(format!("alpine bundle: FAILED {e}"));
+                let _ = fs::remove_dir_all(&tmp_base);
+                return json!({ "ok": false, "error": e, "steps": steps });
+            }
+            let _ = fs::set_permissions(&proot_bin, fs::Permissions::from_mode(0o755));
+            steps.push("alpine bundle: ok (offline)".to_string());
+            steps.push("rootfs: ok".to_string());
+        } else {
+            let fname = rootfs_id.rsplit('/').next().unwrap_or("rootfs.tar.gz");
+            let tarball = tmp_base.join(fname);
+            let res = download_and_verify(&rootfs_id, &tarball, dl)
+                .and_then(|_| extract_tar_auto(&tarball, &rootfs));
+            if let Err(e) = res {
+                steps.push(format!("rootfs: FAILED {e}"));
+                let _ = fs::remove_dir_all(&tmp_base);
+                return json!({ "ok": false, "error": e, "steps": steps });
+            }
+            steps.push("rootfs: ok".to_string());
+        }
+    } else if bundled && !proot_bin.exists() {
+        // os-release alone is not a guest (BUG-123's lesson): a tree whose
+        // proot went missing must fail loudly here, not at first exec.
+        let e = "bundled Alpine tree is incomplete (bin/proot missing) — reinstall from Settings".to_string();
+        steps.push(format!("alpine bundle: FAILED {e}"));
+        let _ = fs::remove_dir_all(&tmp_base);
+        return json!({ "ok": false, "error": e, "steps": steps });
+    }
+    let _ = fs::remove_dir_all(&tmp_base);
+
+    // 5. shims
     if let Err(e) = ensure_shims(&cfg) {
         steps.push(format!("shims: FAILED {e}"));
         let _ = fs::remove_dir_all(&tmp_base);
@@ -590,29 +683,11 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
     }
     steps.push("shims: ok".to_string());
 
-    // 5. rootfs
-    if stamp.rootfs.is_some() && stamp.rootfs.as_deref() != Some(rootfs_url) && rootfs.exists() {
-        let _ = fs::remove_dir_all(&rootfs);
-    }
-    if !rootfs.join("etc").join("os-release").exists() {
-        let fname = rootfs_url.rsplit('/').next().unwrap_or("rootfs.tar.gz");
-        let tarball = tmp_base.join(fname);
-        let res = download_and_verify(rootfs_url, &tarball, dl)
-            .and_then(|_| extract_tar_auto(&tarball, &rootfs));
-        if let Err(e) = res {
-            steps.push(format!("rootfs: FAILED {e}"));
-            let _ = fs::remove_dir_all(&tmp_base);
-            return json!({ "ok": false, "error": e, "steps": steps });
-        }
-        steps.push("rootfs: ok".to_string());
-    }
-    let _ = fs::remove_dir_all(&tmp_base);
-
     ensure_guest_sh_is_bash(&cfg.linux_dir);
     ensure_guest_dns(&cfg.linux_dir);
     steps.push("dns: ok".to_string());
 
-    if let Err(e) = write_stamp(&cfg.linux_dir, rootfs_url) {
+    if let Err(e) = write_stamp(&cfg.linux_dir, &rootfs_id) {
         steps.push(format!("stamp: FAILED {e}"));
         return json!({ "ok": false, "error": e, "steps": steps });
     }
@@ -924,6 +999,21 @@ pub fn reset() -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guest_shell_picks_bash_only_when_present() {
+        let tmp = std::env::temp_dir().join("moch-guest-shell-test");
+        let _ = fs::remove_dir_all(&tmp);
+        // Stock Alpine: no bash anywhere -> /bin/sh.
+        fs::create_dir_all(tmp.join("rootfs/bin")).unwrap();
+        fs::write(tmp.join("rootfs/bin/sh"), "#!/bin/busybox").unwrap();
+        assert_eq!(guest_shell_path(&tmp.join("rootfs")), "/bin/sh");
+        // Ubuntu layout (usr/bin/bash) -> /bin/bash.
+        fs::create_dir_all(tmp.join("rootfs/usr/bin")).unwrap();
+        fs::write(tmp.join("rootfs/usr/bin/bash"), "ELF…").unwrap();
+        assert_eq!(guest_shell_path(&tmp.join("rootfs")), "/bin/bash");
+        let _ = fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn check_member_blocks_escape_and_allows_guest_abs_symlink() {
