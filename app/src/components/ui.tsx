@@ -763,11 +763,19 @@ function tagColors(kind: TagKind): { bg: string; ink: string } {
 }
 
 /** Small status tag, 18 high. */
-export function Tag({ kind = 'gray', children }: { kind: TagKind; children: React.ReactNode }) {
+export function Tag({
+  kind = 'gray',
+  children,
+  accessibilityLabel,
+}: {
+  kind?: TagKind
+  children: React.ReactNode
+  accessibilityLabel?: string
+}) {
   const s = useStyles(makeS)
   const { bg, ink } = tagColors(kind)
   return (
-    <View style={[s.tag, { backgroundColor: bg }]}>
+    <View style={[s.tag, { backgroundColor: bg }]} accessible={accessibilityLabel ? true : undefined} accessibilityLabel={accessibilityLabel}>
       <Txt size={10} weight="600" color={ink} style={{ letterSpacing: 0.3 }}>{children}</Txt>
     </View>
   )
@@ -859,11 +867,25 @@ export function ModelChip({
 // ─── New kit: action buttons ────────────────────────────────────────────────
 
 /** Monospace accent-text action pill, 28 high. */
-export function PillBtn({ label, icon, onPress }: { label: string; icon?: IconName; onPress?: () => void }) {
+export function PillBtn({
+  label,
+  icon,
+  onPress,
+  accessibilityLabel,
+}: {
+  label: string
+  icon?: IconName
+  onPress?: () => void
+  accessibilityLabel?: string
+}) {
   const s = useStyles(makeS)
   const dir = useDir()
   return (
-    <PressableSurface onPress={onPress} style={[s.pillBtn, { flexDirection: dir.row }]}>
+    <PressableSurface
+      onPress={onPress}
+      accessibilityLabel={accessibilityLabel ?? (typeof label === 'string' ? label : undefined)}
+      style={[s.pillBtn, { flexDirection: dir.row }]}
+    >
       {icon ? <Icon name={icon} size={14} color={C.accentText} /> : null}
       <Txt size={11} weight="500" mono color={C.accentText}>{label}</Txt>
     </PressableSurface>
@@ -1150,7 +1172,7 @@ export function SheetHeader({
 }: {
   title: string
   sub?: React.ReactNode
-  link?: { label: string; icon?: IconName; onPress: () => void }
+  link?: { label: string; icon?: IconName; onPress: () => void; accessibilityLabel?: string }
 }) {
   const s = useStyles(makeS)
   const dir = useDir()
@@ -1169,7 +1191,11 @@ export function SheetHeader({
         ) : null}
       </View>
       {link ? (
-        <PressableSurface onPress={link.onPress} style={[s.shLink, { flexDirection: dir.row }]}>
+        <PressableSurface
+          onPress={link.onPress}
+          accessibilityLabel={link.accessibilityLabel ?? link.label}
+          style={[s.shLink, { flexDirection: dir.row }]}
+        >
           {link.icon ? <Icon name={link.icon} size={14} color={C.accentText} /> : null}
           <Txt size={11.5} weight="500" color={C.accentText}>{link.label}</Txt>
         </PressableSurface>

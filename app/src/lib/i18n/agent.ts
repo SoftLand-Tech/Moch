@@ -21,6 +21,8 @@ export const agent: Catalog = {
     'agent.model.savedEverywhereLine': 'Saved everywhere: {model}',
 
     'agent.providers.kicker': 'Providers',
+    'agent.providers.notSetUpTitle': 'Not set up',
+    'agent.providers.connectedTag': 'Connected',
     'agent.providers.filter': 'Filter providers…',
     'agent.providers.filterA11y': 'Filter providers',
     'agent.providers.clear': 'Clear provider search',
@@ -97,6 +99,8 @@ export const agent: Catalog = {
     'agent.model.savedEverywhereLine': 'محفوظ في كل مكان: {model}',
 
     'agent.providers.kicker': 'المزوّدون',
+    'agent.providers.notSetUpTitle': 'غير مهيأ',
+    'agent.providers.connectedTag': 'متصل',
     'agent.providers.filter': 'تصفية المزوّدين…',
     'agent.providers.filterA11y': 'تصفية المزوّدين',
     'agent.providers.clear': 'مسح بحث المزوّدين',
@@ -173,6 +177,8 @@ export const agent: Catalog = {
     'agent.model.savedEverywhereLine': '已全局保存：{model}',
 
     'agent.providers.kicker': '提供方',
+    'agent.providers.notSetUpTitle': '未设置',
+    'agent.providers.connectedTag': '已连接',
     'agent.providers.filter': '筛选提供方…',
     'agent.providers.filterA11y': '筛选提供方',
     'agent.providers.clear': '清除提供方搜索',
@@ -249,6 +255,8 @@ export const agent: Catalog = {
     'agent.model.savedEverywhereLine': 'Enregistré partout : {model}',
 
     'agent.providers.kicker': 'Fournisseurs',
+    'agent.providers.notSetUpTitle': 'Non configurés',
+    'agent.providers.connectedTag': 'Connecté',
     'agent.providers.filter': 'Filtrer les fournisseurs…',
     'agent.providers.filterA11y': 'Filtrer les fournisseurs',
     'agent.providers.clear': 'Effacer la recherche de fournisseurs',
