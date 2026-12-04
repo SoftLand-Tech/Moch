@@ -25,7 +25,7 @@ import {
   withRequirements,
   type PackageResult,
 } from '../../src/lib/linuxPackages'
-import { bootstrapDefaultDistro, linuxBootstrap, linuxStatus, type LinuxGuestStatus } from '../../src/lib/mochiRuntime'
+import { bootstrapDefaultDistro, bootstrapDistroSwitch, linuxBootstrap, linuxStatus, type LinuxGuestStatus } from '../../src/lib/mochiRuntime'
 import { DEFAULT_DISTRO, distroIdFromName, type DistroId } from '../../src/lib/linuxDistro'
 
 /**
@@ -206,11 +206,43 @@ export default function Environment() {
     setResults({})
     setStage({ kind: 'download' })
     try {
-      // The default distro goes through bootstrapDefaultDistro so an OTA JS
-      // on a pre-Alpine native ("unsupported distro: alpine") falls back to
-      // ubuntu-24.04; an explicit user pick bootstraps exactly as chosen.
-      const r: { ok: boolean; steps: string; error?: string; fallback?: boolean } | null =
-        await (distro === DEFAULT_DISTRO ? bootstrapDefaultDistro() : linuxBootstrap(distro))
+      // guestReady comes from the last mount poll; it can still be null here
+      // (poll in flight or failed). Resolve the real status before choosing a
+      // bootstrap: guessing could hand the native side a different distro id
+      // than the installed guest, which is a switch — it deletes the old
+      // rootfs and everything in it.
+      let cur = installed
+      if (!cur) cur = await linuxStatus().catch(() => null)
+      const curReady = !!cur?.bootstrapped
+      const curId = cur && cur.bootstrapped ? distroIdFromName(cur.distro) : null
+      if (curReady && cur !== installed) setInstalled(cur)
+      if (curReady && curId !== distro) {
+        // Only reachable when the mount poll had not landed yet; the explicit
+        // path (next()) already confirmed. Same destructive copy either way.
+        const picked = await showAlert(
+          t('setup.env.switch.title'),
+          t('setup.env.switch.body', {
+            current: distroName(curId),
+            next: distroName(distro),
+          }),
+          [
+            { text: t('common.cancel'), style: 'cancel' },
+            { text: t('setup.env.switch.confirm'), style: 'destructive' },
+          ],
+        )
+        if (picked.style === 'cancel') return
+      }
+      // Three distinct intents:
+      //  - installed guest, same tile → re-bootstrap in place (never switch)
+      //  - installed guest, other tile → confirmed switch (wipes old rootfs)
+      //  - no guest → fresh install; the default tile keeps the OTA fallback
+      const r: { ok: boolean; steps: string; error?: string; fallback?: boolean } | null = curReady
+        ? curId === distro
+          ? await bootstrapDefaultDistro()
+          : await bootstrapDistroSwitch(distro)
+        : distro !== DEFAULT_DISTRO
+          ? await linuxBootstrap(distro)
+          : await bootstrapDefaultDistro()
       if (!r || r.ok === false) {
         const detail = r?.error || (r?.steps && r.steps !== '[]' ? r.steps : '')
         setError(detail ? `${t('setup.env.installFailed')}\n${detail}` : t('setup.env.installFailed'))

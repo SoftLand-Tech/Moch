@@ -121,8 +121,17 @@ function useLinuxGuest() {
       // wipe that guest — and the fresh install goes through
       // bootstrapDefaultDistro so an OTA JS on a pre-Alpine native (which
       // rejects 'alpine' with "unsupported distro") falls back to ubuntu.
-      const r = await (st?.bootstrapped
-        ? linuxBootstrap(distroIdFromName(st.distro))
+      //
+      // `st` is null until the first poll lands (or forever if it failed), and
+      // "Install" is tappable in that window. Resolve the real status first:
+      // bootstrapping blind would re-provision an installed Ubuntu/Debian
+      // guest as Alpine, deleting everything inside it. bootstrapDefaultDistro
+      // itself also pins to the installed guest, so this is belt-and-braces.
+      let known = st
+      if (!known) known = await linuxStatus().catch(() => null)
+      if (known && known !== st && aliveRef.current) setSt(known)
+      const r = await (known?.bootstrapped
+        ? linuxBootstrap(distroIdFromName(known.distro))
         : bootstrapDefaultDistro())
       if (!r || r.ok === false) {
         showAlert(
@@ -131,6 +140,11 @@ function useLinuxGuest() {
           [{ text: tr('chrome.alert.ok') }],
         )
         return
+      }
+      await refresh()
+      // An old native rejects Alpine and installs Ubuntu instead; say so.
+      if ((r as { fallback?: boolean }).fallback) {
+        showAlert(tr('setup.env.fallback.ubuntu'), undefined, [{ text: tr('chrome.alert.ok') }])
       }
     } catch (e) {
       showAlert(

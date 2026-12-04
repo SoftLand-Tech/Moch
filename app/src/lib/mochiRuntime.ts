@@ -12,7 +12,7 @@
  */
 
 import { NativeModules } from 'react-native'
-import { DEFAULT_DISTRO } from './linuxDistro'
+import { DEFAULT_DISTRO, distroIdFromName } from './linuxDistro'
 
 export interface MochiRuntimeStatus {
   running: boolean
@@ -163,6 +163,14 @@ export function linuxBootstrap(distro: string): Promise<{ ok: boolean; steps: st
  * DEFAULT_DISTRO first and fall back to ubuntu-24.04 on exactly that error.
  * A native that old has no bundled Alpine tree anyway; the user still gets a
  * working guest instead of a dead end.
+ *
+ * Fail closed on an existing guest: a bootstrap with a different distro id is
+ * a *switch*, and the native side re-provisions by deleting the old rootfs —
+ * every package and file inside it. Callers here only mean "make sure a guest
+ * exists" (Settings while its status is still loading, the thinker steps), so
+ * pin to the installed guest instead of silently replacing an Ubuntu/Debian
+ * install with Alpine. An explicit switch goes through the Environment screen,
+ * which confirms it first.
  */
 export async function bootstrapDefaultDistro(): Promise<{
   ok: boolean
@@ -170,7 +178,40 @@ export async function bootstrapDefaultDistro(): Promise<{
   error?: string
   /** True when an older native rejected Alpine and Ubuntu was installed instead. */
   fallback?: boolean
+  /** True when an installed guest was re-bootstrapped in place (no switch). */
+  existing?: boolean
 } | null> {
+  return bootstrapDistroInner({})
+}
+
+/**
+ * Explicit, user-confirmed distro switch. Skips the installed-guest pin above
+ * — callers must have shown a destructive confirmation first, because the
+ * native side deletes the old rootfs (and everything installed in it).
+ */
+export async function bootstrapDistroSwitch(distro: string): Promise<{
+  ok: boolean
+  steps: string
+  error?: string
+} | null> {
+  return bootstrapDistroInner({ switchTo: distro })
+}
+
+async function bootstrapDistroInner(opts: { switchTo?: string }): Promise<{
+  ok: boolean
+  steps: string
+  error?: string
+  fallback?: boolean
+  existing?: boolean
+} | null> {
+  if (opts.switchTo) return linuxBootstrap(opts.switchTo)
+  // If this throws, propagate: bootstrapping blind could wipe a guest we
+  // could not see. Callers surface the error and the user retries.
+  const st = await linuxStatus()
+  if (st?.bootstrapped) {
+    const pinned = await linuxBootstrap(distroIdFromName(st.distro))
+    return pinned ? { ...pinned, existing: true } : pinned
+  }
   const first = await linuxBootstrap(DEFAULT_DISTRO)
   if (!first || first.ok !== false || !/unsupported distro/i.test(first.error ?? '')) return first
   const second = await linuxBootstrap('ubuntu-24.04')

@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -921,11 +922,19 @@ fn exec_in_guest_inner(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // A cancellable child gets its own process group so cancelling kills
+    // proot AND the guest processes it traces. Killing only proot would
+    // detach its tracees (pip and friends), which would keep running against
+    // a guest tree that is being replaced.
+    if cancel.is_some() {
+        cmd.process_group(0);
+    }
 
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return json!({ "ok": false, "error": format!("spawn failed: {e}") }),
     };
+    let child_pid = child.id();
 
     let stdout_handle = child.stdout.take().map(|mut s| {
         std::thread::spawn(move || {
@@ -950,7 +959,12 @@ fn exec_in_guest_inner(
             Ok(None) => {
                 if cancel.map(|c| c.load(Ordering::SeqCst)).unwrap_or(false) {
                     cancelled = true;
-                    let _ = child.kill();
+                    // Negative pid targets the whole process group, so the
+                    // guest command proot was tracing dies too. Fall back to
+                    // the direct child if the group is already gone.
+                    if unsafe { libc::kill(-(child_pid as i32), libc::SIGKILL) } != 0 {
+                        let _ = child.kill();
+                    }
                     let _ = child.wait();
                     break None;
                 }

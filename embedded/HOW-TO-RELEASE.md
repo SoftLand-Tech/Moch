@@ -104,10 +104,14 @@ expected your change in — you probably edited the wrong tree.
   pinned Termux .deb, sha256-verifies, extracts) and commit the new `.so`
   — the gradle build will not fetch it for you. Keep
   `embedded/licenses/proot-COPYING` and the source-offer note accurate.
-- **Bumping the bundled Alpine guest**: run `scripts/package-alpine-guest.sh`
-  (sha256-pinned inputs) and commit the resulting
-  `app/android/app/src/main/assets/moch-alpine-guest.tgz`. Update the version
-  pins and the licensing/source block in that script, and keep
+- **Bumping the bundled Alpine guest**: bump the version pins and the
+  licensing/source block in `scripts/package-alpine-guest.sh` **and**
+  `ALPINE_BUNDLE_STAMP` in `app/rust-runtime/src/linux_env.rs` together —
+  the stamp is what makes an installed device re-provision onto the new
+  bundle, so bumping the pins alone leaves devices on the old tree. Nothing
+  is committed: `moch-alpine-guest.tgz` is gitignored and the
+  `packageAlpineGuest` Gradle task rebuilds it into
+  `app/android/app/src/main/assets/` on every `preBuild`. Keep
   `embedded/licenses/GUEST-BUNDLE-NOTICE.md` accurate — the bundle ships
   proot, libtalloc, libandroid-shmem and the Alpine base packages (BusyBox,
   apk-tools, musl, OpenSSL) inside the APK.

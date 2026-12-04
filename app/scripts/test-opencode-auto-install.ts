@@ -532,6 +532,34 @@ async function main() {
     )
   }
 
+  // ── 4c. bootstrapDefaultDistro never switches an installed guest ─────────
+  // Settings (and every other "make sure a guest exists" caller) uses this
+  // helper, whose status may still be loading when the user taps Install.
+  // Bootstrapping DEFAULT_DISTRO there would re-provision (delete) an
+  // existing Ubuntu/Debian guest, so the helper must pin the installed one.
+  resetState({ bootstrapped: true, rootfsExists: true, tmpExists: true, distroName: 'Ubuntu 24.04.4 LTS' })
+  {
+    const boot = await (await import('../src/lib/mochiRuntime')).bootstrapDefaultDistro()
+    check(
+      'bootstrapDefaultDistro re-bootstraps the installed guest instead of switching to Alpine',
+      JSON.stringify(state.bootstrapDistroCalls) === JSON.stringify(['ubuntu-24.04']) &&
+        boot?.ok === true &&
+        boot?.existing === true,
+      `bootstraps=${JSON.stringify(state.bootstrapDistroCalls)} boot=${JSON.stringify(boot)}`,
+    )
+  }
+
+  // Fresh install still takes the Alpine-first default with its OTA fallback.
+  resetState({ bootstrapped: false, rootfsExists: false, tmpExists: false })
+  {
+    const boot = await (await import('../src/lib/mochiRuntime')).bootstrapDefaultDistro()
+    check(
+      'bootstrapDefaultDistro with no guest still bootstraps the Alpine default',
+      JSON.stringify(state.bootstrapDistroCalls) === JSON.stringify(['alpine']) && boot?.ok === true,
+      `bootstraps=${JSON.stringify(state.bootstrapDistroCalls)} boot=${JSON.stringify(boot)}`,
+    )
+  }
+
   // ── 5. Concurrent calls single-flight so only one download occurs ────────
   resetState({ bootstrapped: true, rootfsExists: true, tmpExists: true, opencodeInstalled: false })
   {
