@@ -385,7 +385,7 @@ kbd{padding:1px 5px;border:1px solid rgba(255,255,255,.16);border-bottom-width:2
 .d-body{flex:1;overflow-y:auto;scrollbar-width:none;padding:4px 12px 12px}
 .d-body::-webkit-scrollbar{display:none}
 .d-body .sec-h{margin-top:14px}
-.d-foot{flex:none;padding:8px 8px 20px;border-top:1px solid var(--line)}
+.d-foot{flex:none;display:flex;justify-content:flex-start;padding:8px 10px 20px;border-top:1px solid var(--line)}
 
 /* misc */
 .bhero{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
@@ -803,12 +803,11 @@ add({
 add({
   id: 'sidebar', group: 'Chat', title: 'Sidebar', route: 'Sidebar.tsx',
   states: [{ k: 'main', l: 'Sidebar' }],
-  notes: [['d', 'Chats first, one project switcher, tools as a compact grid.']],
+  notes: [['d', 'Navigation only: New chat, the work tools, Settings in the bottom corner.']],
   render() {
     const base = SCREENS.find((x) => x.id === 'chat').render('talk');
-    const tools = [['chat', 'Chats'], ['inbox', 'Inbox'], ['bot', 'Fleet'], ['users', 'Crew'], ['timer', 'Automations'], ['cpu', 'Models'], ['sparkle', 'Skills'], ['plug', 'Connectors'], ['gear', 'Settings']];
-    const chatRow = (c, age) => lrow({ icon: 'chat', title: c.t, end: `<span class="mono t3" style="font-size:10.5px">${age}</span>` });
-    const drawer = `<div class="scrim"></div><nav class="drawer" aria-label="Sidebar"><div class="d-head">${logo(28)}<span class="wordmark">Moch</span><span class="grow"></span>${icbtn('x', { label: 'Close sidebar' })}</div><div class="d-body"><span class="fchip">${ic('folder', 15)}All projects${ic('chevDown', 14)}</span><div style="height:8px"></div>${btnP('New chat', 'plus', 'block')}${secH('clock', 'Recent')}${list([...CHATS.pinned.map((c) => chatRow(c, 'now')), ...CHATS.week.slice(0, 2).map((c) => chatRow(c, '2d'))].join(''))}${secH('grid', 'Tools')}<div class="tgrid">${tools.map(([i, t]) => `<span class="tcell">${tile(i)}<span>${t}</span></span>`).join('')}</div></div></nav>`;
+    const tools = [['folder', 'Projects'], ['inbox', 'Inbox'], ['bot', 'Fleet'], ['users', 'Crew'], ['timer', 'Automations']];
+    const drawer = `<div class="scrim"></div><nav class="drawer" aria-label="Sidebar"><div class="d-head">${logo(28)}<span class="wordmark">Moch</span><span class="grow"></span>${icbtn('x', { label: 'Close sidebar' })}</div><div class="d-body">${btnP('New chat', 'plus', 'block')}${secH('grid', 'Tools')}<div class="tgrid">${tools.map(([i, t]) => `<span class="tcell">${tile(i)}<span>${t}</span></span>`).join('')}</div></div><div class="d-foot"><span class="fchip" style="height:32px">${ic('gear', 15)}Settings</span></div></nav>`;
     return base.replace('<span class="home"></span>', drawer + '<span class="home"></span>');
   },
 });
@@ -1000,41 +999,42 @@ const bare = (icon) => `<span style="flex:none;width:28px;display:grid;place-ite
 
 add({
   id: 'settings', group: 'System', title: 'Settings', route: '(tabs)/settings.tsx',
-  states: [{ k: 'top', l: 'Appearance & runtime' }, { k: 'bottom', l: 'Thinker & about' }],
-  notes: [['d', 'Reference settings: grouped rows, four row endings.']],
+  states: [{ k: 'top', l: 'Appearance & agent' }, { k: 'bottom', l: 'Phone & about' }],
+  notes: [['d', 'Everything configurable lives here: models, providers, skills, connectors.']],
   render(s) {
-    const foot = `<div class="footer-card"><div class="f-brand"><span class="logo">${logo(34)}</span>Moch ${tag('v1.0.53-beta.12', 'gray')}</div><p class="f-sub">Moch, your agent on your phone</p><div class="f-links"><span>Setup guide</span><i></i><span>Report an issue</span></div></div>`;
+    const foot = `<div class="footer-card"><div class="f-brand">${logo(28)}Moch ${tag('v1.0.53-beta.12', 'gray')}</div><p class="f-sub">Moch, your agent on your phone</p><div class="f-links"><span>Setup guide</span><i></i><span>Report an issue</span></div></div>`;
     const top = `
       ${secH('palette', 'Appearance')}${list([
         lrow({ icon: 'palette', title: 'Appearance', sub: 'Mocheme · sprout orange', chev: true }),
-        lrow({ lead: bare('lang', '--cyan'), title: 'Language', end: vchip('globe', 'English'), chev: true }),
+        lrow({ lead: bare('lang'), title: 'Language', end: vchip('globe', 'English'), chev: true }),
       ])}
-      ${secH('cpu', 'Runtime & agent')}${list([
-        lrow({ brand: 'ubuntu', title: 'Linux environment', sub: 'Ubuntu 24.04 · 412 MB', chev: true }),
+      ${secH('cpu', 'Agent')}${list([
         lrow({ brand: 'opencode', title: 'Thinker', sub: 'Moch (hermes) · OpenCode', end: tag('Beta', 'amber'), chev: true }),
-        lrow({ icon: 'cpu', v: '--lav', title: 'Embedded agent', end: tag('Running', 'green') }),
+        lrow({ brand: 'anthropic', title: 'Models', sub: 'claude-sonnet-4-5 · OpenRouter', chev: true }),
+        lrow({ lead: bare('key'), title: 'Providers', chev: true }),
+        lrow({ icon: 'sparkle', title: 'Skills', sub: '42 commands · 12 skills', chev: true }),
+        lrow({ icon: 'plug', title: 'Connectors', sub: '2 connected · 1 needs sign-in', chev: true }),
+        lrow({ brand: 'ubuntu', title: 'Linux environment', sub: 'Ubuntu 24.04 · 412 MB', chev: true }),
+        lrow({ icon: 'cpu', title: 'Embedded agent', end: tag('Running', 'green') }),
       ])}
-      ${secH('users', 'Agent work')}${list([
-        lrow({ icon: 'bot', v: '--amber', title: 'Fleet', sub: 'Autonomous bots', end: ext }),
-        lrow({ icon: 'users', v: '--lav', title: 'Crew', sub: 'Task board', end: ext }),
-        lrow({ icon: 'timer', v: '--blush', title: 'Automations', sub: 'Scheduled jobs', end: ext }),
-      ])}
-      <div style="height:24px"></div>${list([lrow({ icon: 'bell', v: '--mint', title: 'Notifications', end: toggle(true) })])}`;
+      ${secH('users', 'Automation')}${list([
+        lrow({ icon: 'bot', title: 'Fleet', sub: 'Autonomous bots', end: ext }),
+        lrow({ icon: 'users', title: 'Crew', sub: 'Task board', end: ext }),
+        lrow({ icon: 'timer', title: 'Automations', sub: 'Scheduled jobs', end: ext }),
+        lrow({ icon: 'bell', title: 'Notifications', end: toggle(true) }),
+      ])}`;
     const bottom = `
-      ${secH('user', 'Thinker & memory')}${list([
-        lrow({ lead: bare('user'), title: 'About me', end: ext }),
-        lrow({ lead: bare('key', '--amber'), title: 'Providers', chev: true }),
-        lrow({ lead: bare('refresh', '--cyan'), title: 'Switch thinker', sub: 'Brain for new chats' }),
-      ])}
-      ${secH('shield', 'This phone')}${list([
-        lrow({ icon: 'shield', v: '--mint', title: 'Local agent only', end: tag('On device', 'green') }),
-        lrow({ icon: 'checkCircle', v: '--amber', title: 'Agent approvals', sub: 'Off', end: '' }),
+      ${secH('user', 'Memory & phone')}${list([
+        lrow({ lead: bare('user'), title: 'About me', sub: 'What Moch remembers', end: ext }),
+        lrow({ icon: 'shield', title: 'Local agent only', end: tag('On device', 'green') }),
+        lrow({ icon: 'checkCircle', title: 'Agent approvals', sub: 'Off' }),
+        lrow({ icon: 'battery', title: 'Battery exemption', end: tag('Exempted', 'green') }),
       ])}
       ${secH('info', 'About')}${list([
-        lrow({ icon: 'download', v: '--lav', title: 'Check for updates', end: tag('Up to date', 'green') }),
-        lrow({ icon: 'copy', v: '--cyan', title: 'Copy diagnostics' }),
-        lrow({ icon: 'file', v: '--blush', title: 'Export transcript', end: ext }),
-        lrow({ lead: bare('info', '--lav'), title: 'Version', end: '<span class="mono t3" style="font-size:12px">1.0.53-beta.12 · 67</span>' }),
+        lrow({ icon: 'download', title: 'Check for updates', end: tag('Up to date', 'green') }),
+        lrow({ icon: 'copy', title: 'Copy diagnostics' }),
+        lrow({ icon: 'file', title: 'Export transcript', end: ext }),
+        lrow({ lead: bare('info'), title: 'Version', end: '<span class="mono t3" style="font-size:12px">1.0.53-beta.12 · 67</span>' }),
       ])}${foot}`;
     return sub({ title: 'Settings', scroll: s === 'bottom' ? 'bottom' : '', content: s === 'bottom' ? bottom : top + bottom });
   },
