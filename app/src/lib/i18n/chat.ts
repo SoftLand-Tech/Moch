@@ -140,6 +140,13 @@ export const chat: Catalog = {
     'chat.composer.sendSteerA11y': 'Send steer',
     'chat.composer.stopA11y': 'Stop',
     'chat.composer.recordA11y': 'Record voice',
+    'chat.composer.addA11y': 'Add attachment or voice',
+    'chat.composer.menuTitle': 'Add',
+
+    // ── Floating controls ─────────────────────────────────────────────────
+    'chat.float.sidebar': 'Workspace and chats',
+    'chat.float.browser': 'Browser',
+    'chat.float.terminal': 'Terminal',
 
     // ── Alerts ────────────────────────────────────────────────────────────
     'chat.alert.attachTooLargeTitle': 'Attachment too large',
@@ -422,6 +429,13 @@ export const chat: Catalog = {
     'chat.composer.sendSteerA11y': 'إرسال التوجيه',
     'chat.composer.stopA11y': 'إيقاف',
     'chat.composer.recordA11y': 'تسجيل صوتي',
+    'chat.composer.addA11y': 'إضافة مرفق أو صوت',
+    'chat.composer.menuTitle': 'إضافة',
+
+    // ── عناصر تحكم عائمة ────────────────────────────────────────────────
+    'chat.float.sidebar': 'مساحة العمل والمحادثات',
+    'chat.float.browser': 'المتصفح',
+    'chat.float.terminal': 'الطرفية',
 
     // ── التنبيهات ─────────────────────────────────────────────────────────
     'chat.alert.attachTooLargeTitle': 'المرفق كبير جدًا',
@@ -704,6 +718,13 @@ export const chat: Catalog = {
     'chat.composer.sendSteerA11y': '发送引导',
     'chat.composer.stopA11y': '停止',
     'chat.composer.recordA11y': '语音输入',
+    'chat.composer.addA11y': '添加附件或语音',
+    'chat.composer.menuTitle': '添加',
+
+    // ── 浮动控件 ──────────────────────────────────────────────────────────
+    'chat.float.sidebar': '工作区与对话',
+    'chat.float.browser': '浏览器',
+    'chat.float.terminal': '终端',
 
     // ── 提示对话框 ────────────────────────────────────────────────────────
     'chat.alert.attachTooLargeTitle': '附件过大',
@@ -986,6 +1007,13 @@ export const chat: Catalog = {
     'chat.composer.sendSteerA11y': 'Envoyer l’orientation',
     'chat.composer.stopA11y': 'Arrêter',
     'chat.composer.recordA11y': 'Enregistrer la voix',
+    'chat.composer.addA11y': 'Ajouter une pièce jointe ou la voix',
+    'chat.composer.menuTitle': 'Ajouter',
+
+    // ── Contrôles flottants ───────────────────────────────────────────────
+    'chat.float.sidebar': 'Espace de travail et discussions',
+    'chat.float.browser': 'Navigateur',
+    'chat.float.terminal': 'Terminal',
 
     // ── Alertes ───────────────────────────────────────────────────────────
     'chat.alert.attachTooLargeTitle': 'Pièce jointe trop volumineuse',

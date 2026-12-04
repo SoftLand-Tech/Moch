@@ -90,6 +90,16 @@ export type ScreenShellMode = 'bar' | 'top' | 'flat'
  * The sidebar, its edge swipe, the connection dot, the search entry point and
  * every drawer affordance are unchanged across modes; only the bar differs.
  */
+/**
+ * The shell's drawer opener, for screens that render their own floating
+ * controls instead of the header's menu button (`mode="flat"`).
+ * Returns null outside a shell.
+ */
+export const ScreenShellContext = React.createContext<{ openDrawer: () => void } | null>(null)
+export function useScreenShell() {
+  return React.useContext(ScreenShellContext)
+}
+
 export function ScreenShell({
   title,
   children,
@@ -664,7 +674,9 @@ export function ScreenShell({
         </View>
       )}
 
-      <View style={s.body}>{children}</View>
+      <ScreenShellContext.Provider value={{ openDrawer }}>
+        <View style={s.body}>{children}</View>
+      </ScreenShellContext.Provider>
 
       <Sidebar
         open={open}
