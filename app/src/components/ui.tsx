@@ -1171,7 +1171,7 @@ export function SheetTabs<K extends string>({
   value,
   onChange,
 }: {
-  tabs: { key: K; label: string; icon?: IconName }[]
+  tabs: { key: K; label: string; icon?: IconName; accessibilityLabel?: string }[]
   value: K
   onChange: (key: K) => void
 }) {
@@ -1191,6 +1191,7 @@ export function SheetTabs<K extends string>({
               key={t.key}
               onPress={() => onChange(t.key)}
               accessibilityState={{ selected: active }}
+              accessibilityLabel={t.accessibilityLabel}
               style={[s.tab, active && s.tabOn]}
             >
               {t.icon ? <Icon name={t.icon} size={15} color={active ? C.accentText : C.accent} /> : null}
@@ -1231,6 +1232,7 @@ export function RadioRow({
   meta,
   selected,
   onPress,
+  accessibilityLabel,
 }: {
   lead?: React.ReactNode
   title: React.ReactNode
@@ -1238,6 +1240,7 @@ export function RadioRow({
   meta?: string
   selected?: boolean
   onPress: () => void
+  accessibilityLabel?: string
 }) {
   const s = useStyles(makeS)
   const dir = useDir()
@@ -1245,6 +1248,7 @@ export function RadioRow({
     <PressableSurface
       onPress={onPress}
       accessibilityState={{ selected: !!selected }}
+      accessibilityLabel={accessibilityLabel}
       style={[s.radioRow, { flexDirection: dir.row }, selected && s.radioRowOn]}
     >
       {lead}
