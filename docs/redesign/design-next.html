@@ -440,6 +440,12 @@ kbd{padding:1px 5px;border:1px solid rgba(255,255,255,.16);border-bottom-width:2
 .blogo{flex:none;width:28px;height:28px;display:grid;place-items:center}
 .blogo.sm{width:24px;height:24px}
 .blogo img{display:block}
+
+/* sidebar tools: compact grid instead of a long list */
+.tgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.tcell{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 4px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text-2);font:500 11.5px/1 var(--ui);cursor:pointer}
+.d-body .fchip{margin:2px 4px 0}
+.d-body .list{margin-bottom:4px}
 </style>
 </head>
 <body data-view="single">
@@ -796,21 +802,13 @@ add({
 
 add({
   id: 'sidebar', group: 'Chat', title: 'Sidebar', route: 'Sidebar.tsx',
-  states: [{ k: 'chats', l: 'Projects & tools' }, { k: 'bots', l: 'Bots' }],
-  notes: [['d', 'Projects, tools, recents, New chat.']],
-  render(s) {
+  states: [{ k: 'main', l: 'Sidebar' }],
+  notes: [['d', 'Chats first, one project switcher, tools as a compact grid.']],
+  render() {
     const base = SCREENS.find((x) => x.id === 'chat').render('talk');
-    const tools = [['chat', '--accent', 'Chats'], ['inbox', '--amber', 'Inbox'], ['bot', '--mint', 'Fleet'], ['users', '--lav', 'Crew'], ['timer', '--blush', 'Automations'], ['cpu', '--cyan', 'Models'], ['sparkle', '--amber', 'Skills'], ['plug', '--blush', 'Connectors'], ['globe', '--cyan', 'Browser'], ['termSquare', '--lav', 'Terminal']];
-    const chatRow = (c, age) => lrow({ icon: 'chat', v: c.s === 'run' ? '--mint' : c.s === 'wait' ? '--amber' : '--lav', title: c.t, sub: c.m, end: `<span class="mono t3" style="font-size:11px">${age}</span>` });
-    const body = s === 'bots'
-      ? `${secH('bot', 'Bots')}${list(BOTS.map((b) => lrow({ lead: tile(null, { v: TINT[b.n], lt: b.n[0].toUpperCase() }), title: '@' + b.n, sub: b.d, end: tag(b.s[0], b.s[1]) })).join(''))}`
-      : `${secH('folder', 'Projects')}${list([
-        lrow({ icon: 'folder', title: 'All projects', sub: 'Default', end: '<span class="count">24</span>', on: true }),
-        lrow({ icon: 'folder', v: '--cyan', title: 'Moch app', end: '<span class="count">12</span>', chev: true }),
-        lrow({ icon: 'folder', v: '--mint', title: 'Studio site', end: '<span class="count">4</span>', chev: true }),
-        lrow({ icon: 'plus', v: '--lav', title: 'New project', end: '' }),
-      ])}${secH('sliders', 'Tools')}${list(tools.map(([i, v, t]) => lrow({ icon: i, v, title: t, end: t === 'Inbox' ? '<span class="count">2</span>' : '' })).join(''))}${secH('clock', 'Recent')}${list([...CHATS.pinned.map((c) => chatRow(c, 'now')), ...CHATS.week.slice(0, 2).map((c) => chatRow(c, '2d'))].join(''))}`;
-    const drawer = `<div class="scrim"></div><nav class="drawer" aria-label="Sidebar"><div class="d-head"><span class="logo">${logo(34)}</span><span class="wordmark">Moch</span><span class="grow"></span>${icbtn('x', { label: 'Close sidebar' })}</div><div class="d-body">${body}</div><div class="d-foot">${btnP('New chat', 'plus', 'block')}</div></nav>`;
+    const tools = [['chat', 'Chats'], ['inbox', 'Inbox'], ['bot', 'Fleet'], ['users', 'Crew'], ['timer', 'Automations'], ['cpu', 'Models'], ['sparkle', 'Skills'], ['plug', 'Connectors'], ['gear', 'Settings']];
+    const chatRow = (c, age) => lrow({ icon: 'chat', title: c.t, end: `<span class="mono t3" style="font-size:10.5px">${age}</span>` });
+    const drawer = `<div class="scrim"></div><nav class="drawer" aria-label="Sidebar"><div class="d-head">${logo(28)}<span class="wordmark">Moch</span><span class="grow"></span>${icbtn('x', { label: 'Close sidebar' })}</div><div class="d-body"><span class="fchip">${ic('folder', 15)}All projects${ic('chevDown', 14)}</span><div style="height:8px"></div>${btnP('New chat', 'plus', 'block')}${secH('clock', 'Recent')}${list([...CHATS.pinned.map((c) => chatRow(c, 'now')), ...CHATS.week.slice(0, 2).map((c) => chatRow(c, '2d'))].join(''))}${secH('grid', 'Tools')}<div class="tgrid">${tools.map(([i, t]) => `<span class="tcell">${tile(i)}<span>${t}</span></span>`).join('')}</div></div></nav>`;
     return base.replace('<span class="home"></span>', drawer + '<span class="home"></span>');
   },
 });
