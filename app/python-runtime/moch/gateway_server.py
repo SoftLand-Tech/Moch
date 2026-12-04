@@ -23,13 +23,12 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import secrets
 import socket
 import threading
 import time
 import traceback
-from typing import Any, Callable, Optional
+from typing import Any
 
 _STATE: dict[str, Any] = {
     "started": False,
@@ -56,131 +55,10 @@ _READY_TIMEOUT_S = 90.0  # first boot extracts/compiles; phone storage is slow
 _BOOT_RETRY_DELAYS_S: tuple[float, ...] = (5.0, 15.0, 60.0)
 
 
-# ── BUG-132 residual hardening: the browser warm-up loop ─────────────────────
-# The first minutes after a cold boot resolve a MINIMAL tool kit (the tool
-# registry matures late — device-measured: 6 tools at T+60s vs 21 with all ten
-# browser_* at T+5min), so sessions built in the window snapshot a cold
-# catalog. The prewarm loop re-arms on first readiness: browser_gate.activate
-# clears both caches AND walks the live sessions, healing early chats in
-# place. The OLD loop was ``for _ in range(60)`` at 15 s/pass — a silent
-# ~15-minute ceiling that fresh installs outgrew (">15 min cold-kit window"
-# reports: the registry matured AFTER the loop gave up and nothing ever
-# re-armed) — and every pass paid a FULL get_tool_definitions() catalog build
-# just to ask one yes/no question. Both fixed below: unbounded + backoff, and
-# a toolset-level probe that builds no catalog. Module-level constants (like
-# _BOOT_RETRY_DELAYS_S) so tests can shrink them.
-_PREWARM_POLL_S = 15.0
-_PREWARM_BACKOFF_AFTER = 8
-_PREWARM_BACKOFF_STEP_S = 15.0
-_PREWARM_MAX_POLL_S = 60.0
-
-
-def _prewarm_poll_delay(
-    pass_no: int,
-    *,
-    poll_s: float,
-    backoff_after: int,
-    backoff_step_s: float,
-    max_poll_s: float,
-) -> float:
-    """Seconds to sleep after not-ready pass ``pass_no`` (1-based).
-
-    Base cadence for the first ``backoff_after`` consecutive not-ready passes,
-    then one backoff step per further pass, capped at ``max_poll_s`` — so a
-    forever-cold relay costs a daemon-thread wake a minute, not a busy tick.
-    """
-    if pass_no <= backoff_after:
-        return poll_s
-    return min(poll_s + (pass_no - backoff_after) * backoff_step_s, max_poll_s)
-
-
-def _browser_tools_registered() -> bool:
-    """CHEAP toolset-level readiness probe: browser_navigate is registered
-    AND its own availability gate passes.
-
-    The old per-pass probe built the entire catalog every pass
-    (get_tool_definitions: registry walk + dynamic schemas + sanitizer +
-    tool-search assembly) to ask this one yes/no question. This walks the
-    registry directly — registration is the maturity signal, and the routed
-    availability gate is the same check_fn the catalog build would consult,
-    so readiness means exactly what it meant before, minus the build. The
-    expensive full-catalog work now lives only in the readiness ACTION
-    (browser_gate.activate) and in the boot-time warm kit
-    (_warm_imports_and_catalog)."""
-    try:
-        import model_tools as _mt
-
-        # Not registered yet — the registry fills in late on cold boots.
-        if not _mt.get_toolset_for_tool("browser_navigate"):
-            return False
-        from tools.registry import registry as _registry
-
-        entry = _registry.get_entry("browser_navigate")
-        check = getattr(entry, "check_fn", None)
-        if check is None:
-            return entry is not None
-        return bool(check())
-    except Exception:
-        return False
-
-
-def _prewarm_pass_maintenance() -> None:
-    """Between-pass upkeep (not-ready passes only): drop any memoized cold
-    catalog so the next FULL build — a session's first request, or the
-    readiness ACTION — recomputes WARM once the registry matures. Deliberately
-    cheap: one dict clear, never a catalog build."""
-    try:
-        from model_tools import _clear_tool_defs_cache as _clr
-
-        _clr()
-    except Exception:
-        pass
-
-
-def _browser_prewarm_probe() -> bool:
-    """The per-pass probe the warm-up loop actually runs: the cheap
-    registered-check, plus the between-pass memo drop while not ready."""
-    ready = _browser_tools_registered()
-    if not ready:
-        _prewarm_pass_maintenance()
-    return ready
-
-
-def _prewarm_browser_loop(
-    probe: Callable[[], bool],
-    on_ready: Callable[[], None],
-    *,
-    sleep: Callable[[float], None] = time.sleep,
-    poll_s: float = _PREWARM_POLL_S,
-    backoff_after: int = _PREWARM_BACKOFF_AFTER,
-    backoff_step_s: float = _PREWARM_BACKOFF_STEP_S,
-    max_poll_s: float = _PREWARM_MAX_POLL_S,
-) -> None:
-    """Poll ``probe`` until readiness, then run ``on_ready`` EXACTLY once.
-
-    Unbounded (BUG-132 residual): the old ``range(60)`` loop silently expired
-    after ~15 minutes; this one never does. Polling backs off after
-    ``backoff_after`` consecutive not-ready passes (see
-    _prewarm_poll_delay); any readiness flip ends the loop — the action fires
-    and the backoff streak conceptually resets with the next warm-up.
-    Interval/backoff knobs are kwargs (constants are the defaults) so tests
-    can shrink them and count passes.
-    """
-    passes = 0
-    while True:
-        if probe():
-            on_ready()
-            return
-        passes += 1
-        sleep(
-            _prewarm_poll_delay(
-                passes,
-                poll_s=poll_s,
-                backoff_after=backoff_after,
-                backoff_step_s=backoff_step_s,
-                max_poll_s=max_poll_s,
-            )
-        )
+# ── Boot warm-up ───────────────────────────────────────────────────────────
+# The first session's first catalog build should not pay the registry walk
+# and schema build mid-request. One build at boot (below) warms the memo;
+# the registry only fills in at import, which has happened by then.
 
 
 def _warm_imports_and_catalog() -> None:
@@ -188,7 +66,7 @@ def _warm_imports_and_catalog() -> None:
     full tool-catalog build (BUG-132): the first session's first
     get_tool_definitions() then hits a warm memo instead of paying the
     registry walk + schema build mid-request. All best-effort — failures are
-    swallowed; the prewarm loop re-arms the catalog as the registry matures."""
+    swallowed."""
     for _mod in ("edge_tts", "PIL.Image", "aiohttp"):
         try:
             __import__(_mod)
@@ -248,207 +126,6 @@ def _load_or_mint_token() -> str:
 _ROOT_SHIM_PATH = "/{full_path:path}"
 # Marker attr set on the replacement endpoint so re-runs recognise their own work.
 _ROOT_SHIM_MARKER = "_moch_root_shim_neutralized"
-
-
-# ── BUG-121: capability notes riding prompt.submit ──────────────────────────
-#
-# The warming half shipped first (BUG-132): while the relay is armed but the
-# tool registry has not matured, a bracketed system note tells the model the
-# browser will continue automatically. BUG-121's gate-off half: with the relay
-# NOT armed (MOCH_BROWSER_RELAY unset / browser_navigate missing from the
-# catalog), nothing told the model the Moch Browser exists at all — it burned
-# terminal calls on /system/bin/am, then improvised with curl instead of
-# saying "open the Browser screen". Same channel, second note.
-
-_MOCH_WARMING_NOTE = (
-    "[SYSTEM: The in-app browser is still starting up (a minute or two after "
-    "the app launches). If the user is asking you to open or browse a web "
-    "page, tell them you will CONTINUE AUTOMATICALLY the moment the browser "
-    "is ready — they do NOT need to resend or do anything; you will pick the "
-    "task back up yourself shortly. Keep the reply to one short sentence. Do "
-    "NOT use terminal curl as a replacement for browsing.]"
-)
-
-_MOCH_GATE_OFF_NOTE = (
-    "[SYSTEM: The in-app Moch Browser exists on this phone but its tools are "
-    "not available right now — the browser relay is not running. Tell the "
-    "user to open the Browser screen in Moch once (drawer → Browser); the "
-    "browser tools activate the moment it opens and the browsing task can be "
-    "retried then. Do NOT use terminal curl as a replacement for browsing, "
-    "and do NOT conclude the capability does not exist. Keep the reply to "
-    "one short sentence.]"
-)
-
-
-def _moch_platform() -> bool:
-    """True when this process is the embedded Moch gateway (not desktop hermes)."""
-    return (
-        os.environ.get("MOCH_EMBEDDED", "").strip() == "1"
-        or os.environ.get("MOCH_FLEET", "").strip() == "1"
-    )
-
-
-def _moch_prompt_note(*, relay_armed: bool, moch_platform: bool, tools_ready: bool) -> Optional[str]:
-    """Which capability note (if any) rides a prompt.submit; ``None`` = none.
-
-    Warming: relay armed but the catalog has not matured → the auto-continue
-    note. Gate off (BUG-121): Moch platform and the browser tools are absent
-    from the catalog → the open-the-Browser-screen note. Tools present →
-    never a note (both windows are closed).
-    """
-    if not tools_ready and relay_armed:
-        return _MOCH_WARMING_NOTE
-    if not tools_ready and moch_platform:
-        return _MOCH_GATE_OFF_NOTE
-    return None
-
-
-# Bug 5: capability notes are MODEL-ONLY. ``_moch_note_dispatch`` stashes the
-# note here on the live session record instead of rewriting the submitted text;
-# ``_install_moch_model_note`` then appends it to hermes' ``_hud_surface_note``,
-# whose result ``_prepare_turn_input`` prepends to ``run_message`` — the model
-# input only. Nothing reaches the transcript, the session title or any client,
-# so no fake USER bubble is ever rendered or persisted.
-#
-# Entries are bound to the submitted TEXT and delivered only when the live
-# inflight turn's user text matches: a prompt that is steered/redirected or
-# rejected before starting a turn must never leak its note into an unrelated
-# later turn (including a HUD/voice turn or the synthetic auto-continue).
-_MOCH_MODEL_NOTE_KEY = "_moch_model_note"
-_MOCH_MODEL_NOTE_MAX = 4
-
-_BROWSER_WORDS = (
-    "browser",
-    "webpage",
-    "web page",
-    "website",
-    "google",
-    "search the web",
-)
-_BROWSER_PAGE_NOUN = re.compile(r"\b(?:site|page|url|link|tab)\b")
-_BROWSER_VERB = re.compile(r"\b(?:open|browse|navigate|visit|load|go to)\b")
-# A bare domain ("example.com", "open example.com", "browse example.com").
-# Deliberately requires a 2+ letter TLD so "e.g." / "U.S." do not match.
-_BARE_DOMAIN = re.compile(r"\b(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,24}\b")
-
-
-def _looks_like_browser_request(text: str) -> bool:
-    """True only when ``text`` plausibly asks for a browsing task.
-
-    Gates the warm-up auto-continue (Bug 5): a session whose only prompt was
-    "Hi" must never receive the synthetic "the browser is ready" turn. Kept
-    deliberately dumb and local — no registry probe, no session lookup.
-    """
-    if not isinstance(text, str):
-        return False
-    lowered = text.strip().lower()
-    if not lowered:
-        return False
-    if "http://" in lowered or "https://" in lowered or "www." in lowered:
-        return True
-    if _BARE_DOMAIN.search(lowered):
-        return True
-    if any(word in lowered for word in _BROWSER_WORDS):
-        return True
-    # "open the site/link/tab/page/url", "browse that page", "navigate to X" —
-    # a browsing verb within ~40 chars of a page noun.
-    for match in _BROWSER_VERB.finditer(lowered):
-        if _BROWSER_PAGE_NOUN.search(lowered, match.end(), match.end() + 40):
-            return True
-    return False
-
-
-def _stash_moch_model_note(session: Any, text: Any, note: Any) -> None:
-    """Bind ``note`` to the submitted ``text`` for the next matching turn.
-
-    The gateway starts the inflight turn with the SAME ``text``
-    (session_history._start_inflight_turn -> ``user``), so delivery can require
-    an exact text match instead of handing the note to whichever turn runs next.
-    Only plain-string prompts are eligible; a structured payload skips the note
-    rather than risking a wrong match.
-    """
-    if not isinstance(session, dict) or not isinstance(text, str) or not isinstance(note, str) or not note:
-        return
-    key = text.strip()
-    if not key:
-        return
-    entries = session.get(_MOCH_MODEL_NOTE_KEY)
-    if not isinstance(entries, list):
-        entries = []
-    entries.append({"text": key, "note": note})
-    session[_MOCH_MODEL_NOTE_KEY] = entries[-_MOCH_MODEL_NOTE_MAX:]
-
-
-def _take_moch_model_note(session: dict) -> str:
-    """Pop the note bound to THIS turn's user text ("" when none).
-
-    Model-only channel: the only caller is the wrapped ``_hud_surface_note``,
-    whose result ``_prepare_turn_input`` prepends to ``run_message`` — the text
-    reaches the model but never the transcript, title or UI. A non-matching
-    turn takes nothing, so a note whose prompt never started a turn stays
-    parked (and is eventually evicted by the bounded list), never misdelivered.
-    """
-    if not isinstance(session, dict):
-        return ""
-    entries = session.get(_MOCH_MODEL_NOTE_KEY)
-    if not isinstance(entries, list):
-        session.pop(_MOCH_MODEL_NOTE_KEY, None)
-        return ""
-    turn = session.get("inflight_turn")
-    user = turn.get("user") if isinstance(turn, dict) else ""
-    user = user.strip() if isinstance(user, str) else ""
-    if not user:
-        return ""
-    for index, entry in enumerate(entries):
-        if isinstance(entry, dict) and entry.get("text") == user:
-            del entries[index]
-            if not entries:
-                session.pop(_MOCH_MODEL_NOTE_KEY, None)
-            note = entry.get("note")
-            return note if isinstance(note, str) else ""
-    return ""
-
-
-def _install_moch_model_note(_tg_server: Any) -> bool:
-    """Wrap hermes' ``_hud_surface_note`` to carry Moch's per-turn note.
-
-    ``prompt_turn._prepare_turn_input`` calls ``_hud_surface_note(session)``
-    and prepends the result to ``run_message`` — the model input ONLY (see
-    the vendored ``_prepend_note`` contract). Appending the stashed
-    ``_MOCH_MODEL_NOTE_KEY`` note here therefore gives the model the warming /
-    gate-off guidance while the transcript and every client stay clean. Never
-    prepend the note to ``params["text"]``.
-
-    The note rides hermes' ``<system-reminder>`` control wrapper so the title
-    generator strips it and titles from the user's actual message instead of
-    "[SYSTEM: The in-…".
-
-    Idempotent. Returns True when this call installed the wrapper.
-    """
-    if getattr(_tg_server, "_moch_model_note_installed", False):
-        return False
-    original = getattr(_tg_server, "_hud_surface_note", None)
-    if not callable(original):
-        return False
-
-    def _hud_surface_note_with_moch(session: dict) -> str:
-        note = original(session)
-        if not isinstance(note, str):
-            note = ""
-        moch_note = _take_moch_model_note(session)
-        if not moch_note:
-            return note
-        # <system-reminder> is hermes' own control wrapper: the title machinery
-        # (agent/title_generator.py::strip_control_wrappers) strips it and titles
-        # from the user's real text that follows. A bare "[SYSTEM: …]" note is NOT
-        # in its machine prefixes and would still title the session
-        # ("[SYSTEM: The in-…"), so the wrapper is what keeps the title clean.
-        bare = f"<system-reminder>{moch_note}</system-reminder>"
-        return f"{note}\n\n{bare}" if note else bare
-
-    _tg_server._hud_surface_note = _hud_surface_note_with_moch
-    _tg_server._moch_model_note_installed = True
-    return True
 
 
 def _neutralize_root_token_handshake(application: Any) -> bool:
@@ -636,180 +313,22 @@ def _run_server(port: int) -> None:
         # gateway to tick the store). Verified: without it, jobs.json is
         # never touched and scheduled jobs never fire.
         os.environ.setdefault("HERMES_DESKTOP", "1")
-        # BUG-132 belt-and-braces: the native relay start (AgentBrowserHost)
-        # races this boot — if it landed after hermes_boot's arm check, the
-        # gateway would serve sessions an un-armed (browser-less) catalog for
-        # the whole process. Re-check the pid-gated relay.json one last time
-        # before the first request can arrive.
+        # The browser is the host's moch-browser MCP server. The host starts
+        # it before spawning this process and passes its URL in our
+        # environment; applying it HERE, before the first session can be
+        # built, means every chat — new or restored — sees the same browser
+        # tools and Hermes' own browser_* tools are never advertised next to
+        # them. No URL (the server could not start): Hermes has no browser.
         try:
-            from pathlib import Path as _Path
+            from moch import browser_gate as _bg
 
-            from moch.hermes_boot import _arm_browser_gate_from_relay_file
-
-            _arm_browser_gate_from_relay_file(_Path(os.environ["HERMES_HOME"]))
+            _bg.arm_from_env()
         except Exception:
-            pass
+            traceback.print_exc()
 
-        # BUG-132 (warm-up window): the first minutes after a cold boot resolve
-        # a MINIMAL kit (device-measured: 6 tools at T+60s vs 21 with all ten
-        # browser_* at T+5min, same build) — the tool registry matures late.
-        # Sessions built in the window snapshot the cold kit. Re-arm on a
-        # schedule: browser_gate.activate clears both caches AND walks the live
-        # sessions (refresh_agent_mcp_tools, append-only), so an early chat is
-        # healed in place and new chats compute the warm catalog.
-        def _warm_rearm() -> None:
-            try:
-                import json as _json
-                from pathlib import Path as _P
-
-                relay = _json.loads(
-                    (_P(os.environ["HERMES_HOME"]) / "browser" / "relay.json").read_text(encoding="utf-8")
-                )
-                expected_pid = int(os.environ.get("MOCH_HOST_PID") or os.getpid())
-                if int(relay.get("pid") or 0) == expected_pid and int(relay.get("port") or 0) > 0:
-                    from moch import browser_gate as _bg
-
-                    _bg.activate(int(relay["port"]), str(relay.get("token") or ""))
-            except Exception:
-                pass
-
-        _warm_waiters = set()
-
-        def _browser_tools_ready() -> bool:
-            """True when browser_navigate resolves in a FRESH catalog build.
-
-            The FULL (expensive) probe — kept for the per-request note
-            dispatch and the _browser_warming predicate. The warm-up loop
-            below must NOT use it: it now polls the cheap
-            _browser_tools_registered instead (BUG-132 residual)."""
-            try:
-                import model_tools
-
-                defs = model_tools.get_tool_definitions(None, None, quiet_mode=True) or []
-                return any(d.get("function", {}).get("name") == "browser_navigate" for d in defs)
-            except Exception:
-                return False
-
-        def _browser_warming() -> bool:
-            """Armed but not yet usable — the window the user must be told about.
-
-            (The prompt-riding decision now lives in the module-level
-            ``_moch_prompt_note`` so it is unit-testable; this predicate stays
-            for readers of the warm-up loop below.)"""
-            return os.environ.get("MOCH_BROWSER_RELAY", "") == "1" and not _browser_tools_ready()
-
-        def _prewarm_browser() -> None:
-            # BUG-132 residual: poll gently with the CHEAP probe (no
-            # full-catalog build per pass — the expensive full catalog runs
-            # exactly once below, on first readiness, and once in the boot
-            # import-prewarm), never silently expire (the old range(60) loop
-            # capped the window at ~15 minutes, which fresh installs
-            # outgrew), and back off while the registry is slow to mature.
-            import time as _time
-
-            def _action() -> None:
-                _warm_rearm()
-                print("[moch] browser toolset warm", flush=True)
-                # Auto-continue: every session that asked for a BROWSING task
-                # during the window gets ONE short continuation turn — the
-                # user's original request is already in the agent's context,
-                # so this is a single cheap prompt, submitted through the same
-                # queue the app uses (safe if a turn is still running).
-                # display_kind="hidden" keeps the synthetic note out of the
-                # visible chat (only "hidden" is honored by the contract); the
-                # text still reaches the model.
-                for _sid in list(_warm_waiters):
-                    _warm_waiters.discard(_sid)
-                    try:
-                        _note_upstream(
-                            {
-                                "jsonrpc": "2.0",
-                                "id": "moch-warm-" + _sid,
-                                "method": "prompt.submit",
-                                "params": {
-                                    "session_id": _sid,
-                                    "text": "[SYSTEM: The in-app browser is now ready. Carry out the user's earlier browser request now.]",
-                                    "display_kind": "hidden",
-                                },
-                            }
-                        )
-                    except Exception:
-                        pass
-
-            _prewarm_browser_loop(_browser_prewarm_probe, _action, sleep=_time.sleep)
-
-        def _import_prewarm() -> None:
-            _warm_imports_and_catalog()
-
-        threading.Thread(target=_import_prewarm, name="moch-import-prewarm", daemon=True).start()
-        _prewarm = threading.Thread(target=_prewarm_browser, name="moch-browser-prewarm", daemon=True)
-        _prewarm.start()
-
-        # While warming, MOCHI tells the MODEL — no silent curl fallback, no
-        # "Moch looks down". The note is model-only (stashed on the session and
-        # carried by _hud_surface_note into the turn's run_message): the user
-        # sees nothing, the transcript and title stay clean. Same channel for
-        # the BUG-121 gate-off half (Moch platform, browser tools absent).
-        def _moch_note_dispatch(req, transport=None):
-            try:
-                if isinstance(req, dict) and req.get("method") == "prompt.submit":
-                    params = req.get("params") or {}
-                    text = str(params.get("text") or "")
-                    # The catalog probe can force a fresh (memoized) build —
-                    # run it at most once per call, and only when a note is
-                    # even possible (desktop hermes never pays for this).
-                    relay_armed = os.environ.get("MOCH_BROWSER_RELAY", "") == "1"
-                    if text and not text.startswith("[") and (relay_armed or _moch_platform()):
-                        tools_ready = None
-
-                        def _tools_ready() -> bool:
-                            nonlocal tools_ready
-                            if tools_ready is None:
-                                tools_ready = _browser_tools_ready()
-                            return tools_ready
-
-                        note = _moch_prompt_note(
-                            relay_armed=relay_armed,
-                            moch_platform=_moch_platform(),
-                            tools_ready=_tools_ready(),
-                        )
-                        if note is not None:
-                            warming = note is _MOCH_WARMING_NOTE
-                            _sid = str(params.get("session_id") or "")
-                            # Bug 5: deliver the note on the MODEL-ONLY channel.
-                            # NEVER rewrite params["text"] — that persisted the
-                            # note as a user row, rendered a fake USER bubble,
-                            # became the session title and fired the
-                            # auto-continue for sessions that never asked for
-                            # the browser. Bind it to the submitted text;
-                            # _hud_surface_note carries it into
-                            # _prepare_turn_input's run_message only for the
-                            # matching turn.
-                            sessions = getattr(_tg_server, "_sessions", None) or {}
-                            session = sessions.get(_sid) if _sid else None
-                            if isinstance(session, dict):
-                                _stash_moch_model_note(session, params.get("text"), note)
-                            # Arm the auto-continue ONLY for a plausible
-                            # browsing task ("Hi" must never be resumed).
-                            if warming and _sid and _looks_like_browser_request(text):
-                                _warm_waiters.add(_sid)
-                            # NOTE (PR #139): the status.update emit here was
-                            # removed — the event payload is pydantic-validated
-                            # and the extra waiting_for/note fields raised
-                            # extra_forbidden on device (errors.log). Build the
-                            # RN wait indicator against a SCHEMA-VALID event
-                            # (or a dedicated one) — see the tracker.
-            except Exception:
-                pass
-            return _note_upstream(req, transport)
-
-        if not getattr(_tg_server, "_moch_note_installed", False):
-            # Capture BEFORE replacing (the fleet-gate pattern): calling
-            # _tg_server.dispatch from inside the wrapper would recurse into
-            # itself — the "Send failed / internal error" on-device.
-            _note_upstream = _tg_server.dispatch
-            _tg_server.dispatch = _moch_note_dispatch
-            _tg_server._moch_note_installed = True
+        # Import warm-up on a daemon thread: first-import cost at boot, not
+        # mid-request, plus one catalog build.
+        threading.Thread(target=_warm_imports_and_catalog, name="moch-import-prewarm", daemon=True).start()
 
         from hermes_cli.web_server import app as _web_app, start_server
 
@@ -818,7 +337,8 @@ def _run_server(port: int) -> None:
         _neutralize_root_token_handshake(_web_app)
 
         # Register token-gated control route so native BrowserRelayModule can
-        # activate/deactivate browser tools when running inside proot.
+        # tell the gateway the browser relay (and its MCP server) is up or
+        # stopped when running inside proot.
         try:
             from fastapi import Request as _FastRequest
             from fastapi.responses import JSONResponse as _FastJSONResponse
@@ -831,9 +351,11 @@ def _run_server(port: int) -> None:
                 body = await request.json()
                 from moch import browser_gate as _bg
                 if body.get("active"):
-                    res = _bg.activate(int(body.get("port") or 0), str(body.get("token") or ""))
+                    # mcp_url: the host's moch-browser server, started before
+                    # this notification. Without it (old host) nothing is applied.
+                    res = _bg.apply(body.get("mcp_url"))
                 else:
-                    res = _bg.deactivate(int(body.get("port") or 0), str(body.get("token") or ""))
+                    res = _bg.remove()
                 return _FastJSONResponse({"ok": True, "gate": res})
 
             _web_app.post("/moch/browser-gate")(_moch_browser_gate)

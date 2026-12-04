@@ -55,6 +55,10 @@ def _arm_browser(url: str | None) -> dict:
     sessions pick the tools up mid-process. Desktop NEVER sets
     ``MOCH_BROWSER_RELAY`` — that routes the tools into the Android WebView
     relay, which does not exist here.
+
+    The desktop keeps Hermes' OWN browser tools on purpose (a desktop Chromium
+    over plain CDP); the phone replaces them with the ``moch-browser`` MCP
+    server, which has no meaning without an Android WebView to drive.
     """
     url = (url or "").strip()
     with _BROWSER_LOCK:
@@ -69,7 +73,7 @@ def _arm_browser(url: str | None) -> dict:
         try:
             from moch import browser_gate
 
-            browser_gate._broadcast_catalog_change()
+            browser_gate.broadcast_catalog_change()
         except Exception:
             traceback.print_exc()
     return {"ok": True, "url": url or None}

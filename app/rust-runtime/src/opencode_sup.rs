@@ -59,7 +59,11 @@ fn start_browser_stack() -> Value {
             let seed = browser_mcp::seed_opencode_config(&url);
             let mut obj = started.as_object().cloned().unwrap_or_default();
             // The URL carries the server token: this object travels back to the
-            // app layer as status, so it stops here.
+            // app layer as status, so it stops here. `port` replaces it for the
+            // status readers that predate the URL (TS + Kotlin type it).
+            if let Some(port) = url.rsplit_once(':').and_then(|(_, rest)| rest.split('/').next()) {
+                obj.insert("port".to_string(), json!(port.parse::<u16>().unwrap_or(0)));
+            }
             obj.remove("url");
             obj.insert("seed".to_string(), seed);
             return json!({ "browser_mcp": Value::Object(obj) });

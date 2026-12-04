@@ -170,9 +170,21 @@ pub fn start_in(home: &Path, host_pid: u32) -> Value {
     json!({"ok": true, "url": url, "started": true})
 }
 
+/// A string-typed argument. Clients do not all coerce the way the schema
+/// asks (Hermes passes a JSON number through untouched), so a number or bool
+/// is read as its text rather than silently becoming "missing".
+fn arg_str(args: &Value, key: &str) -> String {
+    match args.get(key) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        _ => String::new(),
+    }
+}
+
 fn make_server() -> McpServer {
     let dispatch: Dispatch = std::sync::Arc::new(|name, args| {
-        let s = |key: &str| args.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let s = |key: &str| arg_str(args, key);
         let b = |key: &str| args.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
         let out: R<ToolResult> = match name {
             "browser_navigate" => tool_navigate(&s("url")),
@@ -2016,6 +2028,25 @@ mod tests {
         assert!(switched.starts_with(&format!("Switched to tab {}", ids[0])), "{switched}");
         let closed = ok("browser_tab_close", json!({"index": 1}));
         assert!(closed.starts_with(&format!("Closed tab {}", ids[1])) && closed.contains("1 remain"), "{closed}");
+
+        // ── The other side of the wire: Hermes' real MCP client ────────────
+        // With MOCH_TEST_PYTHON pointing at a python that has Hermes'
+        // dependencies (requirements-guest.txt, the mcp SDK included), the
+        // Python integration test drives this same server through Hermes'
+        // own discovery, registry, catalog and dispatch.
+        if let Ok(python) = std::env::var("MOCH_TEST_PYTHON") {
+            let out = Command::new(&python)
+                .args(["-m", "unittest", "discover", "-s", "tests", "-p", "test_hermes_mcp_integration.py", "-v"])
+                .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("python-runtime"))
+                .env("MOCH_BROWSER_MCP_URL", &endpoint)
+                .env("MOCH_TEST_SITE_URL", &base)
+                .env_remove("BROWSER_CDP_URL")
+                .output()
+                .expect("run the Hermes MCP integration test");
+            let report = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(out.status.success(), "Hermes MCP integration test failed:\n{report}");
+            eprintln!("hermes-mcp-integration:\n{report}");
+        }
         let _ = fs::remove_dir_all(&profile);
     }
 }

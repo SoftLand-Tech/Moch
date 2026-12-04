@@ -547,18 +547,22 @@ async function typeOpencodeLaunchHidden(password: string): Promise<boolean> {
   }
 }
 
+/** The native ensure's browser-MCP report (HermesBridgeModule.kt): the host
+ * runtime's moch-browser server port and whether opencode.json was seeded. */
+type BrowserMcpStatus = { ok?: boolean; port?: number; error?: string }
+
 async function ensureServerOnce(): Promise<{ ok: boolean; error?: string }> {
-  /** BUG-148: the python ensure path now also starts the host-side browser
-   * MCP adapter and seeds the guest's opencode.json (mcp → moch-browser).
-   * The port comes back here only for the LOG — the guest already has the
-   * config; TS never handles the relay token. */
-  const logBrowserMcp = (r?: { browser_mcp?: { ok?: boolean; port?: number; error?: string } } | null) => {
+  /** The ensure path also starts the host runtime's moch-browser MCP server
+   * and seeds the guest's opencode.json (mcp → moch-browser). Only the port
+   * comes back here, for the LOG — the guest already has the config, and TS
+   * never sees the server's token. */
+  const logBrowserMcp = (r?: { browser_mcp?: BrowserMcpStatus } | null) => {
     const m = r?.browser_mcp
     if (m?.port) {
       log('info', 'opencode',
         m.ok === false
-          ? `browser MCP adapter unavailable (${m.error ?? 'unknown reason'})`
-          : `browser MCP adapter on 127.0.0.1:${m.port}`)
+          ? `browser MCP server on 127.0.0.1:${m.port}, but seeding opencode.json failed (${m.error ?? 'unknown reason'})`
+          : `browser MCP server on 127.0.0.1:${m.port}`)
     }
   }
   try {
@@ -591,7 +595,7 @@ async function ensureServerOnce(): Promise<{ ok: boolean; error?: string }> {
     const pythonLaunches = !alive && !hasPty
     const r = hasNativeOpencodeEnsure()
       ? await opencodeEnsureNative(password, pythonLaunches)
-      : await rpc<{ ok?: boolean; error?: string; browser_mcp?: { ok?: boolean; port?: number; error?: string } }>(
+      : await rpc<{ ok?: boolean; error?: string; browser_mcp?: BrowserMcpStatus }>(
           'moch.opencode.ensure', { password, launch: pythonLaunches }, 90_000)
     logBrowserMcp(r)
     if (!r?.ok && launchTyped) log('warn', 'opencode', 'typed launch did not come up in time — retry later')
