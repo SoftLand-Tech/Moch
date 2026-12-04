@@ -302,10 +302,15 @@ function buildInstallScript(
   npmItems: PackageItem[],
   sysPkgs: string | null,
 ): string {
-  const updateCmd = pm === 'apk' ? 'apk update -qq' : 'apt-get update -qq'
+  // --wait: apk's database lock is non-blocking by default, and two apk
+  // writers can overlap here — the Hermes venv setup (hermes_sup.rs) apk-adds
+  // while this runner may still be live (the user can advance to the thinker
+  // step mid-install; the watcher keeps the runner alive until it exits).
+  // Both sides wait for the lock instead of failing the stage.
+  const updateCmd = pm === 'apk' ? 'apk --wait 600 update -qq' : 'apt-get update -qq'
   const addCmd =
     pm === 'apk'
-      ? 'apk add --no-cache $sys_pkgs'
+      ? 'apk --wait 1800 add --no-cache $sys_pkgs'
       : 'apt-get install -y -qq --no-install-recommends $sys_pkgs'
   const lines: string[] = [
     '#!/bin/sh',

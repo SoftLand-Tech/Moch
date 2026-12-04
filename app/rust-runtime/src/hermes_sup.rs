@@ -137,7 +137,7 @@ pub fn ensure_hermes_guest_installed() -> Result<(), String> {
     let setup_cmd = r#"set -e
 if command -v apk >/dev/null 2>&1; then
   if ! command -v python3 >/dev/null 2>&1 || ! command -v pip3 >/dev/null 2>&1 || ! python3 -m virtualenv --version >/dev/null 2>&1; then
-    apk add --no-cache python3 py3-pip py3-virtualenv ca-certificates
+    apk --wait 1800 add --no-cache python3 py3-pip py3-virtualenv ca-certificates
   fi
   VENV="python3 -m virtualenv"
 else

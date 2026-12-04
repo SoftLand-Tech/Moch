@@ -1,6 +1,8 @@
 /**
  * Regression tests for OpenCode auto-install (`ensureOpencodeInstalled`,
- * `ocEnsureServer`, `ocModelsOneShot`, and `runOneShotTurn`).
+ * `ocEnsureServer`, `ocModelsOneShot`, and `runOneShotTurn`) — plus pins for
+ * the Alpine/glibc download variant per guest distro and the apk package
+ * catalogue mapping for the default selection.
  *
  * Run: cd app && npx tsx scripts/test-opencode-auto-install.ts
  */
@@ -37,6 +39,10 @@ interface GuestState {
   bootstrapCalls: number
   downloadCalls: number
   downloadShouldFail: boolean
+  /** PRETTY_NAME the mocked linuxStatus reports (the runtime never returns ids). */
+  distroName: string
+  /** URL the last createDownloadTask was called with (variant pinning). */
+  lastDownloadUrl: string
   downloadGate: Promise<void> | null
   downloadGateResolve: (() => void) | null
   bootstrapGate: Promise<void> | null
@@ -57,6 +63,8 @@ const state: GuestState = {
   bootstrapCalls: 0,
   downloadCalls: 0,
   downloadShouldFail: false,
+  distroName: 'Ubuntu 24.04.4 LTS',
+  lastDownloadUrl: '',
   downloadGate: null,
   downloadGateResolve: null,
   bootstrapGate: null,
@@ -77,6 +85,8 @@ function resetState(overrides?: Partial<GuestState>) {
   state.bootstrapCalls = 0
   state.downloadCalls = 0
   state.downloadShouldFail = false
+  state.distroName = 'Ubuntu 24.04.4 LTS'
+  state.lastDownloadUrl = ''
   state.downloadGate = null
   state.downloadGateResolve = null
   state.bootstrapGate = null
@@ -113,10 +123,11 @@ class MockFile {
     state.tarballExists = false
   }
   static createDownloadTask(
-    _url: string,
+    url: string,
     dest: MockFile,
     opts?: { onProgress?: (p: { bytesWritten: number; totalBytes: number }) => void },
   ) {
+    state.lastDownloadUrl = url
     return {
       async downloadAsync() {
         state.downloadCalls++
@@ -146,7 +157,9 @@ Module._load = function patchedLoad(request: string, parent: unknown, isMain: bo
           linuxStatus: async () => ({
             bootstrapped: state.bootstrapped,
             sizeMb: state.bootstrapped ? 120 : 0,
-            distro: 'ubuntu-24.04',
+            // The runtime reports the PRETTY_NAME from /etc/os-release, never
+            // a bootstrap id — keep the mock honest about that shape.
+            distro: state.distroName,
           }),
           linuxBootstrap: async (_distro: string) => {
             state.bootstrapCalls++
@@ -331,6 +344,38 @@ async function main() {
   const ocClient = await import('../src/lib/opencodeClient')
   const ocChat = await import('../src/lib/opencodeChat')
   const gateway = await import('../src/lib/gateway')
+  const packages = await import('../src/lib/linuxPackages')
+
+  // ── 0. Pin the apk catalogue mapping for the default selection ───────────
+  // The wizard's default selection must resolve to the Alpine spellings
+  // (build-base, py3-virtualenv, …), never the apt ones — Alpine is the
+  // default guest and has no apt. Pure-function pins, same spirit as
+  // test-install-watcher.ts pinning the watcher shell.
+  {
+    const defaults = packages.defaultsPackageIds()
+    const apk = packages.apkCommand(defaults) ?? ''
+    const apt = packages.aptCommand(defaults) ?? ''
+    check(
+      'defaultsPackageIds is non-empty',
+      defaults.length > 0,
+      JSON.stringify(defaults),
+    )
+    check(
+      'apkCommand(defaults) uses the Alpine spellings (build-base, py3-virtualenv, sqlite)',
+      apk.includes('build-base') && apk.includes('py3-virtualenv') && apk.includes('sqlite'),
+      apk,
+    )
+    check(
+      'apkCommand(defaults) never leaks apt-only spellings (build-essential, python3-venv)',
+      !/\bbuild-essential\b/.test(apk) && !/\bpython3-venv\b/.test(apk),
+      apk,
+    )
+    check(
+      'aptCommand(defaults) still uses the apt spellings (build-essential, python3-venv)',
+      apt.includes('build-essential') && apt.includes('python3-venv'),
+      apt,
+    )
+  }
 
   // ── 1. Already installed -> succeeds immediately without download ────────
   resetState({ bootstrapped: true, rootfsExists: true, tmpExists: true, opencodeInstalled: true })
@@ -362,6 +407,32 @@ async function main() {
         events[0]?.[0] === 'downloading' &&
         events.some(([s, pct]) => s === 'downloading' && pct === 99),
       `r=${JSON.stringify(r)} downloads=${state.downloadCalls} events=${JSON.stringify(events)}`,
+    )
+    check(
+      'Ubuntu guest (PRETTY_NAME) picks the glibc OpenCode build',
+      state.lastDownloadUrl === 'https://opencode.ai/update/api/latest/cli/opencode/opencode-linux-arm64.tar.gz',
+      state.lastDownloadUrl,
+    )
+  }
+
+  // ── 2b. Alpine guest (PRETTY_NAME) -> musl build ─────────────────────────
+  resetState({
+    bootstrapped: true,
+    rootfsExists: true,
+    tmpExists: true,
+    opencodeInstalled: false,
+    distroName: 'Alpine Linux v3.22',
+  })
+  {
+    const r = await thinker.ensureOpencodeInstalled({})
+    check(
+      'Alpine guest (PRETTY_NAME) picks the musl OpenCode build and installs it',
+      r.ok &&
+        state.downloadCalls === 1 &&
+        state.opencodeInstalled &&
+        state.lastDownloadUrl ===
+          'https://opencode.ai/update/api/latest/cli/opencode/opencode-linux-arm64-musl.tar.gz',
+      `r=${JSON.stringify(r)} url=${state.lastDownloadUrl}`,
     )
   }
 

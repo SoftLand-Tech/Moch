@@ -56,7 +56,7 @@ import {
   linuxBootstrap,
   type LinuxGuestStatus,
 } from '../../src/lib/mochiRuntime'
-import { DEFAULT_DISTRO } from '../../src/lib/linuxDistro'
+import { DEFAULT_DISTRO, distroIdFromName } from '../../src/lib/linuxDistro'
 import {
   thinkerAtom,
   ocOneShotAtom,
@@ -113,14 +113,15 @@ function useLinuxGuest() {
     if (busy) return
     setBusy(true)
     try {
-      // "Reinstall" must keep the guest the user already has: pin the
-      // bootstrap to the installed distro (linuxStatus reports it) and reach
-      // for DEFAULT_DISTRO only when nothing is bootstrapped yet — otherwise
-      // a DEFAULT_DISTRO change would silently wipe an installed guest.
-      const r = await linuxBootstrap((st?.bootstrapped && st.distro) || DEFAULT_DISTRO)
+      // "Reinstall" must keep the guest the user already has: map the status
+      // distro (a PRETTY_NAME, not an id) back to its DistroId and pin the
+      // bootstrap to it. DEFAULT_DISTRO is only for a fresh install — passing
+      // it for an existing guest would let a DEFAULT_DISTRO change silently
+      // wipe that guest.
+      const r = await linuxBootstrap((st?.bootstrapped && distroIdFromName(st.distro)) || DEFAULT_DISTRO)
       if (!r || r.ok === false) {
         showAlert(
-          tr('linux.install.failed', { why: r?.steps || tr('settings.linux.noResult') }),
+          tr('linux.install.failed', { why: r?.error || r?.steps || tr('settings.linux.noResult') }),
           undefined,
           [{ text: tr('chrome.alert.ok') }],
         )

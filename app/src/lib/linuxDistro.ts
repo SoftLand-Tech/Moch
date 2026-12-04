@@ -22,3 +22,17 @@ export const DEFAULT_DISTRO: DistroId = 'alpine'
 export function distroIsAlpine(distro: string | null | undefined): boolean {
   return /alpine/i.test(distro ?? '')
 }
+
+/**
+ * Map a linuxStatus distro — the PRETTY_NAME from the guest's /etc/os-release
+ * ("Alpine Linux v3.22", "Ubuntu 24.04.4 LTS") — back to a bootstrap DistroId.
+ * status().distro is a display name, never an id: feeding it straight into
+ * linuxBootstrap would try to install a distro called "Alpine Linux v3.22"
+ * and fail. A bootstrapped guest is always one of the three installable
+ * distros, so anything that is neither Alpine nor Debian is Ubuntu.
+ */
+export function distroIdFromName(distro: string | null | undefined): DistroId {
+  if (distroIsAlpine(distro)) return 'alpine'
+  if (/debian/i.test(distro ?? '')) return 'debian-12'
+  return 'ubuntu-24.04'
+}

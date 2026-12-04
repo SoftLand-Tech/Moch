@@ -18,7 +18,7 @@ The primary visitor is a general local-AI user who wants a useful AI agent on th
 
 ## Product Purpose
 
-Moch is an open-source Android AI workspace with an on-device agent control plane. Hermes runs embedded by default; OpenCode can run inside the optional Moch Linux Ubuntu guest. The product brings chat, projects, tools, a terminal and browser control together on the phone.
+Moch is an open-source Android AI workspace with an on-device agent control plane. Hermes runs embedded by default; OpenCode runs inside the bundled Moch Linux guest — Alpine 3.22 by default (installs offline), with Ubuntu 24.04 and Debian 12 as optional downloads. The product brings chat, projects, tools, a terminal and browser control together on the phone.
 
 Website success means a first-time visitor understands that the agent runs on their phone, understands that they choose the thinker and model provider, trusts the privacy/network explanation, and downloads the current CI beta or follows the real on-device setup flow.
 
@@ -35,7 +35,7 @@ Moch integrates OpenCode as a selectable thinker. It is not the official OpenCod
 - Current development build: **1.0.53-beta.12, versionCode 67**.
 - Stable GitHub release: **v1.0.0**, a legacy linked/relay-only build. It does not contain the embedded runtime or OpenCode and must never be presented as the current local-first experience.
 - First-run flow: **Environment → Thinker → Providers → About you**.
-- Ubuntu 24.04 is the default guest selection; users can skip Linux, but OpenCode requires the guest.
+- Alpine 3.22 is the default guest selection and ships bundled in the APK (installs offline); Ubuntu 24.04 and Debian 12 install by download. OpenCode runs inside whichever guest is installed.
 - OpenCode is downloaded from `opencode.ai` into Moch Linux on first selection, then runs on-device in server mode or a reduced one-shot fallback.
 - Hermes remains the default thinker and the broader feature surface. OpenCode keeps Chat, Projects/OpenCode sessions, Terminal, Browser and Settings; Hermes-specific Fleet, Crew, Automations, Skills, Connectors and Inbox are hidden in OpenCode mode.
 - Expo Go is not equivalent to the current CI beta APK because the native embedded-runtime bridge is unavailable there.

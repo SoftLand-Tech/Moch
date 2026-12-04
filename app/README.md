@@ -4,7 +4,7 @@
 
 **Website:** <https://moch.softland.tech>
 
-Moch is an open-source Android AI workspace built with Expo 57 and React Native. Hermes runs embedded by default; OpenCode can run inside the optional Moch Linux Ubuntu guest. The standard current CI path needs no Moch account, Moch relay or remote gateway.
+Moch is an open-source Android AI workspace built with Expo 57 and React Native. Hermes runs embedded by default; OpenCode runs inside the bundled Moch Linux guest — Alpine 3.22 by default (installs offline), with Ubuntu 24.04 and Debian 12 as optional downloads. The standard current CI path needs no Moch account, Moch relay or remote gateway.
 
 The current development build is **1.0.53-beta.12, versionCode 67**. Stable **v1.0.0** is a legacy linked/relay-only build without the embedded runtime or OpenCode.
 
@@ -13,7 +13,7 @@ The canonical product contract is in [`PRODUCT.md`](../PRODUCT.md). For the firs
 ## How the current app runs
 
 - **Embedded Hermes is the default.** Moch starts a Hermes control plane and loopback gateway on the phone. The app includes the embedded Python runtime and vendored Hermes tree; it is not only a client for a machine elsewhere.
-- **OpenCode is optional.** Moch downloads OpenCode from [opencode.ai](https://opencode.ai) into Moch Linux on first selection, then runs it in the Ubuntu/proot guest. OpenCode is not the default thinker and Moch is not the official OpenCode app.
+- **OpenCode is optional.** Moch downloads OpenCode from [opencode.ai](https://opencode.ai) into Moch Linux on first selection, then runs it in the Linux/proot guest. OpenCode is not the default thinker and Moch is not the official OpenCode app.
 - **You choose the model provider.** Connect a hosted provider or a compatible local model endpoint. Provider accounts, keys and charges are separate from Moch.
 - **Stable v1.0.0 keeps the legacy linked flow.** The stable-era QR and WebSocket gateway instructions are documented below for existing v1.0.0 users; current CI builds use the on-device path.
 
@@ -25,7 +25,7 @@ OpenCode's free hosted models need no key or account, but they are hosted rather
 
 ## First run
 
-1. **Environment:** install Ubuntu 24.04, the default Moch Linux guest, or skip it. OpenCode requires the guest; Hermes can run without it.
+1. **Environment:** Alpine 3.22 is the default Moch Linux guest and installs offline from the APK — no downloads. Ubuntu 24.04 and Debian 12 install by download. Both thinkers (Moch and OpenCode) run inside the guest.
 2. **Thinker:** choose **Moch (Hermes)**, the default, or **OpenCode**, the optional coding-agent thinker.
 3. **Providers:** configure Hermes or OpenCode with a hosted provider or local model.
 4. **About you:** finish the profile, notification and battery-permission steps.
