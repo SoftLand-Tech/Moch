@@ -6,7 +6,6 @@ import { Icon } from '../../src/components/Icon'
 import {
   Card,
   Elev,
-  GhostBtn,
   Kicker,
   PrimaryBtn,
   ScreenScroll,
@@ -25,13 +24,16 @@ import {
   type PackageResult,
 } from '../../src/lib/linuxPackages'
 import { linuxBootstrap, linuxStatus, type LinuxGuestStatus } from '../../src/lib/mochiRuntime'
+import { DEFAULT_DISTRO, type DistroId } from '../../src/lib/linuxDistro'
 
 /**
  * Onboarding step 1 — the environment (mockup 16).
  *
- * The Linux guest is optional but it is the only place OpenCode (and real
- * package work) can run. When the user installs it, this screen offers a
- * categorised picker so "npm/php/etc" is one tap, not an apt incantation.
+ * The Linux guest is required (both thinkers run inside it) and Alpine is the
+ * default: its whole tree ships inside the APK, so picking it installs with
+ * ZERO downloads. Ubuntu/Debian download at bootstrap as before. The screen
+ * offers a categorised package picker so "npm/php/etc" is one tap, not a
+ * package-manager incantation — apk on Alpine, apt elsewhere, same tiles.
  * Nothing here is fatal: a failed package is reported per-item and the user
  * can continue.
  */
@@ -104,7 +106,7 @@ export default function Environment() {
   const s = useStyles(makeS)
   const t = useT()
   const dir = useDir()
-  const [distro, setDistro] = useState<'ubuntu-24.04' | 'debian-12' | 'none'>('ubuntu-24.04')
+  const [distro, setDistro] = useState<DistroId>(DEFAULT_DISTRO)
   const [installed, setInstalled] = useState<LinuxGuestStatus | null>(null)
   const [installing, setInstalling] = useState(false)
   const [installingPackages, setInstallingPackages] = useState(false)
@@ -191,7 +193,7 @@ export default function Environment() {
     setResults({})
     setStage({ kind: 'download' })
     try {
-      const r = await linuxBootstrap(distro === 'none' ? 'skip' : distro)
+      const r = await linuxBootstrap(distro)
       if (!r || r.ok === false) {
         const detail = r?.error || (r?.steps && r.steps !== '[]' ? r.steps : '')
         setError(detail ? `${t('setup.env.installFailed')}\n${detail}` : t('setup.env.installFailed'))
@@ -200,7 +202,7 @@ export default function Environment() {
       const st = await linuxStatus().catch(() => null)
       setInstalled(st)
       let allOk = true
-      if (distro !== 'none' && selected.length) {
+      if (selected.length) {
         const res = await installSelected()
         allOk = res.length > 0 && res.every((item) => item.ok)
       }
@@ -225,14 +227,12 @@ export default function Environment() {
     if (guestReady && selected.length) {
       const res = await installSelected()
       if (!res.length || res.some((item) => !item.ok)) return
-    } else if (distro !== 'none' && !guestReady) {
+    } else if (!guestReady) {
       await runInstall()
       return
     }
     router.push('/onboarding/thinker')
   }
-
-  const skip = () => { if (!busy) router.push('/onboarding/thinker') }
 
   const failures = Object.values(results).filter((r) => r.id !== 'apt' && !r.ok)
 
@@ -245,6 +245,7 @@ export default function Environment() {
 
   /** Localized distro name for a guest status id (fallback: raw id). */
   const distroName = (id?: string | null): string => {
+    if (id === 'alpine') return t('setup.env.alpine.short')
     if (id === 'debian-12') return t('setup.env.debian.short')
     if (id === 'ubuntu-24.04') return t('setup.env.ubuntu.short')
     return id || t('setup.env.linuxFallback')
@@ -264,21 +265,20 @@ export default function Environment() {
     }
   }
 
+  // Alpine first: it is the default (bundled in the APK, installs offline).
   const distros = [
+    { id: 'alpine' as const, label: t('setup.env.alpine.short') },
     { id: 'ubuntu-24.04' as const, label: t('setup.env.ubuntu.short') },
     { id: 'debian-12' as const, label: t('setup.env.debian.short') },
-    { id: 'none' as const, label: t('setup.env.none.short') },
   ]
 
   const primaryLabel = busy
     ? t('setup.env.btn.installing')
-    : distro === 'none'
-      ? t('setup.env.btn.skipLinux')
-      : guestReady
-        ? selected.length
-          ? t('setup.env.btn.installSelected')
-          : t('common.continue')
-        : t('setup.env.btn.installContinue')
+    : guestReady
+      ? selected.length
+        ? t('setup.env.btn.installSelected')
+        : t('common.continue')
+      : t('setup.env.btn.installContinue')
 
   return (
     <SafeAreaView style={s.safe} edges={['top', 'bottom']}>
@@ -331,93 +331,89 @@ export default function Environment() {
           })}
         </View>
 
-        {distro !== 'none' ? (
-          <>
-            <Kicker>{t('setup.env.packages.kicker')}</Kicker>
-            <Card style={s.pkgsCard}>
-              {PACKAGE_CATEGORIES.map((cat, idx) => {
-                const open = !!expanded[cat.id]
-                const catName = CATEGORY_KEY[cat.id] ? t(CATEGORY_KEY[cat.id]) : cat.name
-                const catSelected = cat.items.filter((i) => selected.includes(i.id)).length
-                const catFailures = cat.items.filter((i) => {
-                  const r = results[i.id]
-                  return r && !r.ok
-                })
-                return (
-                  <View key={cat.id} style={[s.cat, idx > 0 && s.catDivided]}>
-                    <Pressable
-                      style={[s.catHead, { flexDirection: dir.row }]}
-                      onPress={() => setExpanded((cur) => ({ ...cur, [cat.id]: !open }))}
-                      accessibilityRole="button"
-                      accessibilityLabel={t(open ? 'setup.env.collapse' : 'setup.env.expand', { name: catName })}
-                    >
-                      <Txt size={11.5} weight="700" color={C.textDim} style={s.flex}>{catName}</Txt>
-                      <Txt size={10.5} weight="700" color={C.textFaint} mono>
-                        {catSelected}/{cat.items.length}
-                      </Txt>
-                      <Icon name={open ? 'chevron-up' : 'chevron-down'} size={14} color={C.textFaint} />
-                    </Pressable>
-                    {open ? (
-                      <View style={[s.chips, { flexDirection: dir.row }]}>
-                        {cat.items.map((item) => {
-                          const itemName = PACKAGE_KEY[item.id] ? t(PACKAGE_KEY[item.id]) : item.name
-                          const on = selected.includes(item.id)
-                          const res = results[item.id]
-                          const failed = !!res && !res.ok
-                          const missing = !!item.requires && !selected.includes(item.requires)
-                          const mark = failed ? '✕ ' : res?.ok || on ? '✓ ' : '+ '
-                          const ink = failed
-                            ? C.red
-                            : res?.ok
-                              ? C.greenSoft
-                              : on
-                                ? C.accent
-                                : missing
-                                  ? C.amber
-                                  : C.textDim
-                          const border = failed
-                            ? C.red
-                            : on
-                              ? C.accent
-                              : missing
-                                ? C.amber
-                                : C.border
-                          const bg = failed ? C.redSoft : on ? C.accentSoft : C.bgElev
-                          const label = [
-                            itemName,
-                            missing ? t('setup.env.needs', { pkg: pkgName(item.requires as string) }) : '',
-                            res ? (res.ok ? t('setup.env.installed') : t('setup.env.failed')) : '',
-                          ].filter(Boolean).join('. ')
-                          return (
-                            <Pressable
-                              key={item.id}
-                              onPress={() => toggle(item.id)}
-                              style={({ pressed }) => [s.chip, { backgroundColor: bg, borderColor: border }, pressed && s.pressed]}
-                              accessibilityRole="checkbox"
-                              accessibilityState={{ checked: on }}
-                              accessibilityLabel={label}
-                            >
-                              <Txt size={11.5} weight="700" mono color={ink}>
-                                {mark + itemName}
-                              </Txt>
-                            </Pressable>
-                          )
-                        })}
-                      </View>
-                    ) : null}
-                    {open && catFailures.length
-                      ? catFailures.map((item) => (
-                          <Txt key={item.id} size={10.5} color={C.red} style={s.failDetail} numberOfLines={2}>
-                            {pkgName(item.id)}: {results[item.id]?.detail || t('setup.env.failed')}
+        <Kicker>{t('setup.env.packages.kicker')}</Kicker>
+        <Card style={s.pkgsCard}>
+          {PACKAGE_CATEGORIES.map((cat, idx) => {
+            const open = !!expanded[cat.id]
+            const catName = CATEGORY_KEY[cat.id] ? t(CATEGORY_KEY[cat.id]) : cat.name
+            const catSelected = cat.items.filter((i) => selected.includes(i.id)).length
+            const catFailures = cat.items.filter((i) => {
+              const r = results[i.id]
+              return r && !r.ok
+            })
+            return (
+              <View key={cat.id} style={[s.cat, idx > 0 && s.catDivided]}>
+                <Pressable
+                  style={[s.catHead, { flexDirection: dir.row }]}
+                  onPress={() => setExpanded((cur) => ({ ...cur, [cat.id]: !open }))}
+                  accessibilityRole="button"
+                  accessibilityLabel={t(open ? 'setup.env.collapse' : 'setup.env.expand', { name: catName })}
+                >
+                  <Txt size={11.5} weight="700" color={C.textDim} style={s.flex}>{catName}</Txt>
+                  <Txt size={10.5} weight="700" color={C.textFaint} mono>
+                    {catSelected}/{cat.items.length}
+                  </Txt>
+                  <Icon name={open ? 'chevron-up' : 'chevron-down'} size={14} color={C.textFaint} />
+                </Pressable>
+                {open ? (
+                  <View style={[s.chips, { flexDirection: dir.row }]}>
+                    {cat.items.map((item) => {
+                      const itemName = PACKAGE_KEY[item.id] ? t(PACKAGE_KEY[item.id]) : item.name
+                      const on = selected.includes(item.id)
+                      const res = results[item.id]
+                      const failed = !!res && !res.ok
+                      const missing = !!item.requires && !selected.includes(item.requires)
+                      const mark = failed ? '✕ ' : res?.ok || on ? '✓ ' : '+ '
+                      const ink = failed
+                        ? C.red
+                        : res?.ok
+                          ? C.greenSoft
+                          : on
+                            ? C.accent
+                            : missing
+                              ? C.amber
+                              : C.textDim
+                      const border = failed
+                        ? C.red
+                        : on
+                          ? C.accent
+                          : missing
+                            ? C.amber
+                            : C.border
+                      const bg = failed ? C.redSoft : on ? C.accentSoft : C.bgElev
+                      const label = [
+                        itemName,
+                        missing ? t('setup.env.needs', { pkg: pkgName(item.requires as string) }) : '',
+                        res ? (res.ok ? t('setup.env.installed') : t('setup.env.failed')) : '',
+                      ].filter(Boolean).join('. ')
+                      return (
+                        <Pressable
+                          key={item.id}
+                          onPress={() => toggle(item.id)}
+                          style={({ pressed }) => [s.chip, { backgroundColor: bg, borderColor: border }, pressed && s.pressed]}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: on }}
+                          accessibilityLabel={label}
+                        >
+                          <Txt size={11.5} weight="700" mono color={ink}>
+                            {mark + itemName}
                           </Txt>
-                        ))
-                      : null}
+                        </Pressable>
+                      )
+                    })}
                   </View>
-                )
-              })}
-            </Card>
-          </>
-        ) : null}
+                ) : null}
+                {open && catFailures.length
+                  ? catFailures.map((item) => (
+                      <Txt key={item.id} size={10.5} color={C.red} style={s.failDetail} numberOfLines={2}>
+                        {pkgName(item.id)}: {results[item.id]?.detail || t('setup.env.failed')}
+                      </Txt>
+                    ))
+                  : null}
+              </View>
+            )
+          })}
+        </Card>
 
         {stage ? (
           <Elev style={s.progress}>
@@ -480,16 +476,6 @@ export default function Environment() {
         ) : null}
 
         <View style={[s.actions, { flexDirection: dir.row }]}>
-          <GhostBtn
-            onPress={skip}
-            disabled={busy}
-            style={s.skipBtn}
-            accessibilityLabel={t('setup.env.skipA11y')}
-          >
-            <Txt size={12.5} weight="600" color={busy ? C.textFaint : C.text} center numberOfLines={2}>
-              {busy ? t('setup.env.skip.busy') : t('common.skip')}
-            </Txt>
-          </GhostBtn>
           <PrimaryBtn
             onPress={() => void next()}
             disabled={busy}
@@ -558,6 +544,5 @@ const makeS = () => StyleSheet.create({
   logBox: { maxHeight: 220, marginTop: 8, backgroundColor: C.bgCard, borderRadius: 12, borderWidth: 1, borderColor: C.borderSoft, padding: 10 },
   logText: { lineHeight: 15 },
   actions: { alignItems: 'stretch', gap: 8, marginTop: 8 },
-  skipBtn: { flex: 1 },
-  installBtn: { flex: 2 },
+  installBtn: { flex: 1 },
 })

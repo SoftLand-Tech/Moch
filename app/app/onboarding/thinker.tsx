@@ -20,6 +20,7 @@ import {
   type Thinker,
 } from '../../src/lib/thinker'
 import { hermesEnsure, linuxBootstrap, linuxStatus } from '../../src/lib/mochiRuntime'
+import { DEFAULT_DISTRO } from '../../src/lib/linuxDistro'
 import { connectThisPhone } from '../../src/lib/gateway'
 
 /**
@@ -140,7 +141,7 @@ export default function ThinkerChoice() {
     try {
       if (!guest) {
         setBusyMsg({ key: 'setup.thinker.progress.starting' })
-        const boot = await linuxBootstrap('ubuntu-24.04')
+        const boot = await linuxBootstrap(DEFAULT_DISTRO)
         if (!boot || !boot.ok) {
           setErr(t('setup.env.installFailed'))
           return

@@ -56,6 +56,7 @@ import {
   linuxBootstrap,
   type LinuxGuestStatus,
 } from '../../src/lib/mochiRuntime'
+import { DEFAULT_DISTRO } from '../../src/lib/linuxDistro'
 import {
   thinkerAtom,
   ocOneShotAtom,
@@ -112,7 +113,7 @@ function useLinuxGuest() {
     if (busy) return
     setBusy(true)
     try {
-      const r = await linuxBootstrap('ubuntu-24.04')
+      const r = await linuxBootstrap(DEFAULT_DISTRO)
       if (!r || r.ok === false) {
         showAlert(
           tr('linux.install.failed', { why: r?.steps || tr('settings.linux.noResult') }),

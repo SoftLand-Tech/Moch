@@ -19,7 +19,7 @@ The standard current CI path boots an embedded loopback gateway on the phone. It
 ## Set up on your phone
 
 1. **Download the current beta.** Use the button above, or choose a current `ci-*` pre-release from [GitHub Releases](https://github.com/SoftLand-Tech/Moch/releases). The current development build is **1.0.53-beta.3, versionCode 58**.
-2. **Open the app and choose an environment.** Ubuntu 24.04 is the default **Moch Linux** guest: a little Ubuntu computer inside the app. You can skip Linux, but OpenCode needs it. Hermes can run without the guest.
+2. **Open the app and choose an environment.** Alpine 3.22 is the default **Moch Linux** guest — a little Linux computer inside the app whose whole tree ships in the APK, so it installs with no downloads. Ubuntu 24.04 and Debian 12 are available as downloads. Both thinkers (Moch and OpenCode) run inside the guest.
 3. **Choose a thinker.** A thinker is the brain that answers. **Moch (Hermes)** is the default. **OpenCode** is an optional coding-agent thinker that Moch downloads from [opencode.ai](https://opencode.ai) into Moch Linux on first selection.
 4. **Connect a provider or local model.** Hermes can use a hosted provider with your key or a compatible local endpoint. OpenCode can use its free hosted models, another hosted provider or a local model. OpenCode's free hosted models need no key or account, but they use the network.
 5. **Finish the About you steps**, then review notification and battery settings and start chatting.
