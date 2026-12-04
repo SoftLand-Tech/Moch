@@ -623,8 +623,15 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
     // 4. rootfs — BEFORE the shims, so ensure_shims sees the extracted tree
     // and picks the right guest shell (bash on Ubuntu/Debian, /bin/sh on
     // Alpine; a stock minirootfs has no bash).
-    if stamp.rootfs.is_some() && stamp.rootfs.as_deref() != Some(rootfs_id.as_str()) && rootfs.exists()
-    {
+    // A tree that never got its stamp (a partially extracted Alpine bundle,
+    // or a leftover download whose stamp write died) would pass the
+    // os-release probe below and only fail later at the completeness check
+    // with "reinstall from Settings". For the bundled path decide on the
+    // stamp instead: the bundle is local and cheap, so re-extract rather
+    // than leave a mis-sized tree.
+    let stamp_mismatch =
+        stamp.rootfs.is_some() && stamp.rootfs.as_deref() != Some(rootfs_id.as_str());
+    if rootfs.exists() && (stamp_mismatch || (bundled && stamp.rootfs.is_none())) {
         let _ = fs::remove_dir_all(&rootfs);
     }
     if !rootfs.join("etc").join("os-release").exists() {

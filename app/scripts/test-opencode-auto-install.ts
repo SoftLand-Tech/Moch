@@ -37,6 +37,10 @@ interface GuestState {
   bootstrapOk: boolean
   bootstrapSteps: string
   bootstrapCalls: number
+  /** Distro ids passed to linuxBootstrap, in order (fallback pinning). */
+  bootstrapDistroCalls: string[]
+  /** When true, the mocked bridge rejects 'alpine' like a pre-Alpine native. */
+  rejectAlpineDistro: boolean
   downloadCalls: number
   downloadShouldFail: boolean
   /** PRETTY_NAME the mocked linuxStatus reports (the runtime never returns ids). */
@@ -61,6 +65,8 @@ const state: GuestState = {
   bootstrapOk: true,
   bootstrapSteps: '',
   bootstrapCalls: 0,
+  bootstrapDistroCalls: [],
+  rejectAlpineDistro: false,
   downloadCalls: 0,
   downloadShouldFail: false,
   distroName: 'Ubuntu 24.04.4 LTS',
@@ -83,6 +89,8 @@ function resetState(overrides?: Partial<GuestState>) {
   state.bootstrapOk = true
   state.bootstrapSteps = ''
   state.bootstrapCalls = 0
+  state.bootstrapDistroCalls = []
+  state.rejectAlpineDistro = false
   state.downloadCalls = 0
   state.downloadShouldFail = false
   state.distroName = 'Ubuntu 24.04.4 LTS'
@@ -161,8 +169,13 @@ Module._load = function patchedLoad(request: string, parent: unknown, isMain: bo
             // a bootstrap id — keep the mock honest about that shape.
             distro: state.distroName,
           }),
-          linuxBootstrap: async (_distro: string) => {
+          linuxBootstrap: async (distro: string) => {
             state.bootstrapCalls++
+            state.bootstrapDistroCalls.push(distro)
+            if (state.rejectAlpineDistro && distro === 'alpine') {
+              // A pre-Alpine native: unknown distro, nothing installed.
+              return { ok: false, steps: '[]', error: 'unsupported distro: alpine' }
+            }
             if (state.bootstrapGate) await state.bootstrapGate
             if (state.bootstrapOk) {
               state.bootstrapped = true
@@ -345,6 +358,23 @@ async function main() {
   const ocChat = await import('../src/lib/opencodeChat')
   const gateway = await import('../src/lib/gateway')
   const packages = await import('../src/lib/linuxPackages')
+  const distros = await import('../src/lib/linuxDistro')
+
+  // ── 0b. Pin distroIdFromName: status distros are PRETTY_NAMEs ────────────
+  {
+    check(
+      'distroIdFromName maps PRETTY_NAMEs (and ids) back to bootstrap ids',
+      distros.distroIdFromName('Alpine Linux v3.22') === 'alpine' &&
+        distros.distroIdFromName('alpine') === 'alpine' &&
+        distros.distroIdFromName('Ubuntu 24.04.4 LTS') === 'ubuntu-24.04' &&
+        distros.distroIdFromName('Debian GNU/Linux 12 (bookworm)') === 'debian-12',
+      [
+        distros.distroIdFromName('Alpine Linux v3.22'),
+        distros.distroIdFromName('Ubuntu 24.04.4 LTS'),
+        distros.distroIdFromName('Debian GNU/Linux 12 (bookworm)'),
+      ].join(' '),
+    )
+  }
 
   // ── 0. Pin the apk catalogue mapping for the default selection ───────────
   // The wizard's default selection must resolve to the Alpine spellings
@@ -471,6 +501,24 @@ async function main() {
         stages[0] === 'guest' &&
         stages.includes('downloading'),
       `r=${JSON.stringify(r)} stages=${JSON.stringify(stages)}`,
+    )
+  }
+
+  // ── 4b. Pre-Alpine native (OTA) -> default bootstrap falls back ──────────
+  // bootstrapDefaultDistro must retry with ubuntu-24.04 when the native
+  // rejects 'alpine' with "unsupported distro" — an OTA JS on an APK whose
+  // Rust bootstrap predates Alpine gets exactly that error.
+  resetState({ bootstrapped: false, rootfsExists: false, tmpExists: false, opencodeInstalled: false, rejectAlpineDistro: true })
+  {
+    const r = await thinker.ensureOpencodeInstalled({ autoInstallGuest: true })
+    check(
+      'unsupported-distro error for alpine falls back to a ubuntu-24.04 bootstrap',
+      r.ok &&
+        state.bootstrapCalls === 2 &&
+        JSON.stringify(state.bootstrapDistroCalls) === JSON.stringify(['alpine', 'ubuntu-24.04']) &&
+        state.bootstrapped &&
+        state.opencodeInstalled,
+      `r=${JSON.stringify(r)} bootstraps=${JSON.stringify(state.bootstrapDistroCalls)}`,
     )
   }
 

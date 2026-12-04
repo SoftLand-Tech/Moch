@@ -344,6 +344,14 @@ pub fn start_session_internal(
     }
     let mut extra = HashMap::new();
     extra.insert("TERM".to_string(), "xterm-256color".to_string());
+    // Legacy sessions host the typed OpenCode launch (_type_hidden_launch).
+    // ash has no HISTCONTROL, so the hidden "export OPENCODE_PASSWORD=…" line
+    // would land in /root/.ash_history there; both ash and bash honour
+    // $HISTFILE, so point the legacy shell's history at /dev/null. User tabs
+    // are public sessions — their history is untouched.
+    if allow_legacy {
+        extra.insert("HISTFILE".to_string(), "/dev/null".to_string());
+    }
     // The guest's own shell: /bin/bash on Ubuntu/Debian, /bin/sh (busybox ash)
     // on Alpine — never hardcode either (an Alpine terminal died at execve).
     let shell = guest_shell_path(&cfg.linux_dir.join("rootfs"));

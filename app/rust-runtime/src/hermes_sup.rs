@@ -144,6 +144,13 @@ if command -v apk >/dev/null 2>&1; then
   if ! command -v bash >/dev/null 2>&1; then
     apk --wait 1800 add --no-cache bash
   fi
+  # ripgrep is required INDEPENDENTLY of the venv too: hermes' content search
+  # prefers rg and its fallback is `grep -rnHE --exclude-dir='.*'`, which
+  # busybox grep rejects — without rg every agent content search fails on the
+  # default guest. Alpine 3.22's rg is new enough for both search modes.
+  if ! command -v rg >/dev/null 2>&1; then
+    apk --wait 1800 add --no-cache ripgrep
+  fi
   if ! command -v python3 >/dev/null 2>&1 || ! command -v pip3 >/dev/null 2>&1 || ! python3 -m virtualenv --version >/dev/null 2>&1; then
     apk --wait 1800 add --no-cache python3 py3-pip py3-virtualenv ca-certificates
   fi
