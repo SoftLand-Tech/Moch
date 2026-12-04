@@ -6,11 +6,13 @@ import { Icon } from '../../src/components/Icon'
 import {
   Card,
   Elev,
+  GhostBtn,
   Kicker,
   PrimaryBtn,
   ScreenScroll,
   Txt,
 } from '../../src/components/ui'
+import { showAlert } from '../../src/components/AlertDialog'
 import { C, useStyles } from '../../src/lib/theme'
 import { useDir, useT } from '../../src/lib/strings'
 import {
@@ -24,7 +26,7 @@ import {
   type PackageResult,
 } from '../../src/lib/linuxPackages'
 import { bootstrapDefaultDistro, linuxBootstrap, linuxStatus, type LinuxGuestStatus } from '../../src/lib/mochiRuntime'
-import { DEFAULT_DISTRO, type DistroId } from '../../src/lib/linuxDistro'
+import { DEFAULT_DISTRO, distroIdFromName, type DistroId } from '../../src/lib/linuxDistro'
 
 /**
  * Onboarding step 1 — the environment (mockup 16).
@@ -137,13 +139,22 @@ export default function Environment() {
         setInstalled(st)
         // Returning to Step 1 with an already-installed guest shouldn't keep
         // defaults ticked and trap the primary button on "Install selected".
-        if (st?.bootstrapped) setSelected([])
+        // Reflect the guest that is actually installed, so the tiles never
+        // show Alpine selected above a ready card naming Ubuntu.
+        if (st?.bootstrapped) {
+          setSelected([])
+          setDistro(distroIdFromName(st.distro))
+        }
       })
       .catch(() => {})
   }, [])
 
   const guestReady = !!installed?.bootstrapped
   const busy = installing || installingPackages
+  // The tiles double as a switch: a ready guest plus another tile means the
+  // primary action re-provisions (bootstrap removes the old rootfs on a stamp
+  // mismatch, so next() confirms before calling runInstall()).
+  const distroSwitch = guestReady && distro !== distroIdFromName(installed?.distro)
   const toggle = (id: string) => {
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
   }
@@ -223,14 +234,35 @@ export default function Environment() {
   }
 
   const next = async () => {
-    // A live install must finish (it swallows the screen otherwise); a done
-    // guest with newly ticked packages installs just those, then advances if
-    // all succeeded (failures stay on screen so the user can inspect/retry).
+    // A live install must finish (it swallows the screen otherwise). A ready
+    // guest with another distro tile picked re-provisions — the bootstrap
+    // stamp mismatch removes the old rootfs, so confirm first. Otherwise a
+    // ready guest with newly ticked packages installs just those, then
+    // advances if all succeeded (failures stay on screen so the user can
+    // inspect/retry, with "Continue anyway" below as the explicit escape).
     if (installing) return
-    if (guestReady && selected.length) {
-      const res = await installSelected()
-      if (!res.length || res.some((item) => !item.ok)) return
-    } else if (!guestReady) {
+    if (guestReady) {
+      if (distroSwitch) {
+        const picked = await showAlert(
+          t('setup.env.switch.title'),
+          t('setup.env.switch.body', {
+            current: distroName(distroIdFromName(installed?.distro)),
+            next: distroName(distro),
+          }),
+          [
+            { text: t('common.cancel'), style: 'cancel' },
+            { text: t('setup.env.switch.confirm'), style: 'destructive' },
+          ],
+        )
+        if (picked.style === 'cancel') return
+        await runInstall()
+        return
+      }
+      if (selected.length) {
+        const res = await installSelected()
+        if (!res.length || res.some((item) => !item.ok)) return
+      }
+    } else {
       await runInstall()
       return
     }
@@ -278,9 +310,11 @@ export default function Environment() {
   const primaryLabel = busy
     ? t('setup.env.btn.installing')
     : guestReady
-      ? selected.length
-        ? t('setup.env.btn.installSelected')
-        : t('common.continue')
+      ? distroSwitch
+        ? t('setup.env.btn.switchDistro', { distro: distroName(distro) })
+        : selected.length
+          ? t('setup.env.btn.installSelected')
+          : t('common.continue')
       : t('setup.env.btn.installContinue')
 
   return (
@@ -489,6 +523,13 @@ export default function Environment() {
               {primaryLabel}
             </Txt>
           </PrimaryBtn>
+          {guestReady && failures.length ? (
+            <GhostBtn
+              label={t('setup.env.btn.continueAnyway')}
+              onPress={() => router.push('/onboarding/thinker')}
+              disabled={busy}
+            />
+          ) : null}
         </View>
       </ScreenScroll>
     </SafeAreaView>

@@ -149,6 +149,12 @@ export const setup: Catalog = {
     'setup.env.btn.installing': 'Installing…',
     'setup.env.btn.installSelected': 'Install selected packages',
     'setup.env.btn.installContinue': 'Install & Continue',
+    'setup.env.btn.switchDistro': 'Switch to {distro}',
+    'setup.env.btn.continueAnyway': 'Continue anyway',
+    'setup.env.switch.title': 'Replace the Linux guest?',
+    'setup.env.switch.body':
+      'Switching from {current} to {next} removes the installed guest — packages and files inside it are lost. The {next} guest installs now.',
+    'setup.env.switch.confirm': 'Replace guest',
 
     // ── Onboarding 2 · thinker (mockup 17) ───────────────────────────────
     'setup.thinker.kicker': 'STEP 2 OF 4',
@@ -400,6 +406,12 @@ export const setup: Catalog = {
     'setup.env.btn.installing': 'جارٍ التثبيت…',
     'setup.env.btn.installSelected': 'تثبيت الحزم المحددة',
     'setup.env.btn.installContinue': 'تثبيت ومتابعة',
+    'setup.env.btn.switchDistro': 'التبديل إلى {distro}',
+    'setup.env.btn.continueAnyway': 'المتابعة على أي حال',
+    'setup.env.switch.title': 'استبدال ضيف Linux؟',
+    'setup.env.switch.body':
+      'التبديل من {current} إلى {next} يحذف الضيف المثبّت — ستفقد الحزم والملفات الموجودة داخله. سيتم تثبيت ضيف {next} الآن.',
+    'setup.env.switch.confirm': 'استبدال الضيف',
 
     // ── التهيئة 2 · المفكّر ─────────────────────────────────────────────
     'setup.thinker.kicker': 'الخطوة 2 من 4',
@@ -648,6 +660,12 @@ export const setup: Catalog = {
     'setup.env.btn.installing': '正在安装…',
     'setup.env.btn.installSelected': '安装所选软件包',
     'setup.env.btn.installContinue': '安装并继续',
+    'setup.env.btn.switchDistro': '切换到 {distro}',
+    'setup.env.btn.continueAnyway': '仍然继续',
+    'setup.env.switch.title': '替换 Linux 客户机？',
+    'setup.env.switch.body':
+      '从 {current} 切换到 {next} 会删除已安装的客户机——其中的软件包和文件将丢失。现在将安装 {next} 客户机。',
+    'setup.env.switch.confirm': '替换客户机',
 
     // ── 新手引导 2 · 思考器 ──────────────────────────────────────────────
     'setup.thinker.kicker': '第 2 步，共 4 步',
@@ -896,6 +914,12 @@ export const setup: Catalog = {
     'setup.env.btn.installing': 'Installation…',
     'setup.env.btn.installSelected': 'Installer les paquets sélectionnés',
     'setup.env.btn.installContinue': 'Installer et continuer',
+    'setup.env.btn.switchDistro': 'Passer à {distro}',
+    'setup.env.btn.continueAnyway': 'Continuer quand même',
+    'setup.env.switch.title': 'Remplacer l’invité Linux ?',
+    'setup.env.switch.body':
+      'Passer de {current} à {next} supprime l’invité installé — les paquets et fichiers qu’il contient sont perdus. L’invité {next} s’installe maintenant.',
+    'setup.env.switch.confirm': 'Remplacer l’invité',
 
     // ── Onboarding 2 · penseur ───────────────────────────────────────────
     'setup.thinker.kicker': 'ÉTAPE 2 SUR 4',
