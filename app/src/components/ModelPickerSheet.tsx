@@ -16,8 +16,8 @@
  * providers the gateway knows but that have no key yet (ProviderKeyForm).
  * The step state machine (provider → model → scope), the search filter, the
  * guarded-switch confirm, and every loading/error path are preserved; the
- * OpenCode branch (ocMode / ocOneShot) keeps its provider-grouped inventory
- * and one-tap apply against the OpenCode server.
+ * OpenCode branch (ocMode) keeps its provider-grouped inventory and one-tap
+ * apply against the OpenCode server.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Modal, View, Pressable, ScrollView, StyleSheet } from 'react-native'
@@ -40,7 +40,7 @@ import {
 } from '../lib/modelState'
 import { ensureSession, activeLiveId, activeStoredId, activeTitle, pushLocalMessage } from '../lib/chat'
 import {
-  ocModels, ocModelsOneShot, ocDefaultModel, ocSetModel, ocEnsureServer,
+  ocModels, ocDefaultModel, ocSetModel, ocEnsureServer,
   OcError, describeOcError, type OcModel,
 } from '../lib/opencodeClient'
 import { invalidateOcSessionsCache } from '../lib/ocSessionsCache'
@@ -76,7 +76,7 @@ const SCOPES: { key: ModelScope; labelKey: string; hintKey: string }[] = [
 ]
 
 export function ModelPickerSheet({
-  open, onClose, initialSlug, ocMode = false, ocOneShot = false, ocSessionId = null, ocCurrent = null, onPicked,
+  open, onClose, initialSlug, ocMode = false, ocSessionId = null, ocCurrent = null, onPicked,
 }: {
   open: boolean
   onClose: () => void
@@ -87,20 +87,14 @@ export function ModelPickerSheet({
    * model.* RPCs. The hermes path below is untouched.
    */
   ocMode?: boolean
-  /**
-   * One-shot flavor: no server exists, so the inventory is the `opencode
-   * models` CLI and a pick is only recorded (applied per turn via `-m`).
-   */
-  ocOneShot?: boolean
   /** The chat's PERSISTENT id — resolved to an OC session via ocSessionFor. */
   ocSessionId?: string | null
   /**
    * The model THIS chat is on (its pick, else the default) — exactly what
    * the chat's chip shows, passed by the caller. Per-session switches never
    * touch GET /api/model/default, so the server default alone would check
-   * the wrong row after a switch. Bare modelID (server-mode pick) or
-   * `provider/model` (one-shot pick); null = fall back to the sheet's own
-   * default fetch.
+   * the wrong row after a switch. Bare modelID (server-mode pick); null =
+   * fall back to the sheet's own default fetch.
    */
   ocCurrent?: string | null
   /** Fired after a pick lands — the chip keeps this model. `All sessions`
@@ -136,8 +130,7 @@ export function ModelPickerSheet({
   const [ocSavedDefault, setOcSavedDefault] = useState<OcDefaultPick | null>(null)
 
   // OpenCode open-path: inventory + current default in one go. Loading and
-  // errors render in-sheet with honest copy. One-shot has no server: the
-  // inventory is the CLI and there is no default to fetch.
+  // errors render in-sheet with honest copy.
   useEffect(() => {
     if (!open || !ocMode) return
     setQuery('')
@@ -152,20 +145,15 @@ export function ModelPickerSheet({
       .catch(() => {})
     void (async () => {
       try {
-        if (ocOneShot) {
-          const list = await ocModelsOneShot()
-          setOcList(list ?? [])
-        } else {
-          // The server may be down on a fresh app open — the inventory
-          // lives behind it. ensure is idempotent and cheap when healthy;
-          // without this the picker showed an empty list until a message
-          // had started the server.
-          try { await ocEnsureServer() } catch {}
-          const [list, def, saved] = await Promise.all([ocModels(), ocDefaultModel(), readOcDefaultPick()])
-          setOcList(list ?? [])
-          setOcDefault(def ?? null)
-          setOcSavedDefault(saved)
-        }
+        // The server may be down on a fresh app open — the inventory
+        // lives behind it. ensure is idempotent and cheap when healthy;
+        // without this the picker showed an empty list until a message
+        // had started the server.
+        try { await ocEnsureServer() } catch {}
+        const [list, def, saved] = await Promise.all([ocModels(), ocDefaultModel(), readOcDefaultPick()])
+        setOcList(list ?? [])
+        setOcDefault(def ?? null)
+        setOcSavedDefault(saved)
       } catch (err) {
         setOcList([])
         // describeOcError: a 403 (quota/key) or 500 must never read as
@@ -182,7 +170,7 @@ export function ModelPickerSheet({
         setOcLoading(false)
       }
     })()
-  }, [open, ocMode, ocOneShot])
+  }, [open, ocMode])
 
   // Fresh inventory each time the sheet opens (cheap; also re-layers the
   // session's live provider after resumes). Cached rows render instantly —
@@ -292,30 +280,20 @@ export function ModelPickerSheet({
         const pick: OcDefaultPick = { providerID: m.providerID, modelID: m.modelID, id: m.id }
         await saveOcDefaultPick(pick)
         setOcSavedDefault(pick)
-        // A current OC session (server mode only) switches now; a chat with
-        // no OC session mints nothing — the default lands on its first mint.
-        // When a real session was switched, record it as that chat's current
-        // pick too so the chip survives the next launch.
+        // A current OC session switches now; a chat with no OC session mints
+        // nothing — the default lands on its first mint. When a real session
+        // was switched, record it as that chat's current pick too so the chip
+        // survives the next launch.
         let switchedCurrent = false
-        if (!ocOneShot && ocSessionId) {
+        if (ocSessionId) {
           const ocId = await ocSessionFor(ocSessionId)
           if (ocId) {
             await ocSetModel(ocId, m.providerID, m.id)
             switchedCurrent = true
           }
         }
-        onPicked?.(
-          ocOneShot ? `${m.providerID}/${m.modelID}` : m.modelID,
-          switchedCurrent ? 'chat' : 'all',
-        )
+        onPicked?.(m.modelID, switchedCurrent ? 'chat' : 'all')
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
-        onClose()
-        return
-      }
-      if (ocOneShot) {
-        onPicked?.(`${m.providerID}/${m.modelID}`, 'chat')
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
-        setOcDefault(m)
         onClose()
         return
       }
@@ -369,36 +347,25 @@ export function ModelPickerSheet({
 
   // ── OpenCode mode: which row is "current"? ────────────────────────────────
   // The chat's own current model (ocCurrent — what its chip shows) wins;
-  // the server default below only covers chats that never picked. Picks
-  // are stored in TWO formats — server mode keeps the BARE modelID,
-  // one-shot keeps `provider/model`. But modelIDs THEMSELVES may contain
-  // slashes (OpenRouter-style `anthropic/claude-…`), so full-string matches
-  // are tried FIRST; the provider/model split is only a fallback for picks
-  // that genuinely carry a provider prefix. A bare pick matching more than
-  // one provider's row is constrained to the server default's provider
-  // when known (exactly one row checks, like the pre-ocCurrent behavior).
-  const ocCur = ocCurrent ?? (ocDefault ? `${ocDefault.providerID}/${ocDefault.modelID}` : null)
-  const ocCurBare = ocCur ? ocCur.slice(ocCur.indexOf('/') + 1) : ''
-  // Provider for the "Now:" line: from the pick when it carries one, else
-  // looked up in the inventory (bare picks don't record it).
+  // the server default below only covers chats that never picked. Picks are
+  // stored as the BARE modelID. A pick matching more than one provider's row
+  // is constrained to the server default's provider when known (exactly one
+  // row checks, like the pre-ocCurrent behavior).
+  const ocCur = ocCurrent ?? ocDefault?.modelID ?? null
+  // Provider for the "Now:" line: looked up in the inventory (bare picks
+  // don't record it), else the default's provider.
   const ocCurProvider = !ocCur
     ? ''
-    : ocCur.includes('/')
-      ? ocCur.slice(0, ocCur.indexOf('/'))
-      : ocList?.find((m) => m.modelID === ocCur)?.providerID
-        ?? (ocDefault?.modelID === ocCur ? ocDefault.providerID : '')
-        ?? ''
+    : ocList?.find((m) => m.modelID === ocCur)?.providerID
+      ?? (ocDefault?.modelID === ocCur ? ocDefault.providerID : '')
+      ?? ''
   const ocIsCurrent = (m: OcModel): boolean => {
     if (!ocCur) return false
-    // Full-string matches first — handles slashed modelIDs verbatim.
-    if (m.modelID === ocCur || m.id === ocCur || `${m.providerID}/${m.modelID}` === ocCur) return true
-    // Prefixed pick (`provider/model`, one-shot format): bare part must
-    // match AND the provider must agree.
-    if (ocCur.includes('/') && ocCur.startsWith(`${m.providerID}/`)) return ocCurBare === m.modelID
+    if (m.modelID === ocCur || m.id === ocCur) return true
     // Bare pick: match the modelID, and when the default's provider is
     // known and carries the same modelID, only that provider's row checks.
     if (m.modelID === ocCur) {
-      if (ocDefault && !ocCur.includes('/') && ocDefault.modelID === ocCur) return m.providerID === ocDefault.providerID
+      if (ocDefault && ocDefault.modelID === ocCur) return m.providerID === ocDefault.providerID
       return true
     }
     return false
@@ -406,7 +373,7 @@ export function ModelPickerSheet({
 
   // "Now:" line — what the chat is on this moment (mockup subtitle stays the
   // fixed spec line; the live model is a compact line under the header).
-  const ocNowModel = ocCur ? (ocList?.find(ocIsCurrent)?.modelID ?? ocCurBare) : ''
+  const ocNowModel = ocCur ? (ocList?.find(ocIsCurrent)?.modelID ?? ocCur) : ''
   const nowLine = ocMode
     ? (ocCur
       ? tr(ocCurProvider ? 'chrome.model.nowProvider' : 'chrome.model.now', {
