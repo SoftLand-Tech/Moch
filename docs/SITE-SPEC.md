@@ -53,7 +53,7 @@ Do not publish any of these without qualification:
 - Keep Moch, the real logo and Mochi mascot.
 - Keep the friendly consumer Mocheme world: near-black indigo, antenna orange, cream, soft shapes, no emojis, no terminal/editor aesthetic.
 - Full redesign applies to composition, navigation, hierarchy, mobile behavior and component system—not a rename or mascot replacement.
-- Plain language first. Explain “thinker” as “the brain that answers,” and “Linux guest” as “a little Ubuntu computer inside the app.”
+- Plain language first. Explain “thinker” as “the brain that answers,” and “Linux guest” as “a little Linux computer inside the app.”
 
 ## 3. Site content contract
 
@@ -61,7 +61,7 @@ Do not publish any of these without qualification:
 
 1. **Hero:** approved headline, one-sentence explanation, primary beta download, secondary setup CTA, real Moch/Mochi artwork, one proof line.
 2. **On-device proof:** a concrete local-runtime diagram or product UI illustration showing Phone → Moch runtime → Hermes or OpenCode → chosen model. Label model/network boundary honestly.
-3. **How it works:** Download beta → open app → install/skip Linux → choose Hermes or OpenCode → connect provider/local model → chat.
+3. **How it works:** Download beta → open app → install the Linux guest (Alpine 3.22 bundled, installs offline) → choose Hermes or OpenCode → connect provider/local model → chat.
 4. **Choose your thinker:** two clear cards with feature differences and the “existing chats keep their thinker” note.
 5. **What you can do:** chat/reasoning/tools, projects, terminal, browser control, and Hermes-only Fleet/Crew/Automations clearly separated.
 6. **Local-first, honestly:** the required network caveat, no Moch account/relay/remote gateway in the standard CI path, stable-vs-beta warning.

@@ -198,7 +198,7 @@ export default function Environment() {
     }
   }
 
-  const runInstall = async () => {
+  const runInstall = async (opts: { confirmed?: boolean } = {}) => {
     if (installing) return
     setInstalling(true)
     setError(null)
@@ -216,9 +216,9 @@ export default function Environment() {
       const curReady = !!cur?.bootstrapped
       const curId = cur && cur.bootstrapped ? distroIdFromName(cur.distro) : null
       if (curReady && cur !== installed) setInstalled(cur)
-      if (curReady && curId !== distro) {
-        // Only reachable when the mount poll had not landed yet; the explicit
-        // path (next()) already confirmed. Same destructive copy either way.
+      if (curReady && curId !== distro && !opts.confirmed) {
+        // Only when the mount poll had not landed yet (next() confirms its own
+        // switch and passes confirmed:true). Same destructive copy either way.
         const picked = await showAlert(
           t('setup.env.switch.title'),
           t('setup.env.switch.body', {
@@ -299,7 +299,7 @@ export default function Environment() {
           ],
         )
         if (picked.style === 'cancel') return
-        await runInstall()
+        await runInstall({ confirmed: true })
         return
       }
       if (selected.length) {
