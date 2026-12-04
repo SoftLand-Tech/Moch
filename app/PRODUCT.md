@@ -46,7 +46,7 @@ Moch integrates OpenCode as a selectable thinker. It is not the official OpenCod
 ### Verified capabilities
 
 - Embedded Hermes runtime and local loopback gateway.
-- Optional OpenCode thinker inside the on-device Ubuntu/proot guest.
+- Optional OpenCode thinker inside the on-device Linux/proot guest (Alpine by default).
 - Streaming chat, thinking/tool activity, approvals, projects and session history, subject to thinker differences.
 - Terminal tabs, project working directories and browser control/takeover.
 - Hermes mode adds Fleet/bots, Crew, Automations, Skills, Connectors and Inbox.

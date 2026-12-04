@@ -23,7 +23,7 @@ import {
   withRequirements,
   type PackageResult,
 } from '../../src/lib/linuxPackages'
-import { linuxBootstrap, linuxStatus, type LinuxGuestStatus } from '../../src/lib/mochiRuntime'
+import { bootstrapDefaultDistro, linuxBootstrap, linuxStatus, type LinuxGuestStatus } from '../../src/lib/mochiRuntime'
 import { DEFAULT_DISTRO, type DistroId } from '../../src/lib/linuxDistro'
 
 /**
@@ -193,7 +193,10 @@ export default function Environment() {
     setResults({})
     setStage({ kind: 'download' })
     try {
-      const r = await linuxBootstrap(distro)
+      // The default distro goes through bootstrapDefaultDistro so an OTA JS
+      // on a pre-Alpine native ("unsupported distro: alpine") falls back to
+      // ubuntu-24.04; an explicit user pick bootstraps exactly as chosen.
+      const r = await (distro === DEFAULT_DISTRO ? bootstrapDefaultDistro() : linuxBootstrap(distro))
       if (!r || r.ok === false) {
         const detail = r?.error || (r?.steps && r.steps !== '[]' ? r.steps : '')
         setError(detail ? `${t('setup.env.installFailed')}\n${detail}` : t('setup.env.installFailed'))
