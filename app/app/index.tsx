@@ -56,7 +56,7 @@ export default function Onboarding() {
       if (st?.bootstrapped) {
         void connectThisPhone().catch(() => {})
       }
-      if (onboardedAtom.get()) router.replace('/(tabs)/chat')
+      if (onboardedAtom.get()) router.replace('/(tabs)/projects')
       else router.replace('/onboarding/environment')
     } catch (e) {
       if (!mounted.current) return
@@ -76,7 +76,7 @@ export default function Onboarding() {
     void loadOnboarded().then(() => {
       if (!alive) return
       if (onboardedAtom.get()) {
-        router.replace('/(tabs)/chat')
+        router.replace('/(tabs)/projects')
         void connectThisPhone().catch(() => {})
       } else {
         void openAgent()
@@ -157,7 +157,7 @@ export default function Onboarding() {
               style={s.primary}
             />
             <GhostBtn
-              onPress={() => router.replace('/(tabs)/chat')}
+              onPress={() => router.replace('/(tabs)/projects')}
               label={t('setup.entry.openAnyway')}
               style={s.ghost}
             />

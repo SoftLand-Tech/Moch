@@ -26,6 +26,7 @@ import { automations } from './automations'
 import { settings } from './settings'
 import { setup } from './setup'
 import { ocmode } from './ocmode'
+import { projects } from './projects'
 
 /** Every domain catalog, in merge order (later wins on duplicate keys). */
 export const DOMAINS: Catalog[] = [
@@ -46,6 +47,7 @@ export const DOMAINS: Catalog[] = [
   settings,
   setup,
   ocmode,
+  projects,
 ]
 
 function merge(): Record<Locale, Messages> {
