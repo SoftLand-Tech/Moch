@@ -82,7 +82,7 @@ import {
  *    stays untouched. The compact strip under the Ask row owns Stop / Take
  *    over; the global BrowserHandoffPrompt owns tool-triggered handoffs.
  *
- * Redesign pass: the chrome is the mockup's screen 6 — tab-chip strip with a
+ * Redesign pass: the chrome is showcase #browser/page — tab-chip strip with a
  * round "+", 26px history/reload controls over a mono URL field, an
  * "Ask Moch" toggle that reveals the accent-rimmed Ask row, the accent
  * load-progress line, and the WebView pool framed in an m-card. Relay
@@ -1615,7 +1615,6 @@ const makePoolS = () =>
   StyleSheet.create({
     page: { position: 'absolute', backgroundColor: C.bg },
     pageFill: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
-    pageOn: { opacity: 1 },
     pageOff: {
       width: 1,
       height: 1,

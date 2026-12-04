@@ -173,8 +173,8 @@ export function Icon({
   color?: string
   style?: StyleProp<ImageStyle>
 }) {
-  // Relay keeps its Ionicons look until the settings slice opts it in; the
-  // Mocheme glyph set is now Lucide.
+  // `mochiIcons` selects the glyph set: on → resolve a Lucide glyph from the
+  // committed PNGs; off → fall back to Ionicons.
   const S = useShape()
   const glyph = S.mochiIcons ? glyphFor(name) : undefined
   if (glyph) {

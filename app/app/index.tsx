@@ -12,7 +12,7 @@ import { logText } from '../src/lib/log'
 import { loadOnboarded, onboardedAtom } from '../src/lib/aboutMe'
 
 /**
- * Entry screen (mockup 14) — local only (2026-11-15).
+ * Entry screen (showcase #entry) — local only (2026-11-15).
  *
  * Boots the embedded runtime and then either resumes chat (returning user) or
  * starts the four-step onboarding: environment → thinker → providers → about

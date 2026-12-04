@@ -148,7 +148,7 @@ export function ScreenShell({
 
   // Shell subscriptions are flush-stable by construction (see the summary-key
   // computeds in lib/chat): during a streaming turn this component must NOT
-  // re-render per 33ms message flush — the hamburger tap, the edge swipe, and
+  // re-render per 33ms message flush — the drawer open, the edge swipe, and
   // new-chat all wait on this same JS thread. Numbers and strings bail on
   // Object.is; the session map itself is ref-read (below), not subscribed.
   const pendingN = useStore(pendingCount)
@@ -201,7 +201,7 @@ export function ScreenShell({
   const openPan = useMemo(() => {
     const settle = (_e: GestureResponderEvent, g: PanResponderGestureState) => {
       // Fixed-duration legs on both outcomes: the release glide is the SAME
-      // animation as the hamburger open (and its close counterpart), just
+      // animation as the drawer open (and its close counterpart), just
       // starting from wherever the drag stopped — one consistent motion.
       if ((dir.rtl ? g.vx < -FLICK : g.vx > FLICK) || dragProgress.current > 0.5) openDrawer()
       else settleTo(drawerAnim, 0, CANCEL_MS)
@@ -632,7 +632,7 @@ export function ScreenShell({
 
   // Connection dot + search + the caller's cluster. They sit in the bar's end
   // cluster in every mode so the dot's tap-to-reconnect and the search entry
-  // point survive the switch from the old hamburger header.
+  // point stay available across chrome modes.
   const rightCluster = (
     <View style={[s.rightCluster, { flexDirection: dir.row }]}>
       <Pressable

@@ -252,7 +252,7 @@ function usePopFade(visible: boolean, inMs = 150, outMs = 130) {
 // EDGE_W: width of the edge catch strip while closed (left edge in LTR, right
 // edge in RTL). Kept at 28 with no hitSlop — taps starting inside the strip
 // are swallowed (RN has no touch re-dispatch), so the strip stays narrow AND
-// starts below the top bar (EDGE_TOP_GAP) so it never covers the hamburger.
+// starts below the top bar (EDGE_TOP_GAP) so it never covers its controls.
 const EDGE_W = 28
 // The top bar's bottom edge sits at insets.top + 52 (paddingTop 6 + 38dp
 // circle + paddingBottom 8); 56 leaves a little slack under it.
@@ -673,7 +673,7 @@ export function Sidebar({
     if (open) {
       setDormant(false)
       setQuery('')
-      // Fixed-duration leg, identical to the hamburger-open animation,
+      // Fixed-duration leg, identical to the drawer-open animation,
       // starting wherever the drag released: one consistent glide the user
       // already knows. (Scaling the duration by remaining distance made the
       // release speed depend on the release point — a fast whip from mid-drag
@@ -1349,7 +1349,7 @@ export function Sidebar({
     // the edge strip (while closed) and the scrim/panel (while open) catch.
     <View style={[StyleSheet.absoluteFill, s.layerZ]} pointerEvents="box-none">
       {/* Leading-edge catch strip (A2-21). Starts below the top bar so it never
-          covers the hamburger; 28dp wide, no hitSlop (accepted dead zone). */}
+          covers its controls; 28dp wide, no hitSlop (accepted dead zone). */}
       <View
         style={[
           s.edgeStrip,

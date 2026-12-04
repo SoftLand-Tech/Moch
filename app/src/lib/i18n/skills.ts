@@ -1,7 +1,7 @@
 import type { Catalog } from './types'
 
 /**
- * Catalog domain: skills — the Skills screen (mockup screen 10), which merges
+ * Catalog domain: skills — the Skills screen (showcase #skills/all), which merges
  * the gateway's slash-command registry and its installed skills.
  */
 export const skills: Catalog = {

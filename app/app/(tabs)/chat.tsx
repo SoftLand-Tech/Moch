@@ -1538,10 +1538,10 @@ export default function Chat() {
           />
 
           {/* Tool log + todos — quiet, above the composer. Reasoning lives on
-              the message itself (dashed thinking pill), not here. While the
-              turn runs the tool rows show live; once it ends the log collapses
-              to one tappable line so a finished turn stops eating screen
-              space. */}
+              the message itself (the quiet inline thinking row), not here. While
+              the turn runs the tool rows show live; once it ends the log
+              collapses to one tappable line so a finished turn stops eating
+              screen space. */}
           {(tls.length > 0 || td.length > 0) ? (
             <View style={s.runFooter}>
               {busy ? (
@@ -2521,29 +2521,6 @@ const makeS = () => StyleSheet.create({
   slashRowPressed: { backgroundColor: C.bgHover },
   slashName: { flexShrink: 0, maxWidth: '54%' },
   slashMeta: { color: C.textDim, fontSize: 11, flex: 1 },
-
-  // ── Header model chip (mockup: accentSoft stadium, maxWidth 96) ─────────
-  modelChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    maxWidth: 96,
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    borderRadius: 999,
-    backgroundColor: C.accentSoft,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  modelChipEmpty: {
-    borderColor: C.accent,
-  },
-  modelChipText: {
-    color: C.accent,
-    fontSize: 10.5,
-    fontWeight: '700',
-    flexShrink: 1,
-  },
 
   // ── Question cards (approval / clarify / sudo / secret) ─────────────────
   sheet: {

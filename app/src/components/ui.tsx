@@ -29,7 +29,7 @@ import {
   type LayoutChangeEvent,
   type ScrollViewProps,
 } from 'react-native'
-import { C, EASE, FF, MOTION, S, useStyles } from '../lib/theme'
+import { C, ease, FF, MOTION, S, useStyles } from '../lib/theme'
 import { useDir, useT } from '../lib/strings'
 import { Icon, type IconName } from './Icon'
 import { BrandLogo, type BrandId } from './BrandLogo'
@@ -85,7 +85,7 @@ function PressableSurface({
   const scale = useRef(new Animated.Value(1)).current
   const animate = (to: number) => {
     if (reduce) return
-    Animated.timing(scale, { toValue: to, duration: MOTION.fast, easing: EASE, useNativeDriver: true }).start()
+    Animated.timing(scale, { toValue: to, duration: MOTION.fast, easing: ease(), useNativeDriver: true }).start()
   }
   return (
     <AnimatedPressable
@@ -1069,7 +1069,7 @@ export function Accordion({
       anim.setValue(open ? 1 : 0)
       return
     }
-    Animated.timing(anim, { toValue: open ? 1 : 0, duration: MOTION.menu, easing: EASE, useNativeDriver: false }).start()
+    Animated.timing(anim, { toValue: open ? 1 : 0, duration: MOTION.menu, easing: ease(), useNativeDriver: false }).start()
   }, [open, reduce, anim])
 
   const height = anim.interpolate({ inputRange: [0, 1], outputRange: [0, contentH] })

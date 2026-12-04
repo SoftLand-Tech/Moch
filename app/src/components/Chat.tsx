@@ -238,9 +238,10 @@ export const MessageBubble = React.memo(function MessageBubble({
     }
   }
 
-  // Assistant replies are the mockup's Mochi-mark card; user messages are the
-  // cream bubble on the right. Command outputs render as the card family, not
-  // as prose — a terminal write-once row (no segments, no streaming tail).
+  // Assistant replies are a bare MochiMark beside unboxed prose; user messages
+  // are the raised bubble on the reading-end side. Command outputs render as
+  // the card family, not as prose — a terminal write-once row (no segments, no
+  // streaming tail).
   if (!isUser) {
     if (m.cmd) {
       return <CommandCard m={m} onInsert={onCommandInsert} onOpenCatalog={onOpenCatalog} />
@@ -391,12 +392,12 @@ export const MessageBubble = React.memo(function MessageBubble({
 })
 
 /**
- * One reasoning segment of an assistant message — the redesign's dashed
- * thinking pill. Collapsed it shows only the pill (blush dot + elapsed meta),
- * so even long transcripts with reasoning stay cheap; the text mounts only
- * while expanded, below the pill.
+ * One reasoning segment of an assistant message — a quiet inline row:
+ * chevron, a live/done label and the mono elapsed/token meta. Collapsed it is
+ * just that row, so even long transcripts with reasoning stay cheap; the text
+ * mounts only while expanded, below the row.
  *
- * While `live` (this block is the message's actively growing tail) the header
+ * While `live` (this block is the message's actively growing tail) the row
  * runs its own 1 Hz heartbeat so the elapsed counter keeps counting through
  * silent stretches — tool calls, gateway clumping — instead of only advancing
  * when a chunk happens to land. The tok/s estimate still tracks real chars.

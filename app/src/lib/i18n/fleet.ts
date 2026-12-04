@@ -1,7 +1,7 @@
 import type { Catalog } from './types'
 
 /**
- * Catalog domain: fleet (mockup screen 7 — /(tabs)/fleet).
+ * Catalog domain: fleet (showcase #fleet/list — /(tabs)/fleet).
  *
  * Only the copy that changed with the redesign lives here; the screen keeps
  * reusing the legacy `fleet.*` keys (translated in all four locales) for the

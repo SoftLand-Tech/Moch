@@ -26,7 +26,6 @@
  * hue-locked to the same 186–194° band.
  */
 import { useMemo } from 'react'
-import { Easing } from 'react-native'
 import { atom } from 'nanostores'
 import { useStore } from '@nanostores/react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -126,8 +125,8 @@ export interface Shape {
   drawerRoundedCap: boolean
   /** The header model chip washes with accentSoft. */
   modelChipTint: boolean
-  /** Core UI glyphs render from Mochi's hand-drawn set (mochi-icons/) instead
-   *  of Ionicons — Icon.tsx falls back per-name for unmapped glyphs. */
+  /** UI glyphs come from the Lucide set (assets/lucide/) when on; off falls
+   *  back to Ionicons. Both built-in themes keep it on. */
   mochiIcons: boolean
   askPlaceholder: string
 }
@@ -375,7 +374,21 @@ export const FF = {
 export const MOTION = { fast: 160, menu: 220, enter: 320 } as const
 
 /** The one easing curve for entering surfaces and press returns. */
-export const EASE = Easing.bezier(0.22, 1, 0.36, 1)
+/**
+ * The one easing curve, created on first use. `Easing.bezier` is evaluated
+ * lazily so this module — imported by every route — does not depend on
+ * `react-native` exposing `Easing` at import time (the route-import harness
+ * stubs the module, and a device with a partial RN surface must still boot).
+ */
+let easeCache: ((t: number) => number) | null = null
+export function ease(): (t: number) => number {
+  if (!easeCache) {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { Easing } = require('react-native') as typeof import('react-native')
+    easeCache = Easing.bezier(0.22, 1, 0.36, 1)
+  }
+  return easeCache
+}
 
 /** ChatGPT-style pill. `size` is the pill height; radius is always half of it. */
 export function pill(height: number) {

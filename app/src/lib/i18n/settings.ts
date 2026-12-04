@@ -1,7 +1,7 @@
 import type { Catalog } from './types'
 
 /**
- * Catalog domain: settings (mockup screen 12).
+ * Catalog domain: settings (showcase #settings/top).
  *
  * Connection hero, appearance theme cards, the four-language picker and every
  * existing runtime / Linux guest / thinker / memory / notification / about row.

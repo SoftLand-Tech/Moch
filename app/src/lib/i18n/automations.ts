@@ -1,7 +1,7 @@
 import type { Catalog } from './types'
 
 /**
- * Catalog domain: automations (mockup screen 9).
+ * Catalog domain: automations (showcase #automations/list).
  *
  * Scheduled cron jobs on the gateway. Job names, schedules, prompts, job ids
  * and server status tokens are data and stay untranslated; this catalog owns

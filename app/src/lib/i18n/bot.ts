@@ -1,7 +1,7 @@
 import type { Catalog } from './types'
 
 /**
- * Catalog domain: bot (mockup screen 13 — app/bot.tsx, presented as a modal).
+ * Catalog domain: bot (showcase #bot — app/bot.tsx, presented as a modal).
  *
  * Header/brand/save/provider-warning/delete-wizard copy that is new with the
  * redesign. The screen keeps reusing the legacy `bot.*` keys for save-failure,

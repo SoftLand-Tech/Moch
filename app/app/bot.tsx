@@ -38,11 +38,10 @@ import { useStore } from '@nanostores/react'
  * delete wizard (§2.7/§2.1 — tombstone stops schedules by construction;
  * kanban reassignment lands with M9.4 and the wizard says so).
  *
- * Redesign (mockup screen 13 — presented as a root-stack modal): custom header
- * (Back / name + brand / round chat button), optional no-provider amber card,
- * Job + SOUL fields, save row with saved pill, and the 3-tap armed danger
- * zone. The root ScreenShell is intentionally not used here — the mockup's
- * modal header replaces it while keeping the same navigation behavior.
+ * Presented as a root-stack modal with its own header (Back / centred name /
+ * chat + save) instead of the root ScreenShell, keeping the same navigation
+ * behavior. Below: optional no-provider amber card, Job + SOUL fields, save
+ * row with saved pill, and the 3-tap armed danger zone.
  */
 export default function BotDetail() {
   const s = useStyles(makeS)
