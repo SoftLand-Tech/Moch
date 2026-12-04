@@ -1,19 +1,20 @@
 /**
- * The Moch UI kit — the exact primitives the redesign showcase
- * (docs/redesign/design.html §7) uses for every screen.
+ * The Moch UI kit — the primitives every redesigned screen is built from.
  *
- *   m-card / m-elev / m-section-kicker / m-input / m-btn-primary / m-btn-ghost
- *   m-pill (accent|green|amber|red|neutral) / status-dot / shell-icon-btn
- *   app-scroll / segmented switch / toggle / bottom sheet
+ *   flat cards · uppercase section labels · tinted icon tiles · grouped rows
+ *   chips (data / value / filter / model / tag) · option & accordion cards
+ *   bottom-sheet parts · top/sub bars · ringed hero
  *
- * All values come from the mockup's CSS. Styles are theme-reactive
- * (useStyles) so the Relay theme keeps working, and RTL-aware (useDir) so
- * Arabic mirrors correctly.
+ * All colours and shape tokens come from `C` / `S` through `useStyles(makeS)`,
+ * so a theme switch restyles the whole kit, and every layout is RTL-aware
+ * through `useDir()`. Text uses the named Inter / JetBrains Mono families from
+ * `FF`. Every pressable scales to 0.97 over `MOTION.fast` unless reduced motion
+ * is on.
  */
-import React, { forwardRef } from 'react'
+import React, { forwardRef, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
-  Platform,
+  Animated,
   Pressable,
   ScrollView,
   StyleProp,
@@ -25,39 +26,109 @@ import {
   TextStyle,
   View,
   ViewStyle,
+  type LayoutChangeEvent,
   type ScrollViewProps,
 } from 'react-native'
-import { C, useStyles } from '../lib/theme'
-import { useDir } from '../lib/strings'
+import { C, EASE, FF, MOTION, S, useStyles } from '../lib/theme'
+import { useDir, useT } from '../lib/strings'
+import { Icon, type IconName } from './Icon'
+import { BrandLogo, type BrandId } from './BrandLogo'
+import { MochiMark } from './MochiMark'
+import { useReduceMotion } from './useReduceMotion'
 
-// ─── Layout metrics (mockup §7) ─────────────────────────────────────────────
+export type { IconName }
+
+// ─── Layout metrics ─────────────────────────────────────────────────────────
 export const UI = {
-  cardRadius: 14,
+  cardRadius: 12,
   elevRadius: 12,
-  inputRadius: 11,
-  buttonRadius: 11,
+  inputRadius: 8,
+  buttonRadius: 8,
   pillRadius: 999,
-  pad: 14,
-  cardPad: 12,
+  pad: 12,
+  cardPad: 10,
   gap: 8,
-  screenPadH: 14,
+  screenPadH: 12,
 } as const
+
+// ─── Press feedback ─────────────────────────────────────────────────────────
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+
+type SurfaceProps = {
+  onPress?: () => void
+  onLongPress?: () => void
+  disabled?: boolean
+  accessibilityRole?: 'button' | 'none' | 'summary' | 'link' | 'switch'
+  accessibilityLabel?: string
+  accessibilityState?: { selected?: boolean; expanded?: boolean; disabled?: boolean; checked?: boolean }
+  testID?: string
+  hitSlop?: number
+  style?: StyleProp<ViewStyle>
+  children?: React.ReactNode
+}
+
+/** A pressable that dips to 0.97 over `MOTION.fast` and eases back. */
+function PressableSurface({
+  onPress,
+  onLongPress,
+  disabled,
+  accessibilityRole = 'button',
+  accessibilityLabel,
+  accessibilityState,
+  testID,
+  hitSlop,
+  style,
+  children,
+}: SurfaceProps) {
+  const reduce = useReduceMotion()
+  const scale = useRef(new Animated.Value(1)).current
+  const animate = (to: number) => {
+    if (reduce) return
+    Animated.timing(scale, { toValue: to, duration: MOTION.fast, easing: EASE, useNativeDriver: true }).start()
+  }
+  return (
+    <AnimatedPressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      disabled={disabled || (!onPress && !onLongPress)}
+      accessibilityRole={accessibilityRole}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={accessibilityState}
+      testID={testID}
+      hitSlop={hitSlop}
+      onPressIn={() => animate(0.97)}
+      onPressOut={() => animate(1)}
+      style={[style, { transform: [{ scale }] }]}
+    >
+      {children}
+    </AnimatedPressable>
+  )
+}
 
 // ─── Text ───────────────────────────────────────────────────────────────────
 
+const FAMILY: Record<'400' | '500' | '600' | '700' | '800', string> = {
+  '400': FF.regular,
+  '500': FF.medium,
+  '600': FF.semibold,
+  '700': FF.bold,
+  '800': FF.bold,
+}
+
 export interface TxtProps extends TextProps {
-  /** Font size in px (mockup values are small: 10.5–16). */
+  /** Font size in px (mockup values are small: 10–16). */
   size?: number
   weight?: '400' | '500' | '600' | '700' | '800'
   color?: string
-  /** Monospace (JetBrains-ish system mono) — URLs, ids, code, cron. */
+  /** Monospace (JetBrains Mono) — URLs, ids, code, cron. */
   mono?: boolean
   center?: boolean
   /** Force LTR text direction (mono data inside an RTL screen). */
   ltr?: boolean
 }
 
-/** The app's text primitive: size/weight/color + Arabic-aware direction. */
+/** The app's text primitive: size/weight/colour + Arabic-aware direction. */
 export function Txt({
   size = 13,
   weight = '400',
@@ -70,15 +141,19 @@ export function Txt({
   ...rest
 }: TxtProps) {
   const dir = useDir()
-  const s = useStyles(makeS)
   const writingDirection = ltr ? 'ltr' : dir.writingDirection
   const textAlign = center ? 'center' : ltr ? 'left' : dir.textAlign
   return (
     <Text
       {...rest}
       style={[
-        { fontSize: size, fontWeight: weight, color: color ?? C.text, writingDirection, textAlign },
-        mono ? s.mono : null,
+        {
+          fontSize: size,
+          fontFamily: mono ? FF.mono : FAMILY[weight],
+          color: color ?? C.text,
+          writingDirection,
+          textAlign,
+        },
         style,
       ]}
     >
@@ -99,27 +174,27 @@ type CardProps = {
   accessibilityRole?: 'button' | 'none' | 'summary'
 }
 
-/** m-card */
+/** Flat card — one step lighter than the page, hairline border. */
 export function Card({ children, style, onPress, onLongPress, disabled, accessibilityLabel, accessibilityRole }: CardProps) {
   const s = useStyles(makeS)
   if (onPress || onLongPress) {
     return (
-      <Pressable
+      <PressableSurface
         onPress={onPress}
         onLongPress={onLongPress}
         disabled={disabled}
         accessibilityRole={accessibilityRole ?? 'button'}
         accessibilityLabel={accessibilityLabel}
-        style={({ pressed }) => [s.card, pressed && s.pressed, style]}
+        style={[s.card, style]}
       >
         {children}
-      </Pressable>
+      </PressableSurface>
     )
   }
   return <View style={[s.card, style]}>{children}</View>
 }
 
-/** m-elev */
+/** Raised surface — one step above a card. */
 export function Elev({
   children,
   style,
@@ -131,7 +206,7 @@ export function Elev({
   return <View style={[s.elev, style]}>{children}</View>
 }
 
-/** m-section-kicker (RTL-aware: Arabic drops uppercasing/letter-spacing so joining survives). */
+/** Uppercase tracked section label. */
 export function Kicker({ children, style }: { children?: React.ReactNode; style?: StyleProp<TextStyle> }) {
   const s = useStyles(makeS)
   const dir = useDir()
@@ -143,7 +218,7 @@ export function Kicker({ children, style }: { children?: React.ReactNode; style?
           textAlign: dir.textAlign,
           writingDirection: dir.writingDirection,
           textTransform: dir.rtl ? 'none' : 'uppercase',
-          letterSpacing: dir.rtl ? 0 : 0.75,
+          letterSpacing: dir.rtl ? 0 : 1,
         },
         style,
       ]}
@@ -163,7 +238,7 @@ export function Divider({ style }: { style?: StyleProp<ViewStyle> }) {
 
 export type PillKind = 'accent' | 'green' | 'amber' | 'red' | 'neutral'
 
-/** m-pill */
+/** Status pill. */
 export function Pill({
   kind = 'accent',
   children,
@@ -189,12 +264,12 @@ export function Pill({
     ) : (
       children
     )
-  const box = <View style={[s.pill, { flexDirection: dir.row }, pillBackground(kind), style]}>{content}</View>
-  if (!onPress) return box
+  const boxStyle = [s.pill, { flexDirection: dir.row }, pillBackground(kind), style]
+  if (!onPress) return <View style={boxStyle}>{content}</View>
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={accessibilityLabel} hitSlop={4}>
-      {({ pressed }) => <View style={[s.pill, { flexDirection: dir.row }, pillBackground(kind), pressed && s.pressed, style]}>{content}</View>}
-    </Pressable>
+    <PressableSurface onPress={onPress} accessibilityLabel={accessibilityLabel} hitSlop={4} style={boxStyle}>
+      {content}
+    </PressableSurface>
   )
 }
 
@@ -204,7 +279,7 @@ function pillBackground(kind: PillKind): ViewStyle {
     case 'green': return { backgroundColor: C.greenTint }
     case 'amber': return { backgroundColor: C.amberSoft }
     case 'red': return { backgroundColor: C.redSoft }
-    default: return { backgroundColor: C.bgElev }
+    default: return { backgroundColor: C.border }
   }
 }
 
@@ -220,7 +295,7 @@ function pillInk(kind: PillKind): string {
 
 export type DotKind = 'green' | 'amber' | 'red' | 'idle'
 
-/** status-dot */
+/** Status dot. */
 export function Dot({ kind = 'idle', size = 8, style }: { kind?: DotKind; size?: number; style?: StyleProp<ViewStyle> }) {
   const color = kind === 'green' ? C.greenSoft : kind === 'amber' ? C.amber : kind === 'red' ? C.red : C.textFaint
   return (
@@ -245,7 +320,7 @@ export interface BtnProps {
   testID?: string
 }
 
-/** m-btn-primary */
+/** Filled accent button, 34 high. */
 export function PrimaryBtn({
   label,
   children,
@@ -260,31 +335,23 @@ export function PrimaryBtn({
   const s = useStyles(makeS)
   const dir = useDir()
   return (
-    <Pressable
+    <PressableSurface
       onPress={onPress}
       disabled={disabled || !onPress}
-      accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? (typeof label === 'string' ? label : undefined)}
       testID={testID}
-      style={({ pressed }) => [
-        s.btnPrimary,
-        { flexDirection: dir.row },
-        small && { paddingVertical: 6, paddingHorizontal: 10 },
-        disabled && s.disabled,
-        pressed && s.btnPressed,
-        style,
-      ]}
+      style={[s.btnPrimary, { flexDirection: dir.row }, small && s.btnSmall, disabled && s.disabled, style]}
     >
       {children ?? (
-        <Txt size={small ? 11.5 : 13} weight="700" color={C.onAccent} style={textStyle}>
+        <Txt size={small ? 12 : 13} weight="500" color={C.onAccent} style={textStyle}>
           {label}
         </Txt>
       )}
-    </Pressable>
+    </PressableSurface>
   )
 }
 
-/** m-btn-ghost */
+/** Bordered card-tone button. */
 export function GhostBtn({
   label,
   children,
@@ -299,31 +366,23 @@ export function GhostBtn({
   const s = useStyles(makeS)
   const dir = useDir()
   return (
-    <Pressable
+    <PressableSurface
       onPress={onPress}
       disabled={disabled || !onPress}
-      accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? (typeof label === 'string' ? label : undefined)}
       testID={testID}
-      style={({ pressed }) => [
-        s.btnGhost,
-        { flexDirection: dir.row },
-        small && { paddingVertical: 6, paddingHorizontal: 10 },
-        disabled && s.disabled,
-        pressed && s.btnPressed,
-        style,
-      ]}
+      style={[s.btnGhost, { flexDirection: dir.row }, small && s.btnSmall, disabled && s.disabled, style]}
     >
       {children ?? (
-        <Txt size={small ? 11.5 : 12.5} weight="600" color={C.text} style={textStyle}>
+        <Txt size={small ? 12 : 13} weight="500" color={C.text} style={textStyle}>
           {label}
         </Txt>
       )}
-    </Pressable>
+    </PressableSurface>
   )
 }
 
-/** shell-icon-btn */
+/** 36 round icon button. */
 export function HeaderButton({
   onPress,
   children,
@@ -339,16 +398,15 @@ export function HeaderButton({
 }) {
   const s = useStyles(makeS)
   return (
-    <Pressable
+    <PressableSurface
       onPress={onPress}
       disabled={disabled || !onPress}
       hitSlop={6}
-      accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      style={({ pressed }) => [s.shellBtn, disabled && s.disabled, pressed && s.pressed, style]}
+      style={[s.shellBtn, disabled && s.disabled, style]}
     >
       {children}
-    </Pressable>
+    </PressableSurface>
   )
 }
 
@@ -362,7 +420,7 @@ export interface FieldProps extends TextInputProps {
   wrapStyle?: StyleProp<ViewStyle>
 }
 
-/** m-input. Forwards its ref to the underlying TextInput. */
+/** Sunken text field, 36 min height. Forwards its ref to the TextInput. */
 export const Field = forwardRef<TextInput, FieldProps>(function Field(
   { mono, ltr, style, wrapStyle, multiline, ...rest },
   ref,
@@ -396,7 +454,7 @@ export interface SegmentOption<K extends string = string> {
   label: string
 }
 
-/** 2-column segmented switch (Sessions|Bots, Commands|Skills, Yours|Browse). */
+/** Segmented switch — 30-high tabs; selected = accent outline + tint. */
 export function Segmented<K extends string>({
   options,
   value,
@@ -417,24 +475,23 @@ export function Segmented<K extends string>({
       {options.map((o) => {
         const active = o.key === value
         return (
-          <Pressable
+          <PressableSurface
             key={o.key}
             onPress={() => onChange(o.key)}
-            accessibilityRole="button"
             accessibilityState={{ selected: active }}
-            style={({ pressed }) => [s.segItem, active && s.segItemOn, pressed && s.pressed]}
+            style={[s.segItem, active && s.segItemOn]}
           >
-            <Txt size={11.5} weight="700" color={active ? C.onAccent : C.textDim} center>
+            <Txt size={12} weight="500" color={active ? C.accentText : C.textDim} center>
               {o.label}
             </Txt>
-          </Pressable>
+          </PressableSurface>
         )
       })}
     </View>
   )
 }
 
-/** Settings/reasoning toggle. */
+/** Settings/reasoning toggle — 40 × 24, mint when on. */
 export function Toggle({
   value,
   onChange,
@@ -449,26 +506,26 @@ export function Toggle({
   const s = useStyles(makeS)
   const dir = useDir()
   return (
-    <Pressable
+    <PressableSurface
       onPress={() => onChange(!value)}
       accessibilityRole="switch"
       accessibilityState={{ checked: value }}
       accessibilityLabel={accessibilityLabel}
       hitSlop={6}
-      style={[s.toggleTrack, { backgroundColor: value ? C.accent : C.bgHover }, style]}
+      style={[s.toggleTrack, value && s.toggleTrackOn, style]}
     >
       <View
         style={[
           s.toggleKnob,
           {
-            backgroundColor: value ? C.onAccent : '#fff',
-            left: dir.rtl ? undefined : 2,
-            right: dir.rtl ? 2 : undefined,
-            transform: [{ translateX: value ? (dir.rtl ? -18 : 18) : 0 }],
+            backgroundColor: value ? C.greenSoft : C.textFaint,
+            left: dir.rtl ? undefined : 3,
+            right: dir.rtl ? 3 : undefined,
+            transform: [{ translateX: value ? (dir.rtl ? -16 : 16) : 0 }],
           },
         ]}
       />
-    </Pressable>
+    </PressableSurface>
   )
 }
 
@@ -494,8 +551,9 @@ export function SheetBackdrop({
   onPress?: () => void
   style?: StyleProp<ViewStyle>
 }) {
+  const s = useStyles(makeS)
   return (
-    <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.62)' }, style]} onPress={onPress}>
+    <Pressable style={[StyleSheet.absoluteFill, s.backdrop, style]} onPress={onPress}>
       {children}
     </Pressable>
   )
@@ -503,7 +561,7 @@ export function SheetBackdrop({
 
 // ─── Screen scroll ──────────────────────────────────────────────────────────
 
-/** app-scroll — the standard padded scroll container for tab screens. */
+/** Standard padded scroll container for tab screens. */
 export function ScreenScroll({
   children,
   contentContainerStyle,
@@ -527,19 +585,779 @@ export function Spinner({ size = 'small', color }: { size?: 'small' | 'large'; c
   return <ActivityIndicator size={size} color={color ?? C.textDim} />
 }
 
+// ─── New kit: labels, tiles, rows ───────────────────────────────────────────
+
+/** Uppercase tracked section label with an accent icon, count and action. */
+export function SectionLabel({
+  icon,
+  children,
+  count,
+  action,
+}: {
+  icon?: IconName
+  children: React.ReactNode
+  count?: number
+  action?: React.ReactNode
+}) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  return (
+    <View style={[s.secRow, { flexDirection: dir.row }]}>
+      {icon ? <Icon name={icon} size={14} color={C.accent} /> : null}
+      <Txt
+        size={10}
+        weight="600"
+        color={C.textMuted}
+        style={{ flex: 1, letterSpacing: dir.rtl ? 0 : 1, textTransform: dir.rtl ? 'none' : 'uppercase' }}
+      >
+        {children}
+      </Txt>
+      {count != null ? (
+        <View style={s.count}>
+          <Txt size={10} weight="500" mono color={C.textDim}>{count}</Txt>
+        </View>
+      ) : null}
+      {action}
+    </View>
+  )
+}
+
+const TILE_DELTA = { sm: -4, md: 0, lg: 4 } as const
+
+/** Tinted rounded icon tile — sm/md/lg are S.tileSize −4/0/+4 (24/28/32). */
+export function IconTile({
+  name,
+  letter,
+  size = 'md',
+}: {
+  name?: IconName
+  letter?: string
+  size?: 'sm' | 'md' | 'lg'
+}) {
+  const s = useStyles(makeS)
+  const box = S.tileSize + TILE_DELTA[size]
+  const radius = size === 'md' ? S.tileRadius : box / 6
+  const iconSize = size === 'sm' ? 14 : size === 'lg' ? 18 : 16
+  return (
+    <View style={[s.tile, { width: box, height: box, borderRadius: radius }]}>
+      {letter ? (
+        <Txt size={12} weight="600" color={C.accent}>{letter}</Txt>
+      ) : name ? (
+        <Icon name={name} size={iconSize} color={C.accent} />
+      ) : null}
+    </View>
+  )
+}
+
+type RowProps = {
+  lead?: React.ReactNode
+  title: React.ReactNode
+  subtitle?: string
+  wrapSubtitle?: boolean
+  end?: React.ReactNode
+  chevron?: boolean
+  external?: boolean
+  selected?: boolean
+  onPress?: () => void
+  onLongPress?: () => void
+  accessibilityLabel?: string
+  testID?: string
+}
+
+/** Grouped list row — 42 min height, 10 gap, one-line subtitle. */
+export function Row({
+  lead,
+  title,
+  subtitle,
+  wrapSubtitle,
+  end,
+  chevron,
+  external,
+  selected,
+  onPress,
+  onLongPress,
+  accessibilityLabel,
+  testID,
+}: RowProps) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  const body = (
+    <>
+      {lead}
+      <View style={s.rowBody}>
+        {typeof title === 'string' || typeof title === 'number' ? (
+          <Txt size={14} weight="600" color={selected ? C.accentText : C.text}>{title}</Txt>
+        ) : (
+          title
+        )}
+        {subtitle ? (
+          <Txt
+            size={11.5}
+            color={C.textFaint}
+            numberOfLines={wrapSubtitle ? undefined : 1}
+            style={{ marginTop: 2 }}
+          >
+            {subtitle}
+          </Txt>
+        ) : null}
+      </View>
+      {end != null && end !== false ? <View style={[s.rowEnd, { flexDirection: dir.row }]}>{end}</View> : null}
+      {chevron ? <Icon name={dir.icon.forward} size={18} color={C.textDim} /> : null}
+      {external ? <Icon name="external-link" size={18} color={C.textDim} /> : null}
+    </>
+  )
+  const rowStyle = [s.row, { flexDirection: dir.row }, selected && s.rowOn]
+  if (onPress || onLongPress) {
+    return (
+      <PressableSurface
+        onPress={onPress}
+        onLongPress={onLongPress}
+        accessibilityLabel={accessibilityLabel}
+        accessibilityState={selected != null ? { selected } : undefined}
+        testID={testID}
+        style={rowStyle}
+      >
+        {body}
+      </PressableSurface>
+    )
+  }
+  return <View style={rowStyle}>{body}</View>
+}
+
+/** Card wrapping rows with hairlines between them. */
+export function ListGroup({ children }: { children: React.ReactNode }) {
+  const s = useStyles(makeS)
+  return (
+    <View style={s.list}>
+      {React.Children.map(children, (child, i) =>
+        child == null ? null : <View style={i > 0 ? s.listDivider : undefined}>{child}</View>,
+      )}
+    </View>
+  )
+}
+
+// ─── New kit: chips ─────────────────────────────────────────────────────────
+
+/** Compact monospace data chip (counts, model ids). */
+export function DataChip({ icon, children }: { icon?: IconName; children: React.ReactNode }) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  return (
+    <View style={[s.dataChip, { flexDirection: dir.row }]}>
+      {icon ? <Icon name={icon} size={12} color={C.textFaint} /> : null}
+      <Txt size={10} weight="500" mono color={C.textDim}>{children}</Txt>
+    </View>
+  )
+}
+
+export type TagKind = 'green' | 'amber' | 'red' | 'accent' | 'gray'
+
+function tagColors(kind: TagKind): { bg: string; ink: string } {
+  switch (kind) {
+    case 'green': return { bg: C.greenTint, ink: C.greenSoft }
+    case 'amber': return { bg: C.amberSoft, ink: C.amber }
+    case 'red': return { bg: C.redSoft, ink: C.red }
+    case 'accent': return { bg: C.accentSoft, ink: C.accentText }
+    default: return { bg: C.border, ink: C.textFaint }
+  }
+}
+
+/** Small status tag, 18 high. */
+export function Tag({ kind = 'gray', children }: { kind: TagKind; children: React.ReactNode }) {
+  const s = useStyles(makeS)
+  const { bg, ink } = tagColors(kind)
+  return (
+    <View style={[s.tag, { backgroundColor: bg }]}>
+      <Txt size={10} weight="600" color={ink} style={{ letterSpacing: 0.3 }}>{children}</Txt>
+    </View>
+  )
+}
+
+/** Current-value chip, 26 high. */
+export function ValueChip({ icon, children }: { icon?: IconName; children: React.ReactNode }) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  return (
+    <View style={[s.valueChip, { flexDirection: dir.row }]}>
+      {icon ? <Icon name={icon} size={15} color={C.textFaint} /> : null}
+      <Txt size={11.5} weight="500" color={C.text}>{children}</Txt>
+    </View>
+  )
+}
+
+/** Filter chip, 26 high; selected = accent outline + tint. */
+export function FilterChip({
+  selected,
+  onPress,
+  icon,
+  count,
+  children,
+}: {
+  selected?: boolean
+  onPress?: () => void
+  icon?: IconName
+  count?: number
+  children: React.ReactNode
+}) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  const content = (
+    <>
+      {icon ? <Icon name={icon} size={15} color={selected ? C.accentText : C.textFaint} /> : null}
+      <Txt size={11.5} weight="500" color={selected ? C.accentText : C.textDim}>{children}</Txt>
+      {count != null ? (
+        <View style={s.filterCount}>
+          <Txt size={10} weight="500" mono color={C.textDim}>{count}</Txt>
+        </View>
+      ) : null}
+    </>
+  )
+  const boxStyle = [s.filterChip, { flexDirection: dir.row }, selected && s.filterChipOn]
+  if (!onPress) return <View style={boxStyle}>{content}</View>
+  return (
+    <PressableSurface onPress={onPress} accessibilityState={selected != null ? { selected } : undefined} style={boxStyle}>
+      {content}
+    </PressableSurface>
+  )
+}
+
+/** Model chip — maker logo + monospace model id. */
+export function ModelChip({
+  maker,
+  children,
+  onPress,
+}: {
+  maker: BrandId
+  children: React.ReactNode
+  onPress?: () => void
+}) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  const content = (
+    <>
+      <BrandLogo id={maker} size={14} />
+      <Txt size={11} weight="500" mono color={C.text} numberOfLines={1} style={{ flexShrink: 1 }}>{children}</Txt>
+    </>
+  )
+  if (!onPress) {
+    return <View style={[s.modelChip, { flexDirection: dir.row }]}>{content}</View>
+  }
+  return (
+    <PressableSurface onPress={onPress} style={[s.modelChip, { flexDirection: dir.row }]}>
+      {content}
+    </PressableSurface>
+  )
+}
+
+// ─── New kit: action buttons ────────────────────────────────────────────────
+
+/** Monospace accent-text action pill, 28 high. */
+export function PillBtn({ label, icon, onPress }: { label: string; icon?: IconName; onPress?: () => void }) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  return (
+    <PressableSurface onPress={onPress} style={[s.pillBtn, { flexDirection: dir.row }]}>
+      {icon ? <Icon name={icon} size={14} color={C.accentText} /> : null}
+      <Txt size={11} weight="500" mono color={C.accentText}>{label}</Txt>
+    </PressableSurface>
+  )
+}
+
+/** Round accent button — accent-soft by default, filled when asked. */
+export function RoundBtn({
+  icon,
+  onPress,
+  filled,
+  size = 32,
+  accessibilityLabel,
+}: {
+  icon: IconName
+  onPress?: () => void
+  filled?: boolean
+  size?: number
+  accessibilityLabel?: string
+}) {
+  const s = useStyles(makeS)
+  return (
+    <PressableSurface
+      onPress={onPress}
+      accessibilityLabel={accessibilityLabel}
+      style={[
+        s.roundBtn,
+        { width: size, height: size, borderRadius: size / 2 },
+        filled ? s.roundBtnFilled : s.roundBtnTint,
+      ]}
+    >
+      <Icon name={icon} size={Math.round(size * 0.5)} color={filled ? C.onAccent : C.accentText} />
+    </PressableSurface>
+  )
+}
+
+/** 36 round toolbar icon button, optional red badge. */
+export function IconBtn({
+  name,
+  onPress,
+  badge,
+  label,
+}: {
+  name: IconName
+  onPress?: () => void
+  badge?: boolean
+  label?: string
+}) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  return (
+    <PressableSurface onPress={onPress} accessibilityLabel={label} hitSlop={4} style={s.iconBtn}>
+      <Icon name={name} size={21} color={C.text} />
+      {badge ? (
+        <View style={[s.iconBadge, { [dir.rtl ? 'left' : 'right']: 7 }]} />
+      ) : null}
+    </PressableSurface>
+  )
+}
+
+/** 30 round play button for an audio / preview row. */
+export function PlayButton({ onPress, accessibilityLabel }: { onPress: () => void; accessibilityLabel: string }) {
+  const s = useStyles(makeS)
+  return (
+    <PressableSurface onPress={onPress} accessibilityLabel={accessibilityLabel} style={s.playBtn}>
+      <Icon name="play" size={18} color={C.accentText} />
+    </PressableSurface>
+  )
+}
+
+// ─── New kit: cards ─────────────────────────────────────────────────────────
+
+/** Project card — head, optional chips/subtitle, divider, foot. */
+export function ProjectCard({
+  lead,
+  title,
+  chips,
+  subtitle,
+  menuOnPress,
+  foot,
+}: {
+  lead?: React.ReactNode
+  title: React.ReactNode
+  chips?: React.ReactNode
+  subtitle?: string
+  menuOnPress?: () => void
+  foot?: React.ReactNode
+}) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  return (
+    <View style={s.pcard}>
+      <View style={[s.pHead, { flexDirection: dir.row }]}>
+        {lead}
+        <View style={s.pBody}>
+          {typeof title === 'string' || typeof title === 'number' ? (
+            <Txt size={14.5} weight="700">{title}</Txt>
+          ) : (
+            title
+          )}
+          {chips ? <View style={[s.mChips, { flexDirection: dir.row }]}>{chips}</View> : null}
+          {subtitle ? (
+            <Txt size={11.5} color={C.textFaint} style={{ marginTop: 6 }}>{subtitle}</Txt>
+          ) : null}
+        </View>
+        {menuOnPress ? (
+          <PressableSurface onPress={menuOnPress} style={s.cardMenu} hitSlop={4}>
+            <Icon name="ellipsis-vertical" size={18} color={C.textDim} />
+          </PressableSurface>
+        ) : null}
+      </View>
+      {foot ? <View style={[s.pFoot, { flexDirection: dir.row }]}>{foot}</View> : null}
+    </View>
+  )
+}
+
+/** Selectable option card. */
+export function OptionCard({
+  lead,
+  title,
+  subtitle,
+  selected,
+  onPress,
+  end,
+}: {
+  lead?: React.ReactNode
+  title: React.ReactNode
+  subtitle?: string
+  selected?: boolean
+  onPress: () => void
+  end?: React.ReactNode
+}) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  return (
+    <PressableSurface
+      onPress={onPress}
+      accessibilityState={{ selected: !!selected }}
+      style={[s.opt, { flexDirection: dir.row }, selected && s.optOn]}
+    >
+      {lead}
+      <View style={s.rowBody}>
+        {typeof title === 'string' || typeof title === 'number' ? (
+          <Txt size={14} weight="600" color={selected ? C.accentText : C.text}>{title}</Txt>
+        ) : (
+          title
+        )}
+        {subtitle ? <Txt size={11.5} color={C.textFaint} numberOfLines={1} style={{ marginTop: 2 }}>{subtitle}</Txt> : null}
+      </View>
+      <View style={[s.rowEnd, { flexDirection: dir.row }]}>
+        {end != null ? end : <Icon name={dir.icon.forward} size={18} color={C.textDim} />}
+      </View>
+    </PressableSurface>
+  )
+}
+
+/** Collapsible group; animates its body height and rotates its chevron. */
+export function Accordion({
+  lead,
+  title,
+  count,
+  open,
+  onToggle,
+  children,
+}: {
+  lead?: React.ReactNode
+  title: React.ReactNode
+  count: number
+  open: boolean
+  onToggle: () => void
+  children: React.ReactNode
+}) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  const reduce = useReduceMotion()
+  const [contentH, setContentH] = useState(0)
+  const anim = useRef(new Animated.Value(open ? 1 : 0)).current
+
+  useEffect(() => {
+    if (reduce) {
+      anim.setValue(open ? 1 : 0)
+      return
+    }
+    Animated.timing(anim, { toValue: open ? 1 : 0, duration: MOTION.menu, easing: EASE, useNativeDriver: false }).start()
+  }, [open, reduce, anim])
+
+  const height = anim.interpolate({ inputRange: [0, 1], outputRange: [0, contentH] })
+  const rotate = anim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] })
+  const onLayout = (e: LayoutChangeEvent) => setContentH(e.nativeEvent.layout.height)
+
+  return (
+    <View style={s.acc}>
+      <PressableSurface
+        onPress={onToggle}
+        accessibilityState={{ expanded: open }}
+        style={[s.accHead, { flexDirection: dir.row }]}
+      >
+        {lead}
+        <View style={s.accTitleWrap}>
+          {typeof title === 'string' || typeof title === 'number' ? (
+            <Txt
+              size={11.5}
+              weight="600"
+              color={C.text}
+              style={{ letterSpacing: dir.rtl ? 0 : 1, textTransform: dir.rtl ? 'none' : 'uppercase' }}
+            >
+              {title}
+            </Txt>
+          ) : (
+            title
+          )}
+        </View>
+        <View style={s.count}>
+          <Txt size={10} weight="500" mono color={C.textDim}>{count}</Txt>
+        </View>
+        <Animated.View style={{ transform: [{ rotate }] }}>
+          <Icon name="chevron-down" size={18} color={C.textDim} />
+        </Animated.View>
+      </PressableSurface>
+      <Animated.View style={{ height, overflow: 'hidden' }}>
+        <View onLayout={onLayout} style={s.accBody}>
+          {children}
+        </View>
+      </Animated.View>
+    </View>
+  )
+}
+
+/** Card nested inside an accordion body. */
+export function NestedCard({
+  lead,
+  title,
+  subtitle,
+  end,
+  onPress,
+}: {
+  lead?: React.ReactNode
+  title: React.ReactNode
+  subtitle?: string
+  end?: React.ReactNode
+  onPress?: () => void
+}) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  const content = (
+    <>
+      {lead}
+      <View style={s.rowBody}>
+        {typeof title === 'string' || typeof title === 'number' ? (
+          <Txt size={13} weight="600">{title}</Txt>
+        ) : (
+          title
+        )}
+        {subtitle ? <Txt size={11.5} color={C.textFaint} numberOfLines={1} style={{ marginTop: 2 }}>{subtitle}</Txt> : null}
+      </View>
+      <View style={[s.rowEnd, { flexDirection: dir.row }]}>
+        {end != null ? end : <Icon name={dir.icon.forward} size={16} color={C.textDim} />}
+      </View>
+    </>
+  )
+  if (onPress) {
+    return (
+      <PressableSurface onPress={onPress} style={[s.nested, { flexDirection: dir.row }]}>
+        {content}
+      </PressableSurface>
+    )
+  }
+  return <View style={[s.nested, { flexDirection: dir.row }]}>{content}</View>
+}
+
+// ─── New kit: sheet parts ───────────────────────────────────────────────────
+
+/** Sheet title block with an optional accent link chip. */
+export function SheetHeader({
+  title,
+  sub,
+  link,
+}: {
+  title: string
+  sub?: React.ReactNode
+  link?: { label: string; icon?: IconName; onPress: () => void }
+}) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  return (
+    <View style={[s.shHead, { flexDirection: dir.row }]}>
+      <View style={s.shBody}>
+        <Txt size={15} weight="700">{title}</Txt>
+        {sub != null ? (
+          <View style={[s.shSub, { flexDirection: dir.row }]}>
+            {typeof sub === 'string' || typeof sub === 'number' ? (
+              <Txt size={11.5} color={C.textFaint}>{sub}</Txt>
+            ) : (
+              sub
+            )}
+          </View>
+        ) : null}
+      </View>
+      {link ? (
+        <PressableSurface onPress={link.onPress} style={[s.shLink, { flexDirection: dir.row }]}>
+          {link.icon ? <Icon name={link.icon} size={14} color={C.accentText} /> : null}
+          <Txt size={11.5} weight="500" color={C.accentText}>{link.label}</Txt>
+        </PressableSurface>
+      ) : null}
+    </View>
+  )
+}
+
+/** Horizontally scrolling tab strip, 30-high tabs. */
+export function SheetTabs<K extends string>({
+  tabs,
+  value,
+  onChange,
+}: {
+  tabs: { key: K; label: string; icon?: IconName }[]
+  value: K
+  onChange: (key: K) => void
+}) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  return (
+    <View style={s.tabsWrap}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={[s.tabs, { flexDirection: dir.row }]}
+      >
+        {tabs.map((t) => {
+          const active = t.key === value
+          return (
+            <PressableSurface
+              key={t.key}
+              onPress={() => onChange(t.key)}
+              accessibilityState={{ selected: active }}
+              style={[s.tab, active && s.tabOn]}
+            >
+              {t.icon ? <Icon name={t.icon} size={15} color={active ? C.accentText : C.accent} /> : null}
+              <Txt size={12} weight="500" color={active ? C.accentText : C.text}>{t.label}</Txt>
+            </PressableSurface>
+          )
+        })}
+      </ScrollView>
+    </View>
+  )
+}
+
+/** A row inside an info block. */
+export function InfoRow({ icon, children }: { icon?: IconName; children: React.ReactNode }) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  return (
+    <View style={[s.infoRow, { flexDirection: dir.row }]}>
+      {icon ? (
+        <View style={s.infoLead}>
+          <Icon name={icon} size={15} color={C.accentText} />
+        </View>
+      ) : null}
+      {typeof children === 'string' || typeof children === 'number' ? (
+        <Txt size={11.5} color={C.text} style={{ flex: 1 }}>{children}</Txt>
+      ) : (
+        children
+      )}
+    </View>
+  )
+}
+
+/** Model radio row for the picker. */
+export function RadioRow({
+  lead,
+  title,
+  subtitle,
+  meta,
+  selected,
+  onPress,
+}: {
+  lead?: React.ReactNode
+  title: React.ReactNode
+  subtitle?: string
+  meta?: string
+  selected?: boolean
+  onPress: () => void
+}) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  return (
+    <PressableSurface
+      onPress={onPress}
+      accessibilityState={{ selected: !!selected }}
+      style={[s.radioRow, { flexDirection: dir.row }, selected && s.radioRowOn]}
+    >
+      {lead}
+      <View style={s.rowBody}>
+        {typeof title === 'string' || typeof title === 'number' ? (
+          <Txt size={13} weight="600" color={selected ? C.accentText : C.text}>{title}</Txt>
+        ) : (
+          title
+        )}
+        {subtitle ? <Txt size={10} mono color={C.textFaint} numberOfLines={1} style={{ marginTop: 2 }}>{subtitle}</Txt> : null}
+      </View>
+      {meta ? <Txt size={10} mono color={C.textFaint}>{meta}</Txt> : null}
+      <View style={[s.radio, selected && s.radioOn]}>
+        {selected ? <Icon name="check" size={12} color={C.accent} /> : null}
+      </View>
+    </PressableSurface>
+  )
+}
+
+// ─── New kit: bars + hero ───────────────────────────────────────────────────
+
+/** Root top bar — bare Moch logo, wordmark, right cluster. */
+export function TopBar({ right }: { right?: React.ReactNode }) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  const t = useT()
+  return (
+    <View style={[s.topBar, { flexDirection: dir.row }]}>
+      <MochiMark size={28} />
+      <Txt size={16} weight="700" style={{ letterSpacing: -0.16 }}>{t('core.wordmark')}</Txt>
+      <View style={s.grow} />
+      {right}
+    </View>
+  )
+}
+
+/** Sub-page bar — back arrow at the start, centred title, actions at the end. */
+export function SubBar({
+  title,
+  onBack,
+  right,
+}: {
+  title: string
+  onBack: () => void
+  right?: React.ReactNode
+}) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  return (
+    <View style={s.subBar}>
+      <View style={[s.subBack, { [dir.rtl ? 'right' : 'left']: 2 }]}>
+        <PressableSurface onPress={onBack} hitSlop={6} style={s.subBackBtn}>
+          <Icon name={dir.icon.back} size={20} color={C.text} />
+        </PressableSurface>
+      </View>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.subTitleWrap]}>
+        <Txt size={15} weight="600" numberOfLines={1}>{title}</Txt>
+      </View>
+      <View style={[s.subAct, { flexDirection: dir.row, [dir.rtl ? 'left' : 'right']: 2 }]}>{right}</View>
+    </View>
+  )
+}
+
+/** Ringed hero — three translucent accent circles behind the bare Moch logo. */
+export function Hero({
+  title,
+  sub,
+  children,
+}: {
+  title: string
+  sub?: string[]
+  children?: React.ReactNode
+}) {
+  const s = useStyles(makeS)
+  const dir = useDir()
+  return (
+    <View style={s.hero}>
+      <View style={s.rings}>
+        <View style={[s.ring, s.ring1]} />
+        <View style={[s.ring, s.ring2]} />
+        <View style={[s.ring, s.ring3]} />
+        <MochiMark size={50} />
+      </View>
+      <Txt size={16.5} weight="500" center style={{ marginTop: 6 }}>{title}</Txt>
+      {sub && sub.length > 0 ? (
+        <View style={[s.heroSub, { flexDirection: dir.row }]}>
+          {sub.map((line, i) => (
+            <React.Fragment key={`${i}-${line}`}>
+              {i > 0 ? <View style={s.heroDot} /> : null}
+              <Txt size={12} color={C.textFaint}>{line}</Txt>
+            </React.Fragment>
+          ))}
+        </View>
+      ) : null}
+      {children}
+    </View>
+  )
+}
+
 // ─── Styles ─────────────────────────────────────────────────────────────────
 
 const makeS = () =>
   StyleSheet.create({
-    mono: { fontFamily: Platform.select({ android: 'monospace', ios: 'Menlo', default: 'monospace' }) },
-    pressed: { opacity: 0.72 },
+    // text / misc
     disabled: { opacity: 0.45 },
-    btnPressed: { opacity: 0.85, transform: [{ scale: 0.985 }] },
+    grow: { flex: 1, minWidth: 0 },
+
+    // surfaces
     card: {
       backgroundColor: C.bgCard,
       borderWidth: 1,
       borderColor: C.border,
-      borderRadius: UI.cardRadius,
+      borderRadius: S.radiusCard,
       padding: UI.cardPad,
       marginBottom: 10,
     },
@@ -552,17 +1370,17 @@ const makeS = () =>
     },
     kicker: {
       fontSize: 10.5,
-      fontWeight: '700',
-      letterSpacing: 0.75,
-      textTransform: 'uppercase',
-      color: C.textFaint,
+      fontFamily: FF.semibold,
+      letterSpacing: 1,
+      color: C.textMuted,
       marginTop: 12,
       marginBottom: 6,
       marginHorizontal: 2,
     },
     divider: { height: 1, backgroundColor: C.borderSoft },
+
+    // pills
     pill: {
-      flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
       alignSelf: 'flex-start',
@@ -570,44 +1388,42 @@ const makeS = () =>
       paddingHorizontal: 8,
       borderRadius: UI.pillRadius,
     },
+
+    // buttons
     btnPrimary: {
       backgroundColor: C.accent,
       borderRadius: UI.buttonRadius,
-      paddingVertical: 9,
-      paddingHorizontal: 14,
-      alignItems: 'center',
-      justifyContent: 'center',
-      flexDirection: 'row',
-      gap: 6,
-      minHeight: 36,
-    },
-    btnGhost: {
-      backgroundColor: C.bgElev,
-      borderWidth: 1,
-      borderColor: C.border,
-      borderRadius: UI.buttonRadius,
-      paddingVertical: 8,
       paddingHorizontal: 12,
       alignItems: 'center',
       justifyContent: 'center',
-      flexDirection: 'row',
-      gap: 6,
+      gap: 5,
       minHeight: 34,
     },
-    shellBtn: {
-      width: 32,
-      height: 32,
-      borderRadius: 10,
+    btnGhost: {
+      backgroundColor: C.bgCard,
       borderWidth: 1,
-      borderColor: 'transparent',
-      backgroundColor: C.btnTint,
+      borderColor: C.borderStrong,
+      borderRadius: UI.buttonRadius,
+      paddingHorizontal: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 5,
+      minHeight: 34,
+    },
+    btnSmall: { minHeight: 28, paddingHorizontal: 10, borderRadius: 7 },
+    shellBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
       alignItems: 'center',
       justifyContent: 'center',
       flexShrink: 0,
     },
+
+    // inputs
     inputWrap: {
       width: '100%',
-      backgroundColor: C.inputBg,
+      backgroundColor: C.bgWell,
       borderWidth: 1,
       borderColor: C.border,
       borderRadius: UI.inputRadius,
@@ -615,15 +1431,17 @@ const makeS = () =>
     },
     input: {
       color: C.text,
-      fontSize: 13,
-      paddingVertical: 9,
-      paddingHorizontal: 11,
+      fontFamily: FF.regular,
+      fontSize: 12.5,
+      paddingVertical: 8,
+      paddingHorizontal: 10,
       minHeight: 36,
     },
     inputMultiline: { minHeight: 64, textAlignVertical: 'top' },
-    monoInput: { fontFamily: Platform.select({ android: 'monospace', ios: 'Menlo', default: 'monospace' }) },
+    monoInput: { fontFamily: FF.mono },
+
+    // segmented / toggle
     segWrap: {
-      flexDirection: 'row',
       backgroundColor: C.bgCard,
       borderWidth: 1,
       borderColor: C.border,
@@ -634,33 +1452,324 @@ const makeS = () =>
     segItem: {
       flex: 1,
       borderRadius: 8,
-      paddingVertical: 5,
+      paddingVertical: 6,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    segItemOn: { backgroundColor: C.accent },
-    toggleTrack: { width: 42, height: 24, borderRadius: 12 },
-    toggleKnob: { position: 'absolute', top: 2, width: 20, height: 20, borderRadius: 10 },
+    segItemOn: { backgroundColor: C.accentSoft, borderWidth: 1, borderColor: C.accentLine },
+    toggleTrack: {
+      width: 40,
+      height: 24,
+      borderRadius: 999,
+      backgroundColor: C.border,
+      justifyContent: 'center',
+    },
+    toggleTrackOn: { backgroundColor: C.greenTint },
+    toggleKnob: { position: 'absolute', top: 3, width: 18, height: 18, borderRadius: 9 },
+
+    // sheets
     grabber: {
       width: 36,
       height: 4,
       borderRadius: 999,
-      backgroundColor: C.textFaint,
-      opacity: 0.45,
+      backgroundColor: C.borderStrong,
       alignSelf: 'center',
       marginBottom: 10,
     },
     sheetCard: {
-      backgroundColor: C.bgElev,
+      backgroundColor: C.bgCard,
       borderTopWidth: 1,
       borderColor: C.border,
-      borderTopLeftRadius: 24,
-      borderTopRightRadius: 24,
+      borderTopLeftRadius: S.sheetRadius,
+      borderTopRightRadius: S.sheetRadius,
       paddingTop: 10,
-      paddingHorizontal: 14,
-      paddingBottom: 26,
-      maxHeight: '78%',
+      paddingHorizontal: 12,
+      paddingBottom: 18,
+      maxHeight: '88%',
     },
+    backdrop: { backgroundColor: C.scrim },
+
+    // scroll
     scroll: { flex: 1 },
-    scrollContent: { paddingTop: 10, paddingHorizontal: 14, paddingBottom: 18 },
+    scrollContent: { paddingTop: 10, paddingHorizontal: UI.screenPadH, paddingBottom: 18 },
+
+    // section label
+    secRow: { alignItems: 'center', gap: 7, marginTop: 16, marginBottom: 8, marginHorizontal: 6 },
+    count: {
+      minWidth: 18,
+      height: 18,
+      paddingHorizontal: 5,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 5,
+      backgroundColor: C.border,
+    },
+
+    // tiles
+    tile: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: C.accentSoft,
+      flexShrink: 0,
+    },
+
+    // list rows
+    list: {
+      backgroundColor: C.bgCard,
+      borderWidth: 1,
+      borderColor: C.border,
+      borderRadius: 10,
+      overflow: 'hidden',
+    },
+    listDivider: { borderTopWidth: 1, borderTopColor: C.border },
+    row: {
+      alignItems: 'center',
+      gap: 10,
+      minHeight: S.rowMinHeight,
+      paddingVertical: 6,
+      paddingHorizontal: 10,
+    },
+    rowOn: { backgroundColor: C.accentSoft },
+    rowBody: { flex: 1, minWidth: 0 },
+    rowEnd: { flexShrink: 0, marginStart: 'auto', alignItems: 'center', gap: 7 },
+
+    // chips
+    dataChip: {
+      alignItems: 'center',
+      gap: 5,
+      height: 21,
+      paddingHorizontal: 7,
+      borderRadius: 6,
+      backgroundColor: C.border,
+      alignSelf: 'flex-start',
+    },
+    tag: {
+      alignItems: 'center',
+      gap: 4,
+      height: 18,
+      paddingHorizontal: 6,
+      borderRadius: 5,
+      alignSelf: 'flex-start',
+    },
+    valueChip: {
+      alignItems: 'center',
+      gap: 5,
+      height: 26,
+      paddingHorizontal: 8,
+      borderRadius: S.radiusChip,
+      backgroundColor: C.border,
+      alignSelf: 'flex-start',
+    },
+    filterChip: {
+      alignItems: 'center',
+      gap: 5,
+      height: 26,
+      paddingHorizontal: 8,
+      borderWidth: 1,
+      borderColor: C.border,
+      borderRadius: 8,
+      backgroundColor: C.bgCard,
+      alignSelf: 'flex-start',
+    },
+    filterChipOn: { borderColor: C.accentLine, backgroundColor: C.accentSoft },
+    filterCount: {
+      minWidth: 18,
+      height: 18,
+      paddingHorizontal: 5,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 5,
+      backgroundColor: C.borderStrong,
+    },
+    modelChip: {
+      alignItems: 'center',
+      gap: 5,
+      height: 28,
+      maxWidth: '48%',
+      paddingHorizontal: 8,
+      borderRadius: S.radiusChip,
+      backgroundColor: C.border,
+      alignSelf: 'flex-start',
+    },
+
+    // action buttons
+    pillBtn: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 5,
+      height: 28,
+      paddingHorizontal: 10,
+      borderWidth: 1,
+      borderColor: C.border,
+      borderRadius: S.radiusChip,
+      backgroundColor: C.border,
+    },
+    roundBtn: { alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+    roundBtnTint: { backgroundColor: C.accentSoft },
+    roundBtnFilled: { backgroundColor: C.accent },
+    iconBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    iconBadge: {
+      position: 'absolute',
+      top: 6,
+      width: 7,
+      height: 7,
+      borderRadius: 3.5,
+      backgroundColor: C.red,
+    },
+    playBtn: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      borderWidth: 1,
+      borderColor: C.accentLine,
+      backgroundColor: C.accentSoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+
+    // cards
+    pcard: {
+      backgroundColor: C.bgCard,
+      borderWidth: 1,
+      borderColor: C.border,
+      borderRadius: S.radiusCard,
+      marginBottom: 8,
+      overflow: 'hidden',
+    },
+    pHead: { alignItems: 'flex-start', gap: 10, paddingTop: 8, paddingBottom: 6, paddingHorizontal: 10 },
+    pBody: { flex: 1, minWidth: 0 },
+    mChips: { flexWrap: 'wrap', gap: 5, marginTop: 5 },
+    pFoot: { alignItems: 'center', gap: 7, paddingVertical: 6, paddingHorizontal: 8, borderTopWidth: 1, borderTopColor: C.border },
+    cardMenu: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+
+    // option / accordion
+    opt: {
+      alignItems: 'center',
+      gap: 10,
+      paddingVertical: 8,
+      paddingHorizontal: 10,
+      backgroundColor: C.bgCard,
+      borderWidth: 1,
+      borderColor: C.border,
+      borderRadius: S.radiusCard,
+      marginTop: 8,
+    },
+    optOn: { borderColor: C.accentLine, backgroundColor: C.accentSoft },
+    acc: {
+      backgroundColor: C.bgCard,
+      borderWidth: 1,
+      borderColor: C.border,
+      borderRadius: S.radiusCard,
+      overflow: 'hidden',
+      marginTop: 8,
+    },
+    accHead: { alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 10 },
+    accTitleWrap: { flex: 1, minWidth: 0 },
+    accBody: { padding: 8, backgroundColor: C.bgWell, borderTopWidth: 1, borderTopColor: C.border },
+    nested: {
+      alignItems: 'center',
+      gap: 10,
+      paddingVertical: 7,
+      paddingHorizontal: 8,
+      backgroundColor: C.bgCard,
+      borderWidth: 1,
+      borderColor: C.border,
+      borderRadius: 8,
+      marginTop: 5,
+    },
+
+    // sheet parts
+    shHead: { alignItems: 'flex-start', gap: 12, marginTop: 4 },
+    shBody: { flex: 1, minWidth: 0 },
+    shSub: { alignItems: 'center', gap: 5, marginTop: 2 },
+    shLink: {
+      alignItems: 'center',
+      gap: 5,
+      height: 26,
+      paddingHorizontal: 8,
+      borderWidth: 1,
+      borderColor: C.accentLine,
+      borderRadius: S.radiusChip,
+      backgroundColor: C.accentSoft,
+    },
+    tabsWrap: { borderBottomWidth: 1, borderBottomColor: C.border },
+    tabs: { gap: 6, paddingTop: 10, paddingBottom: 8 },
+    tab: {
+      alignItems: 'center',
+      gap: 6,
+      height: 30,
+      paddingHorizontal: 10,
+      borderWidth: 1,
+      borderColor: C.border,
+      borderRadius: 8,
+      backgroundColor: C.bgWell,
+      flexShrink: 0,
+    },
+    tabOn: { borderColor: C.accentLine, backgroundColor: C.accentSoft },
+
+    // info / radio
+    infoRow: {
+      alignItems: 'center',
+      gap: 10,
+      padding: 8,
+    },
+    infoLead: {
+      width: 24,
+      height: 24,
+      borderRadius: 4,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: C.border,
+      flexShrink: 0,
+    },
+    radioRow: {
+      alignItems: 'center',
+      gap: 10,
+      minHeight: 46,
+      marginTop: 5,
+      paddingVertical: 6,
+      paddingHorizontal: 8,
+      borderWidth: 1,
+      borderColor: C.border,
+      borderRadius: 10,
+      backgroundColor: C.bgRaised,
+    },
+    radioRowOn: { borderColor: C.accentLine, backgroundColor: C.accentSoft },
+    radio: {
+      width: 16,
+      height: 16,
+      borderRadius: 8,
+      borderWidth: 1.5,
+      borderColor: C.borderStrong,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    radioOn: { borderColor: C.accent },
+
+    // bars
+    topBar: { alignItems: 'center', gap: 8, height: 46, paddingStart: 12, paddingEnd: 4 },
+    subBar: { height: 46, justifyContent: 'center' },
+    subBack: { position: 'absolute', top: 1 },
+    subBackBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+    subTitleWrap: { alignItems: 'center', justifyContent: 'center' },
+    subAct: { position: 'absolute', top: 1, alignItems: 'center', gap: 2 },
+
+    // hero
+    hero: { alignItems: 'center', paddingTop: 56 },
+    rings: { width: 140, height: 140, alignItems: 'center', justifyContent: 'center' },
+    ring: { position: 'absolute', borderRadius: 999, backgroundColor: C.accent },
+    ring1: { top: 14, left: 14, right: 14, bottom: 14, opacity: 0.12 },
+    ring2: { top: 2, left: 2, right: 2, bottom: 2, opacity: 0.06 },
+    ring3: { top: -8, left: -8, right: -8, bottom: -8, opacity: 0.03 },
+    heroSub: { alignItems: 'center', gap: 7, marginTop: 8 },
+    heroDot: { width: 3, height: 3, borderRadius: 1.5, backgroundColor: C.textMuted },
   })

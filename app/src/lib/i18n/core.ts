@@ -53,6 +53,7 @@ export const core: Catalog = {
     'common.use': 'Use',
     'common.today': 'Today',
     'common.yesterday': 'Yesterday',
+    'core.wordmark': 'Moch',
   },
   ar: {
     'mochi.mascot': 'موتشي التميمة',
@@ -102,6 +103,7 @@ export const core: Catalog = {
     'common.use': 'استخدام',
     'common.today': 'اليوم',
     'common.yesterday': 'أمس',
+    'core.wordmark': 'Moch',
   },
   zh: {
     'mochi.mascot': '吉祥物 Mochi',
@@ -151,6 +153,7 @@ export const core: Catalog = {
     'common.use': '使用',
     'common.today': '今天',
     'common.yesterday': '昨天',
+    'core.wordmark': 'Moch',
   },
   fr: {
     'mochi.mascot': 'Mochi la mascotte',
@@ -200,5 +203,6 @@ export const core: Catalog = {
     'common.use': 'Utiliser',
     'common.today': "Aujourd'hui",
     'common.yesterday': 'Hier',
+    'core.wordmark': 'Moch',
   },
 }

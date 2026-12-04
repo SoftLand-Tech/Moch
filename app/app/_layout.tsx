@@ -7,6 +7,7 @@ import { useStore } from '@nanostores/react'
 import * as Clipboard from 'expo-clipboard'
 import * as Linking from 'expo-linking'
 import * as SplashScreen from 'expo-splash-screen'
+import * as Font from 'expo-font'
 import { initPush, registerPushIfGranted, dismissMochNotifications, lastNotificationResponse, onNotificationResponse, clearLastNotificationResponse, type NotificationTarget } from '../src/lib/push'
 import { log, logText } from '../src/lib/log'
 import { AnimatedSplash } from '../src/components/AnimatedSplash'
@@ -82,6 +83,7 @@ export default function RootLayout() {
   const pendingOpen = useStore(pendingOpenStoredId)
   const sharedIn = useStore(shareInInbox)
   const [splashGone, setSplashGone] = useState(false)
+  const [fontsReady, setFontsReady] = useState(false)
   const [copiedDiag, setCopiedDiag] = useState(false)
   // Rendered as the stable last sibling of both layout branches, so the
   // branch switch (saved config loading in) never remounts it mid-animation.
@@ -89,12 +91,29 @@ export default function RootLayout() {
 
 
   useEffect(() => {
-    // First commit has the overlay (a pixel-match of the native splash) on
-    // top — safe to drop the native one now. iOS gets the fade; web no-ops.
-    try {
-      SplashScreen.setOptions({ fade: true, duration: 300 })
-      SplashScreen.hide()
-    } catch {}
+    // Load the six named static fonts BEFORE anything renders, then drop the
+    // native splash. The splash wait above already keeps the native splash up
+    // from module scope; this extends it until Font.loadAsync resolves so no
+    // screen paints with a fallback face.
+    void (async () => {
+      try {
+        await Font.loadAsync({
+          Inter_400Regular: require('../assets/fonts/Inter_400Regular.ttf'),
+          Inter_500Medium: require('../assets/fonts/Inter_500Medium.ttf'),
+          Inter_600SemiBold: require('../assets/fonts/Inter_600SemiBold.ttf'),
+          Inter_700Bold: require('../assets/fonts/Inter_700Bold.ttf'),
+          JetBrainsMono_400Regular: require('../assets/fonts/JetBrainsMono_400Regular.ttf'),
+          JetBrainsMono_500Medium: require('../assets/fonts/JetBrainsMono_500Medium.ttf'),
+        })
+      } catch {}
+      setFontsReady(true)
+      // First commit has the overlay (a pixel-match of the native splash) on
+      // top — safe to drop the native one now. iOS gets the fade; web no-ops.
+      try {
+        SplashScreen.setOptions({ fade: true, duration: 300 })
+        SplashScreen.hide()
+      } catch {}
+    })()
     hookChatEvents()
     // Every dial re-checks the backend identity (re-pair via deep link,
     // saved-server switch, reconnect). The boot path below additionally
@@ -308,6 +327,16 @@ export default function RootLayout() {
     () => setLinkMsg((m) => linkToast(m, { type: 'dismiss' })),
     [],
   )
+
+  // Hold every screen until the fonts are registered — the native splash is
+  // still covering the app here, so this is an invisible frame, not a flash.
+  if (!fontsReady) {
+    return (
+      <KeyboardProvider>
+        <View style={{ flex: 1, backgroundColor: C.bg }} />
+      </KeyboardProvider>
+    )
+  }
 
   if (!cfg) {
     return (
