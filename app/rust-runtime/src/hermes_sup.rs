@@ -8,6 +8,7 @@ use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,10 @@ const BOOT_RETRY_DELAYS_S: [u64; 3] = [5, 15, 60];
 static CHILD_PID: OnceLock<Mutex<Option<libc::pid_t>>> = OnceLock::new();
 static INSTALL_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static BOOT_THREAD_LOCK: OnceLock<Mutex<bool>> = OnceLock::new();
+/// Set by stop_hermes_gateway(), cleared by start_hermes_gateway_async().
+/// The supervisor loop polls it so a guest-tree replacement can wait for the
+/// loop to exit instead of racing a respawn into the removed rootfs.
+static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 fn child_pid_lock() -> &'static Mutex<Option<libc::pid_t>> {
     CHILD_PID.get_or_init(|| Mutex::new(None))
@@ -36,6 +41,19 @@ fn port_accepts(port: u16) -> bool {
         Err(_) => return false,
     };
     TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok()
+}
+
+/// Sleep in short slices so a stop request wakes the retry backoff promptly.
+/// Returns false when the supervisor should stop instead of sleeping on.
+fn sleep_unless_stopped(d: Duration) -> bool {
+    let deadline = Instant::now() + d;
+    while Instant::now() < deadline {
+        if STOP_REQUESTED.load(Ordering::SeqCst) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    !STOP_REQUESTED.load(Ordering::SeqCst)
 }
 
 pub fn load_or_mint_token(hermes_home: &Path) -> Result<String, String> {
@@ -360,6 +378,16 @@ fn supervised_loop() {
         return;
     }
 
+    // A guest-tree replacement may have requested a stop while the (possibly
+    // long) Hermes install above was running; do not spawn into a tree that
+    // is about to be replaced.
+    if STOP_REQUESTED.load(Ordering::SeqCst) {
+        if let Ok(mut b) = boot_thread_lock().lock() {
+            *b = false;
+        }
+        return;
+    }
+
     let token = match load_or_mint_token(&cfg.hermes_home) {
         Ok(t) => t,
         Err(e) => {
@@ -385,6 +413,10 @@ fn supervised_loop() {
 
     let mut attempt = 0usize;
     loop {
+        if STOP_REQUESTED.load(Ordering::SeqCst) {
+            kill_child_pid();
+            break;
+        }
         if let Ok(mut g) = gateway_lock().lock() {
             g.starting = true;
             g.error = None;
@@ -393,6 +425,9 @@ fn supervised_loop() {
         // If port is already serving from a previous run, adopt it; otherwise spawn.
         if !port_accepts(HERMES_PORT) {
             kill_child_pid();
+            if STOP_REQUESTED.load(Ordering::SeqCst) {
+                break;
+            }
             let pid = match spawn_hermes_proot(&cfg, &token) {
                 Ok(p) => p,
                 Err(e) => {
@@ -407,11 +442,20 @@ fn supervised_loop() {
             if let Ok(mut cp) = child_pid_lock().lock() {
                 *cp = Some(pid);
             }
+            // A stop requested during spawn must not leave this child running
+            // in a tree that is about to be deleted.
+            if STOP_REQUESTED.load(Ordering::SeqCst) {
+                kill_child_pid();
+                break;
+            }
 
             // Wait up to 90s for port 9119 to listen, or child to die early
             let deadline = Instant::now() + Duration::from_secs(90);
             let mut died_early = false;
             while Instant::now() < deadline {
+                if STOP_REQUESTED.load(Ordering::SeqCst) {
+                    break;
+                }
                 if port_accepts(HERMES_PORT) {
                     break;
                 }
@@ -422,6 +466,10 @@ fn supervised_loop() {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(250));
+            }
+            if STOP_REQUESTED.load(Ordering::SeqCst) {
+                kill_child_pid();
+                break;
             }
 
             if died_early || !port_accepts(HERMES_PORT) {
@@ -436,7 +484,9 @@ fn supervised_loop() {
                 if attempt < BOOT_RETRY_DELAYS_S.len() {
                     let delay = BOOT_RETRY_DELAYS_S[attempt];
                     attempt += 1;
-                    std::thread::sleep(Duration::from_secs(delay));
+                    if !sleep_unless_stopped(Duration::from_secs(delay)) {
+                        break;
+                    }
                     continue;
                 }
                 if let Ok(mut g) = gateway_lock().lock() {
@@ -464,7 +514,8 @@ fn supervised_loop() {
                 let w = unsafe { libc::waitpid(pid, &mut st, 0) };
                 if w != 0 {
                     // Check if we were explicitly stopped
-                    let stopped_explicitly = child_pid_lock().lock().map(|g| g.is_none()).unwrap_or(true);
+                    let stopped_explicitly = STOP_REQUESTED.load(Ordering::SeqCst)
+                        || child_pid_lock().lock().map(|g| g.is_none()).unwrap_or(true);
                     if stopped_explicitly {
                         if let Ok(mut b) = boot_thread_lock().lock() {
                             *b = false;
@@ -474,7 +525,9 @@ fn supervised_loop() {
                     break;
                 }
             } else {
-                std::thread::sleep(Duration::from_secs(2));
+                if !sleep_unless_stopped(Duration::from_secs(2)) {
+                    break;
+                }
                 if !port_accepts(HERMES_PORT) {
                     break;
                 }
@@ -484,7 +537,9 @@ fn supervised_loop() {
         if attempt < BOOT_RETRY_DELAYS_S.len() {
             let delay = BOOT_RETRY_DELAYS_S[attempt];
             attempt += 1;
-            std::thread::sleep(Duration::from_secs(delay));
+            if !sleep_unless_stopped(Duration::from_secs(delay)) {
+                break;
+            }
         } else {
             if let Ok(mut g) = gateway_lock().lock() {
                 g.started = false;
@@ -513,6 +568,9 @@ pub fn start_hermes_gateway_async() -> bool {
     if *started_lock {
         return true;
     }
+    // No supervisor is alive, so a stop requested by a guest-tree replacement
+    // has been satisfied; this fresh loop serves the new tree.
+    STOP_REQUESTED.store(false, Ordering::SeqCst);
     if let Ok(mut g) = gateway_lock().lock() {
         g.starting = true;
         g.error = None;
@@ -524,10 +582,31 @@ pub fn start_hermes_gateway_async() -> bool {
 }
 
 pub fn stop_hermes_gateway() {
+    STOP_REQUESTED.store(true, Ordering::SeqCst);
     kill_child_pid();
     if let Ok(mut g) = gateway_lock().lock() {
         g.started = false;
         g.starting = false;
+    }
+}
+
+/// Stop the supervisor and wait up to `timeout` for its thread to exit.
+/// Callers that delete or replace the guest tree must use this (not just
+/// `stop_hermes_gateway`): a loop that keeps running respawns Hermes into the
+/// removed rootfs and then gives up, leaving the gateway down. Returns false
+/// on timeout — the caller must then leave the tree alone.
+pub fn stop_gateway_and_wait(timeout: Duration) -> bool {
+    stop_hermes_gateway();
+    let deadline = Instant::now() + timeout;
+    loop {
+        let running = boot_thread_lock().lock().map(|b| *b).unwrap_or(false);
+        if !running {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

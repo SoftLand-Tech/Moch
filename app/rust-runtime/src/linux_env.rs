@@ -1,3 +1,5 @@
+use crate::hermes_sup;
+use crate::opencode_sup;
 use crate::state::{get_config, jni_download_file, RuntimeConfig};
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
@@ -631,8 +633,40 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
     // than leave a mis-sized tree.
     let stamp_mismatch =
         stamp.rootfs.is_some() && stamp.rootfs.as_deref() != Some(rootfs_id.as_str());
-    if rootfs.exists() && (stamp_mismatch || (bundled && stamp.rootfs.is_none())) {
-        let _ = fs::remove_dir_all(&rootfs);
+    // The bundled guest is complete only when proot AND both shim libs are
+    // present — os-release alone is not a guest (BUG-123's lesson). An
+    // interrupted reset can leave exactly this state with a matching stamp;
+    // status() then reports "not installed" and Settings offers Install, so
+    // repair from the local bundle instead of dead-ending on "reinstall from
+    // Settings" (which hits this same check).
+    let bundled_incomplete = bundled
+        && (!proot_bin.exists()
+            || !lib_dir.join("libtalloc.so.2").exists()
+            || !lib_dir.join("libandroid-shmem.so").exists());
+    if rootfs.exists()
+        && (stamp_mismatch || (bundled && (stamp.rootfs.is_none() || bundled_incomplete)))
+    {
+        // Processes may still be running inside the old tree (a distro
+        // switch): stop the guest services and let the Hermes supervisor exit
+        // before its rootfs disappears. Otherwise the old gateway keeps
+        // serving a deleted tree, and the supervisor respawns into a venv
+        // that no longer exists and gives up — leaving the gateway down until
+        // the app restarts.
+        if !hermes_sup::stop_gateway_and_wait(Duration::from_secs(15)) {
+            let e = "the old Linux guest is still shutting down — try again in a moment".to_string();
+            steps.push(format!("rootfs: FAILED {e}"));
+            let _ = fs::remove_dir_all(&tmp_base);
+            return json!({ "ok": false, "error": e, "steps": steps });
+        }
+        let _ = opencode_sup::stop_server();
+        if let Err(e) = fs::remove_dir_all(&rootfs) {
+            // Fail closed: a half-removed tree can still have etc/os-release,
+            // and proceeding would write the new stamp over stale files.
+            let e = format!("removing the old Linux guest: {e}");
+            steps.push(format!("rootfs: FAILED {e}"));
+            let _ = fs::remove_dir_all(&tmp_base);
+            return json!({ "ok": false, "error": e, "steps": steps });
+        }
     }
     if !rootfs.join("etc").join("os-release").exists() {
         if bundled {
@@ -672,13 +706,6 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
             }
             steps.push("rootfs: ok".to_string());
         }
-    } else if bundled && !proot_bin.exists() {
-        // os-release alone is not a guest (BUG-123's lesson): a tree whose
-        // proot went missing must fail loudly here, not at first exec.
-        let e = "bundled Alpine tree is incomplete (bin/proot missing) — reinstall from Settings".to_string();
-        steps.push(format!("alpine bundle: FAILED {e}"));
-        let _ = fs::remove_dir_all(&tmp_base);
-        return json!({ "ok": false, "error": e, "steps": steps });
     }
     let _ = fs::remove_dir_all(&tmp_base);
 
