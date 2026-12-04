@@ -441,11 +441,12 @@ kbd{padding:1px 5px;border:1px solid rgba(255,255,255,.16);border-bottom-width:2
 .blogo.sm{width:24px;height:24px}
 .blogo img{display:block}
 
-/* sidebar tools: compact grid instead of a long list */
-.tgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
-.tcell{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 4px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text-2);font:500 11.5px/1 var(--ui);cursor:pointer}
 .d-body .fchip{margin:2px 4px 0}
 .d-body .list{margin-bottom:4px}
+
+/* sidebar tools: a plain list, bare icons */
+.mitem{display:flex;align-items:center;gap:12px;min-height:40px;padding:0 6px;color:var(--text);font:500 13.5px/1 var(--ui);cursor:pointer}
+.mitem .ic{color:var(--accent)}
 </style>
 </head>
 <body data-view="single">
@@ -803,11 +804,11 @@ add({
 add({
   id: 'sidebar', group: 'Chat', title: 'Sidebar', route: 'Sidebar.tsx',
   states: [{ k: 'main', l: 'Sidebar' }],
-  notes: [['d', 'Navigation only: New chat, the work tools, Settings in the bottom corner.']],
+  notes: [['d', 'New chat, a plain list of tools, a gear in the bottom corner.']],
   render() {
     const base = SCREENS.find((x) => x.id === 'chat').render('talk');
     const tools = [['folder', 'Projects'], ['inbox', 'Inbox'], ['bot', 'Fleet'], ['users', 'Crew'], ['timer', 'Automations']];
-    const drawer = `<div class="scrim"></div><nav class="drawer" aria-label="Sidebar"><div class="d-head">${logo(28)}<span class="wordmark">Moch</span><span class="grow"></span>${icbtn('x', { label: 'Close sidebar' })}</div><div class="d-body">${btnP('New chat', 'plus', 'block')}${secH('grid', 'Tools')}<div class="tgrid">${tools.map(([i, t]) => `<span class="tcell">${tile(i)}<span>${t}</span></span>`).join('')}</div></div><div class="d-foot"><span class="fchip" style="height:32px">${ic('gear', 15)}Settings</span></div></nav>`;
+    const drawer = `<div class="scrim"></div><nav class="drawer" aria-label="Sidebar"><div class="d-head">${logo(28)}<span class="wordmark">Moch</span><span class="grow"></span>${icbtn('x', { label: 'Close sidebar' })}</div><div class="d-body">${btnP('New chat', 'plus', 'block')}${secH('grid', 'Tools')}${tools.map(([i, t]) => `<span class="mitem">${ic(i, 19)}<span>${t}</span></span>`).join('')}</div><div class="d-foot">${icbtn('gear', { label: 'Settings' })}</div></nav>`;
     return base.replace('<span class="home"></span>', drawer + '<span class="home"></span>');
   },
 });
