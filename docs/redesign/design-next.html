@@ -124,8 +124,16 @@ kbd{padding:1px 5px;border:1px solid rgba(255,255,255,.16);border-bottom-width:2
 .home{position:absolute;bottom:8px;left:50%;z-index:7;width:116px;height:4px;margin-inline-start:-58px;border-radius:999px;background:var(--text-2);opacity:.4;pointer-events:none}
 
 /* layout */
-.screen{position:absolute;inset:0;overflow:hidden;animation:rise var(--t-enter) var(--ease) both}
-@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.screen{position:absolute;inset:0;overflow:hidden;animation:screenPush var(--t-enter) var(--ease) both}
+.screen.fade{animation-name:screenFade}
+.screen.pop{animation-name:screenPop}
+@keyframes screenPush{from{opacity:0;transform:translateX(22px)}to{opacity:1;transform:none}}
+@keyframes screenPop{from{opacity:0;transform:translateX(-22px)}to{opacity:1;transform:none}}
+@keyframes screenFade{from{opacity:0}to{opacity:1}}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+/* content staggers in under the screen transition */
+.content>*{animation:rise var(--t-enter) var(--ease) both}
+.content>*:nth-child(2){animation-delay:25ms}.content>*:nth-child(3){animation-delay:50ms}.content>*:nth-child(4){animation-delay:75ms}.content>*:nth-child(5){animation-delay:100ms}.content>*:nth-child(6){animation-delay:125ms}.content>*:nth-child(7){animation-delay:150ms}.content>*:nth-child(n+8){animation-delay:175ms}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 .content{position:absolute;inset:0;z-index:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:var(--pt,96px) 12px var(--pb,28px)}
 .content::-webkit-scrollbar{display:none}
@@ -228,14 +236,22 @@ kbd{padding:1px 5px;border:1px solid rgba(255,255,255,.16);border-bottom-width:2
 .acc+.acc{margin-top:8px}
 .acc-h{display:flex;align-items:center;gap:10px;padding:8px 10px}
 .acc-h .rt{font:600 11.5px/1 var(--ui);letter-spacing:.1em;text-transform:uppercase}
-.acc-b{padding:8px;background:var(--well);border-top:1px solid var(--line)}
+.acc-b{display:grid;grid-template-rows:1fr;padding:8px;background:var(--well);border-top:1px solid var(--line);transition:grid-template-rows 240ms var(--ease),padding 240ms var(--ease),border-color 240ms var(--ease)}
+.acc-b .acc-i{min-height:0;overflow:hidden}
+.acc.closed .acc-b{grid-template-rows:0fr;padding-top:0;padding-bottom:0;border-top-color:transparent}
+.acc-h{cursor:pointer}
+.acc-h .chev{transition:transform 240ms var(--ease)}
+.acc.closed .acc-h .chev{transform:rotate(180deg)}
 .tpl{display:flex;align-items:center;gap:10px;padding:7px 8px;background:var(--card);border:1px solid var(--line);border-radius:8px}
 .tpl+.tpl{margin-top:5px}
 .tpl .rt{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 
 /* overlays */
 .scrim{position:absolute;inset:0;z-index:5;background:rgba(4,3,10,.56);animation:fade var(--t-menu) var(--ease) both}
-.sheet{position:absolute;inset-inline:0;bottom:0;z-index:6;max-height:88%;overflow-y:auto;scrollbar-width:none;padding:6px 12px 18px;border-top:1px solid var(--line);border-radius:18px 18px 0 0;background:var(--card);animation:rise var(--t-enter) var(--ease) both}
+.scrim.closing{animation:fadeOut 200ms var(--ease) both}
+@keyframes fadeOut{from{opacity:1}to{opacity:0}}
+.sheet{position:absolute;inset-inline:0;bottom:0;z-index:6;max-height:88%;overflow-y:auto;scrollbar-width:none;padding:6px 12px 18px;border-top:1px solid var(--line);border-radius:18px 18px 0 0;background:var(--card);animation:sheetIn var(--t-enter) var(--ease) both;transform-origin:50% 100%}
+@keyframes sheetIn{from{opacity:0;transform:translateY(28px)}to{opacity:1;transform:none}}
 .sheet::-webkit-scrollbar{display:none}
 .grab{width:36px;height:4px;margin:0 auto 8px;border-radius:999px;background:var(--line-2)}
 .sh-head{display:flex;align-items:flex-start;gap:12px;margin-top:4px}
@@ -272,6 +288,12 @@ kbd{padding:1px 5px;border:1px solid rgba(255,255,255,.16);border-bottom-width:2
 .f-sub{color:var(--text-3);font:400 11.5px/1.4 var(--ui)}
 .f-links{display:flex;align-items:center;gap:10px;margin-top:6px;color:var(--text-3);font:400 11.5px/1 var(--ui)}
 .f-links i{width:1px;height:14px;background:var(--line-2)}
+/* press feedback and state colour transitions */
+.btn,.pill,.fchip,.tab,.lrow,.opt,.dbtn,.throw,.mitem,.rbtn-accent,.icbtn,.rbtn,.tag,.vchip,.tcell,.model-chip,.mchip{transition:transform var(--t-fast) var(--ease),background-color var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease),color var(--t-fast) var(--ease),opacity var(--t-fast) var(--ease)}
+.btn:active,.pill:active,.fchip:active,.tab:active,.lrow:active,.opt:active,.dbtn:active,.throw:active,.mitem:active,.rbtn-accent:active,.icbtn:active,.rbtn:active,.tcell:active{transform:scale(.97)}
+.btn:disabled:active{transform:none}
+.phone,.list,.pcard,.acc,.content,.appbar,.subbar,.sheet,.drawer,.field,.mrow,.tile{transition:background-color 240ms var(--ease),border-color 240ms var(--ease),color 240ms var(--ease)}
+.radio .ic{animation:rise 160ms var(--ease) both}
 @media (prefers-reduced-motion:reduce){.phone *,.phone{animation:none!important;transition:none!important}}
 /* ─────────────── composite components ─────────────── */
 /* hero (entry, empty chat) */
@@ -379,8 +401,12 @@ kbd{padding:1px 5px;border:1px solid rgba(255,255,255,.16);border-bottom-width:2
 .handoff .av svg{display:block}
 
 /* sidebar */
-.drawer{position:absolute;inset-block:0;inset-inline-start:0;z-index:6;width:280px;display:flex;flex-direction:column;border-inline-end:1px solid var(--line);background:var(--bg);animation:slidein var(--t-enter) var(--ease) both}
-@keyframes slidein{from{transform:translateX(-20px);opacity:0}to{transform:none;opacity:1}}
+.drawer{position:absolute;inset-block:0;inset-inline-start:0;z-index:6;width:280px;display:flex;flex-direction:column;border-inline-end:1px solid var(--line);background:var(--bg);animation:drawerIn 280ms var(--ease) both}
+.drawer.closing{animation:drawerOut 220ms var(--ease) both}
+@keyframes drawerIn{from{transform:translateX(-28px);opacity:0}to{transform:none;opacity:1}}
+@keyframes drawerOut{from{transform:none;opacity:1}to{transform:translateX(-28px);opacity:0}}
+.d-body>*{animation:rise 280ms var(--ease) both}
+.d-body>*:nth-child(2){animation-delay:30ms}.d-body>*:nth-child(3){animation-delay:60ms}.d-body>*:nth-child(4){animation-delay:90ms}.d-body>*:nth-child(n+5){animation-delay:120ms}
 .d-head{display:flex;align-items:center;gap:8px;flex:none;height:72px;padding:24px 4px 0 12px}
 .d-body{flex:1;overflow-y:auto;scrollbar-width:none;padding:4px 12px 12px}
 .d-body::-webkit-scrollbar{display:none}
@@ -544,11 +570,12 @@ const statusBar = () => `<div class="sb"><span>9:41</span><span class="sb-ic"><s
 /* ───────────────────────── primitives ───────────────────────── */
 /* tinted icon tile. v = CSS color variable name, e.g. '--mint' */
 const tile = (icon, o = {}) => `<span class="tile${o.cls ? ' ' + o.cls : ''}">${o.lt ? `<span class="lt">${o.lt}</span>` : icon ? ic(icon, o.s || 17) : ''}</span>`;
-const icbtn = (icon, o = {}) => `<button class="icbtn${o.cls ? ' ' + o.cls : ''}" type="button" aria-label="${o.label || ''}">${ic(icon, o.s || 21)}${o.badge ? '<span class="badge"></span>' : ''}</button>`;
-const lrow = (o) => `<div class="lrow${o.on ? ' on' : ''}">${o.lead || (o.brand ? brand(o.brand) : o.icon || o.lt || o.v ? tile(o.icon, { v: o.v, lt: o.lt }) : '')}<span class="lbody"><span class="rt">${o.title}</span>${o.sub ? `<span class="rs${o.wrap ? ' wrap' : ''}">${o.sub}</span>` : ''}</span>${o.end ? `<span class="end">${o.end}</span>` : ''}${o.chev ? ic('chev', 18, 1.75, 'chev') : ''}</div>`;
+const to = (html, target) => (target ? html.replace('<button', `<button data-go="${target}"`) : html);
+const icbtn = (icon, o = {}) => `<button class="icbtn${o.cls ? ' ' + o.cls : ''}" type="button" aria-label="${o.label || ''}"${o.go ? ` data-go="${o.go}"` : ''}${o.toggle ? ` data-toggle="${o.toggle}"` : ''}>${ic(icon, o.s || 21)}${o.badge ? '<span class="badge"></span>' : ''}</button>`;
+const lrow = (o) => `<div class="lrow${o.on ? ' on' : ''}"${o.go ? ` data-go="${o.go}"` : ''}${o.close ? ` data-close="${o.close}"` : ''}>${o.lead || (o.brand ? brand(o.brand) : o.icon || o.lt || o.v ? tile(o.icon, { v: o.v, lt: o.lt }) : '')}<span class="lbody"><span class="rt">${o.title}</span>${o.sub ? `<span class="rs${o.wrap ? ' wrap' : ''}">${o.sub}</span>` : ''}</span>${o.end ? `<span class="end">${o.end}</span>` : ''}${o.chev ? ic('chev', 18, 1.75, 'chev') : ''}</div>`;
 const list = (rows, cls = '') => `<div class="list${cls ? ' ' + cls : ''}">${Array.isArray(rows) ? rows.join('') : rows}</div>`;
 const secH = (icon, t, end = '') => `<div class="sec-h">${ic(icon, 14)}<span>${t}</span>${end}</div>`;
-const secRow = (t, count, action, icon) => `<div class="sec-row"><span class="sec-h">${t}</span><span class="count">${count}</span>${action ? `<button class="btn" type="button">${icon ? ic(icon, 17) : ''}${action}</button>` : ''}</div>`;
+const secRow = (t, count, action, icon, go) => `<div class="sec-row"><span class="sec-h">${t}</span><span class="count">${count}</span>${action ? `<button class="btn" type="button"${go ? ` data-go="${go}"` : ''}>${icon ? ic(icon, 17) : ''}${action}</button>` : ''}</div>`;
 const mchip = (icon, text) => `<span class="mchip">${icon ? ic(icon, 12) : ''}${text}</span>`;
 const tag = (t, cls = 'gray') => `<span class="tag ${cls}">${t}</span>`;
 const vchip = (icon, text) => `<span class="vchip">${icon ? ic(icon, 16) : ''}${text}</span>`;
@@ -561,13 +588,13 @@ const flabel = (t, end = '') => `<div class="flabel" style="display:flex;justify
 const btnP = (t, icon, cls = '') => `<button class="btn ${cls}" type="button">${icon ? ic(icon, 17) : ''}${t}</button>`;
 const btnG = (t, icon, cls = '') => `<button class="btn ghost ${cls}" type="button">${icon ? ic(icon, 17) : ''}${t}</button>`;
 const btnD = (t, icon, cls = '') => `<button class="btn danger ${cls}" type="button">${icon ? ic(icon, 17) : ''}${t}</button>`;
-const pill = (t, icon) => `<button class="pill" type="button">${icon ? ic(icon, 14) : ''}${t}</button>`;
+const pill = (t, icon, go) => `<button class="pill" type="button"${go ? ` data-go="${go}"` : ''}>${icon ? ic(icon, 14) : ''}${t}</button>`;
 const modelChip = (t, maker = 'anthropic') => `<span class="model-chip">${brandMini(maker)}${t}</span>`;
 
 /* cards */
-const pcard = (o) => `<article class="pcard"><div class="phead">${o.lead || (o.brand ? brand(o.brand, { cls: 'lg' }) : tile('folder'))}<div class="pbody"><div class="pt">${o.title}</div>${o.chips ? `<div class="mchips">${o.chips}</div>` : ''}${o.sub ? `<div class="rs wrap" style="margin-top:6px">${o.sub}</div>` : ''}</div>${o.menu ? `<button class="icbtn" style="width:36px;height:36px" type="button" aria-label="Options">${ic('kebab', 18)}</button>` : ''}</div>${o.body || ''}${o.foot ? `<div class="pfoot">${o.foot}</div>` : ''}</article>`;
+const pcard = (o) => `<article class="pcard"><div class="phead">${o.lead || (o.brand ? brand(o.brand, { cls: 'lg' }) : tile('folder'))}<div class="pbody"><div class="pt">${o.title}</div>${o.chips ? `<div class="mchips">${o.chips}</div>` : ''}${o.sub ? `<div class="rs wrap" style="margin-top:6px">${o.sub}</div>` : ''}</div>${o.menu ? `<button class="icbtn" style="width:36px;height:36px" type="button" aria-label="Options"${o.menuGo ? ` data-go="${o.menuGo}"` : ''}>${ic('kebab', 18)}</button>` : ''}</div>${o.body || ''}${o.foot ? `<div class="pfoot">${o.foot}</div>` : ''}</article>`;
 const opt = (o) => `<div class="opt${o.on ? ' on' : ''}">${o.lead || (o.brand ? brand(o.brand) : tile(o.icon, { v: o.v, lt: o.lt }))}<span class="lbody"><span class="rt">${o.title}</span>${o.sub ? `<span class="rs">${o.sub}</span>` : ''}</span><span class="end">${o.end != null ? o.end : chev}</span></div>`;
-const acc = (o) => `<div class="acc"><div class="acc-h">${tile(o.icon, { v: o.v, lt: o.lt })}<span class="lbody"><span class="rt">${o.title}</span></span><span class="end"><span class="count">${o.count}</span></span>${ic(o.open === false ? 'chevDown' : 'chevUp', 18, 1.75, 'chev')}</div>${o.open === false ? '' : `<div class="acc-b">${o.body || ''}</div>`}</div>`;
+const acc = (o) => `<div class="acc"><div class="acc-h">${tile(o.icon, { v: o.v, lt: o.lt })}<span class="lbody"><span class="rt">${o.title}</span></span><span class="end"><span class="count">${o.count}</span></span>${ic(o.open === false ? 'chevDown' : 'chevUp', 18, 1.75, 'chev')}</div>${o.open === false ? '' : `<div class="acc-b"><div class="acc-i">${o.body || ''}</div></div>`}</div>`;
 const tpl = (o) => `<div class="tpl">${o.brand ? brand(o.brand, { cls: 'sm' }) : tile(o.icon, { v: o.v, lt: o.lt, s: IS(17) })}<span class="lbody"><span class="rt">${o.title}</span>${o.sub ? `<span class="rs">${o.sub}</span>` : ''}</span><span class="end">${o.end != null ? o.end : chev}</span></div>`;
 
 /* sheet parts */
@@ -579,13 +606,13 @@ const ctabar = (inner) => `<div class="ctabar">${inner}</div>`;
 
 /* shells (inner content of .screen; the viewer adds .screen) */
 const appbar = (o = {}) => `<header class="appbar"><span class="logo">${logo(30)}</span><span class="wordmark">Moch</span><span class="grow"></span>${o.right || ''}</header>`;
-const subbar = (o = {}) => `<header class="subbar"><button class="back" type="button" aria-label="Back">${ic('back', 21)}</button><span class="ttl">${o.title || ''}</span>${o.act ? `<span class="act">${o.act}</span>` : ''}</header>`;
+const subbar = (o = {}) => `<header class="subbar"><button class="back" type="button" aria-label="Back" data-back>${ic('back', 21)}</button><span class="ttl">${o.title || ''}</span>${o.act ? `<span class="act">${o.act}</span>` : ''}</header>`;
 const root = (o = {}) => `${statusBar()}${appbar(o)}<div class="content"${o.scroll ? ' data-scroll="bottom"' : ''} style="--pt:${o.pt || 88}px;--pb:${o.pb || 28}px">${o.content || ''}</div>${o.dock || ''}${o.overlay || ''}<span class="home"></span>`;
 /* sub-page: back arrow, centred title, content, and the action as the last element of the content.
    It only sticks to the bottom edge when the content is taller than the screen. */
 const sub = (o = {}) => `${statusBar()}${subbar(o)}<div class="content"${o.scroll ? ' data-scroll="bottom"' : ''} style="--pt:${o.pt || 92}px;--pb:${o.cta ? 12 : (o.pb || 28)}px">${o.content || ''}${o.cta ? `<div class="ctabar">${o.cta}</div>` : ''}</div>${o.dock || ''}${o.overlay || ''}<span class="home"></span>`;
 /* floating controls for chat / terminal / browser */
-const pgroup = (icons, extra = '') => `<span class="pgroup">${icons.map(([n, on, l]) => icbtn(n, { cls: (on ? 'on ' : '') + (extra || ''), label: l })).join('')}</span>`;
+const pgroup = (icons, extra = '') => `<span class="pgroup">${icons.map(([n, on, l, go, toggle]) => icbtn(n, { cls: (on ? 'on ' : '') + (extra || ''), label: l, go, toggle })).join('')}</span>`;
 const floats = (o) => `<div class="floats">${o.left || ''}<span style="display:flex;flex-direction:column;align-items:flex-end;gap:0;margin-inline-start:auto">${o.right || ''}${o.tab ? `<span class="ftab">${ic(o.tabIcon || 'termSquare', 16)}${o.tab}</span>` : ''}</span></div>`;
 
 /* composer: the model changer is a chip inside the input, most-apps style */
@@ -666,7 +693,7 @@ add({
   render(s) {
     const err = s === 'error';
     const body = err
-      ? `<p class="hero-t">Gateway did not respond</p><div style="display:flex;flex-direction:column;gap:8px;width:230px;margin-top:20px">${btnP('Try again', 'refresh')}${btnG('Open Moch anyway')}</div>`
+      ? `<p class="hero-t">Gateway did not respond</p><div style="display:flex;flex-direction:column;gap:8px;width:230px;margin-top:20px">${to(btnP('Try again', 'refresh'), 'entry/starting')}${to(btnG('Open Moch anyway'), 'home/list')}</div>`
       : `<p class="hero-t">Starting your agent…</p><div class="prog"><i style="width:62%"></i></div>`;
     return `${statusBar()}<div class="content" style="--pt:0;--pb:0;display:flex;flex-direction:column"><div class="hero" style="flex:1;justify-content:center;padding-top:0"><div class="rings"><i></i><i></i><i></i><span class="hero-ic">${mochi(err ? 'error' : 'greeting', 54)}</span></div><p class="hero-t" style="font-size:22px;font-weight:600">Moch</p><div class="hero-s"><span>Your agent, on this phone</span></div><div style="height:22px"></div>${body}</div><p class="mono" style="position:absolute;bottom:28px;inset-inline:0;text-align:center;color:var(--text-4);font-size:11px">1.0.53-beta.12</p></div><span class="home"></span>`;
   },
@@ -687,7 +714,7 @@ add({
         lrow({ icon: 'grid', v: '--cyan', title: 'tmux', end: tag('Failed', 'red') }),
       ])}<div class="prog" style="width:100%;margin-top:14px"><i style="width:58%"></i></div><p class="note">Running: <span class="mono">apt-get update…</span></p>` });
     const rec = tag('Recommended', 'accent');
-    return sub({ title: 'Linux environment', cta: `${btnP('Install & Continue')}${btnG('Skip')}`, content: `
+    return sub({ title: 'Linux environment', cta: `${to(btnP('Install & Continue'), 'onb-env/installing')}${to(btnG('Skip'), 'onb-thinker/pick')}`, content: `
       ${secH('box', 'Distribution')}
       ${opt({ brand: 'ubuntu', on: true, title: 'Ubuntu 24.04 LTS', sub: 'Full apt ecosystem', end: ic('checkCircle', 22) })}
       ${opt({ brand: 'debian', title: 'Debian 12', sub: 'Minimal guest, about 190 MB' })}
@@ -708,14 +735,14 @@ add({
   states: [{ k: 'pick', l: 'Pick' }, { k: 'failed', l: 'Server failed' }],
   notes: [['d', 'One portrait card per thinker.']],
   render(s) {
-    if (s === 'failed') return sub({ title: 'Choose a thinker', cta: `${btnP('Continue in one-shot mode')}${btnG('Retry server mode')}`, content: `
+    if (s === 'failed') return sub({ title: 'Choose a thinker', cta: `${to(btnP('Continue in one-shot mode'), 'onb-providers/list')}${to(btnG('Retry server mode'), 'onb-thinker/pick')}`, content: `
       ${opt({ brand: 'opencode', on: true, title: 'OpenCode', end: ic('checkCircle', 22) })}
       ${opt({ lead: tile('alert'), title: 'Server did not start', sub: 'One-shot mode still works', end: '' })}
       ${secH('activity', 'Diagnostics')}${list([
         lrow({ icon: 'file', title: 'Show diagnostics', chev: true }),
         lrow({ icon: 'play', v: '--mint', title: 'Test one-shot mode', chev: true }),
       ])}` });
-    return sub({ title: 'Choose a thinker', cta: btnP('Continue'), content: `
+    return sub({ title: 'Choose a thinker', cta: to(btnP('Continue'), 'onb-providers/list'), content: `
       ${opt({ lead: `<span class="blogo">${logo(26)}</span>`, on: true, title: 'Moch (hermes)', sub: 'Fleet, Crew, Automations, Browser', end: `${tag('Default', 'accent')}${ic('checkCircle', 22)}` })}
       ${opt({ brand: 'opencode', title: 'OpenCode', sub: 'Coding agent in the Linux guest', end: tag('Needs Linux', 'amber') })}
       ${secH('activity', 'Server health')}${list([lrow({ icon: 'checkCircle', v: '--mint', title: 'Healthy', end: tag('Ready', 'green'), chev: true })])}
@@ -732,7 +759,7 @@ add({
     const rows = s === 'key'
       ? [p('openrouter', 'OpenRouter', '14 models', tag('Connected', 'green')), `<div style="padding:2px 10px 10px;border-top:1px solid var(--line)"><p class="rt" style="margin:10px 0 6px">OpenRouter API key</p>${field({ ph: 'Paste API key', icon: 'key', focus: true, ltr: true, end: btnP('Save', '', 'sm') })}</div>`, p('anthropic', 'Anthropic', 'Tap to add key'), p('openai', 'OpenAI', 'Tap to add key')]
       : [p('openrouter', 'OpenRouter', 'Tap to add key'), p('anthropic', 'Anthropic', 'Tap to add key'), p('openai', 'OpenAI', 'Tap to add key'), p('googlegemini', 'Gemini', 'OAuth or CLI login'), p('ollama', 'Ollama', 'Local endpoint')];
-    return sub({ title: 'Connect providers', cta: `${btnG('Skip for now')}${btnP('Continue')}`, content: `${secH('key', 'Providers')}${list(rows)}` });
+    return sub({ title: 'Connect providers', cta: `${to(btnG('Skip for now'), 'onb-about/form')}${to(btnP('Continue'), 'onb-about/form')}`, content: `${secH('key', 'Providers')}${list(rows)}` });
   },
 });
 
@@ -741,7 +768,7 @@ add({
   states: [{ k: 'form', l: 'Form' }],
   notes: [['d', 'Three fields, permissions as rows.']],
   render() {
-    return sub({ title: 'About you', cta: btnP('Start using Moch'), content: `
+    return sub({ title: 'About you', cta: to(btnP('Start using Moch'), 'home/list'), content: `
       ${flabel('Name')}${field({ text: 'Ada' })}
       ${flabel('What you do')}${field({ ph: 'Job, studies, projects…' })}
       ${flabel('Anything else')}${field({ ph: 'Languages, timezone…', area: true })}
@@ -758,9 +785,9 @@ add({
   states: [{ k: 'list', l: 'Projects' }, { k: 'new', l: 'New project' }, { k: 'menu', l: 'Project menu' }],
   notes: [['d', 'Reference home: section row, filter chips, project cards.']],
   render(s) {
-    const right = icbtn('bell', { badge: true, label: 'Inbox' }) + icbtn('user', { label: 'About me' }) + icbtn('gear', { label: 'Settings' });
-    const proj = (p, i) => pcard({ title: p.n, menu: true, chips: `${mchip('chat', `${p.chats} chats`)}${mchip('bot', `${p.bots} bots`)}${i === 0 ? tag('Default', 'accent') : ''}`, foot: `${modelChip(p.model, p.maker)}<span class="grow"></span>${pill('Chat', 'chat')}${pill('Shell', 'termSquare')}` });
-    const content = `${secRow('All projects', 3, 'New project', 'plus')}<div class="chips">${fchip('All', 3, true, 'layers')}${fchip('With bots', 1, false, 'bot')}${fchip('Archived', 0, false, 'archive')}</div>${PROJECTS.map(proj).join('')}`;
+    const right = icbtn('bell', { badge: true, label: 'Inbox', go: 'inbox/list' }) + icbtn('user', { label: 'About me', go: 'settings/bottom' }) + icbtn('gear', { label: 'Settings', go: 'settings/top' });
+    const proj = (p, i) => pcard({ title: p.n, menu: true, menuGo: 'home/menu', chips: `${mchip('chat', `${p.chats} chats`)}${mchip('bot', `${p.bots} bots`)}${i === 0 ? tag('Default', 'accent') : ''}`, foot: `${modelChip(p.model, p.maker)}<span class="grow"></span>${pill('Chat', 'chat', 'chat/talk')}${pill('Shell', 'termSquare', 'terminal/ready')}` });
+    const content = `${secRow('All projects', 3, 'New project', 'plus', 'home/new')}<div class="chips">${fchip('All', 3, true, 'layers')}${fchip('With bots', 1, false, 'bot')}${fchip('Archived', 0, false, 'archive')}</div>${PROJECTS.map(proj).join('')}`;
     if (s === 'list') return root({ right, content });
     if (s === 'new') return root({ right, content, overlay: sheet(`${grab}${shHead('New project')}<div style="height:14px"></div>${field({ ph: 'Project name', focus: true })}<div style="height:12px"></div>${btnP('Create project', 'plus', 'block')}`) });
     return root({ right, content, overlay: sheet(`${grab}${shHead('All projects')}<div style="height:12px"></div>${list([
@@ -779,7 +806,7 @@ add({
   notes: [['d', 'Three sections by urgency.']],
   render(s) {
     if (s === 'empty') return sub({ title: 'Inbox', content: `<div class="hero" style="padding-top:96px"><span class="hero-ic" style="background:var(--mint-soft)">${logo(54)}</span><p class="hero-t">Nothing waiting on you</p></div>` });
-    const sec = (i, t, rows) => `${secH(i, t)}${list(rows.map(([v, icon, tt, d, a]) => lrow({ icon, v, title: tt, sub: d, end: `<span class="mono t3" style="font-size:11px">${a}</span>`, chev: true })).join(''))}`;
+    const sec = (i, t, rows) => `${secH(i, t)}${list(rows.map(([v, icon, tt, d, a]) => lrow({ icon, title: tt, sub: d, end: `<span class="mono t3" style="font-size:11px">${a}</span>`, chev: true, go: 'chat/talk' })).join(''))}`;
     return sub({ title: 'Inbox', content: `
       ${sec('alert', 'Needs you', [['--amber', 'alert', 'Approve shell command', 'Release 1.0.54 notes · privileged tool gate', '3m'], ['--amber', 'helpCircle', 'Clarify target branch', '@researcher · single choice', '19m']])}
       ${sec('checkCircle', 'Finished', [['--mint', 'checkCircle', 'Morning digest', '7 threads, 3 pull requests', '1h'], ['--mint', 'checkCircle', 'Inbox sweep', '2 replies drafted', '2h'], ['--mint', 'checkCircle', 'Price watch', '@scout · no drops in 6h', '6h']])}
@@ -789,7 +816,7 @@ add({
 });
 
 /* ═════════════════════════ Chat ═════════════════════════ */
-const chatFloats = () => floats({ left: pgroup([['sidebar', false, 'Open sidebar']]), right: pgroup([['globe', false, 'Browser'], ['termSquare', true, 'Terminal']]) });
+const chatFloats = () => floats({ left: pgroup([['sidebar', false, 'Open sidebar', null, 'sidebar']]), right: pgroup([['globe', false, 'Browser', 'browser/page'], ['termSquare', true, 'Terminal', 'terminal/ready']]) });
 const tchip = (name, arg, ms, st = 'done') => `<span class="tchip${st === 'run' ? ' run' : ''}">${ic(st === 'run' ? 'timer' : 'check', 14)}<b style="font-weight:500">${name}</b>&nbsp;${arg}${ms ? `<em>${ms}</em>` : ''}</span>`;
 const ai = (body, mood = 'greeting') => `<div class="m-ai"><span class="av">${mochi(mood, 28)}</span><div class="bd">${body}</div></div>`;
 
@@ -816,30 +843,33 @@ add({
     if (s === 'talk') return `${head}<div class="content" ${pt} data-scroll="bottom">${talk}</div>${composer()}<span class="home"></span>`;
     if (s === 'work') return `${head}<div class="content" ${pt} data-scroll="bottom">${work}</div><span class="queued">${ic('clock', 13)}Queued (1)</span>${composer({ ph: 'Reply, queued until it finishes', busy: true })}<span class="home"></span>`;
     if (s === 'slash') return `${head}<div class="content" ${pt} data-scroll="bottom">${talk}</div><div class="palette"><div class="ph">Commands<span class="count">42</span><span class="count">12 skills</span></div>${[['help', 'Show available commands'], ['model', 'Switch the model'], ['cron', 'Schedule a job'], ['skill', 'Use a skill'], ['new', 'Start a new chat']].map(([c, d]) => `<div class="lrow"><span class="mono" style="min-width:60px;font-size:13px">/${c}</span><span class="lbody"><span class="rs" style="margin:0">${d}</span></span></div>`).join('')}</div>${composer({ text: '/' })}<span class="home"></span>`;
-    return `${head}<div class="content" ${pt} style="opacity:.5" data-scroll="bottom">${work}</div><div class="ask" style="position:absolute;inset-inline:14px;bottom:98px;z-index:4"><p class="ask-t">Approval needed</p><p class="ask-s">Mochi wants to run a command</p><div class="cmd">npm run typecheck</div><div class="row">${btnG('Deny', '', 'sm')}${btnP('Allow', '', 'sm')}</div><button class="btn ghost sm always block" type="button" style="border-color:transparent;background:transparent;color:var(--text-3)">Always this chat</button></div>${composer({ ph: 'Reply, queued until it finishes', busy: true })}<span class="home"></span>`;
+    return `${head}<div class="content" ${pt} style="opacity:.5" data-scroll="bottom">${work}</div><div class="ask" style="position:absolute;inset-inline:14px;bottom:98px;z-index:4"><p class="ask-t">Approval needed</p><p class="ask-s">Mochi wants to run a command</p><div class="cmd">npm run typecheck</div><div class="row">${to(btnG('Deny', '', 'sm'), 'chat/talk')}${to(btnP('Allow', '', 'sm'), 'chat/talk')}</div><button class="btn ghost sm always block" type="button" style="border-color:transparent;background:transparent;color:var(--text-3)">Always this chat</button></div>${composer({ ph: 'Reply, queued until it finishes', busy: true })}<span class="home"></span>`;
   },
 });
 
+/* the sidebar drawer: used by the Sidebar screen and toggled from the pill in chat and browser */
+const sidebarDrawer = () => {
+  const tools = [['folder', 'Projects', 'home/list'], ['inbox', 'Inbox', 'inbox/list'], ['bot', 'Fleet', 'fleet/list'], ['users', 'Crew', 'crew/board'], ['timer', 'Automations', 'automations/list']];
+  const thread = (t, on) => `<div class="throw${on ? ' on' : ''}" data-go="chat/talk">${ic('chat', 18)}<span class="rt">${t}</span>${ic('pencil', 16)}${ic('archive', 16)}</div>`;
+  return `<div class="scrim"></div><nav class="drawer" aria-label="Sidebar">
+    <div class="d-head">${logo(26)}<span class="d-title">Workspace</span><span class="grow"></span>${icbtn('chevsLeft', { label: 'Collapse sidebar' }).replace('<button', '<button data-close="sidebar"')}</div>
+    <div class="d-body">
+      <div class="dcard"><div class="drow">${tile('folder')}<span class="rt" style="font-weight:700">Moch app</span><span class="grow"></span><span class="rbtn-accent" data-go="terminal/ready">${ic('termSquare', 17)}</span></div><div class="dbtns"><span class="dbtn" data-go="chat/talk">${ic('chat', 15)}Chats</span><span class="dbtn" data-go="home/menu">${ic('sliders', 15)}Settings</span></div></div>
+      <div class="dsec">Chats<span class="count">2</span><span class="grow"></span><span class="rbtn-accent fill" data-go="chat/talk">${ic('plus', 16)}</span></div>
+      ${thread('Release 1.0.54 notes', true)}${thread('Alpine guest install plan')}
+      <div class="dsec">${ic('chevDown', 15)}Tools<span class="grow"></span><span class="dpill" data-go="terminal/ready">${ic('termSquare', 13)}Terminal</span></div>
+      ${tools.map(([i, t, g]) => `<span class="mitem" data-go="${g}">${ic(i, 19)}<span>${t}</span></span>`).join('')}
+    </div>
+    <div class="d-foot">${icbtn('grid', { label: 'Projects', go: 'home/list' })}${icbtn('gear', { label: 'Settings', go: 'settings/top' })}${icbtn('inbox', { label: 'Inbox', go: 'inbox/list', badge: true })}</div>
+  </nav>`;
+};
 add({
   id: 'sidebar', group: 'Chat', title: 'Sidebar', route: 'Sidebar.tsx',
   states: [{ k: 'main', l: 'Sidebar' }],
-  notes: [['d', 'Workspace panel like the reference: project card, chats with a round plus, tools, icon bar with Settings.']],
+  notes: [['d', 'Workspace panel like the reference. Toggle it from the pill in chat.']],
   render() {
     const base = SCREENS.find((x) => x.id === 'chat').render('talk');
-    const tools = [['folder', 'Projects'], ['inbox', 'Inbox'], ['bot', 'Fleet'], ['users', 'Crew'], ['timer', 'Automations']];
-    const thread = (t, on) => `<div class="throw${on ? ' on' : ''}">${ic('chat', 18)}<span class="rt">${t}</span>${ic('pencil', 16)}${ic('archive', 16)}</div>`;
-    const drawer = `<div class="scrim"></div><nav class="drawer" aria-label="Sidebar">
-      <div class="d-head">${logo(26)}<span class="d-title">Workspace</span><span class="grow"></span>${icbtn('chevsLeft', { label: 'Collapse sidebar' })}</div>
-      <div class="d-body">
-        <div class="dcard"><div class="drow">${tile('folder')}<span class="rt" style="font-weight:700">Moch app</span><span class="grow"></span><span class="rbtn-accent">${ic('termSquare', 17)}</span></div><div class="dbtns"><span class="dbtn">${ic('chat', 15)}Chats</span><span class="dbtn">${ic('sliders', 15)}Settings</span></div></div>
-        <div class="dsec">Chats<span class="count">2</span><span class="grow"></span><span class="rbtn-accent fill">${ic('plus', 16)}</span></div>
-        ${thread('Release 1.0.54 notes', true)}${thread('Alpine guest install plan')}
-        <div class="dsec">${ic('chevDown', 15)}Tools<span class="grow"></span><span class="dpill">${ic('termSquare', 13)}Terminal</span></div>
-        ${tools.map(([i, t]) => `<span class="mitem">${ic(i, 19)}<span>${t}</span></span>`).join('')}
-      </div>
-      <div class="d-foot">${icbtn('grid', { label: 'Projects' })}${icbtn('gear', { label: 'Settings' })}${icbtn('inbox', { label: 'Inbox', badge: true })}</div>
-    </nav>`;
-    return base.replace('<span class="home"></span>', drawer + '<span class="home"></span>');
+    return base.replace('<span class="home"></span>', sidebarDrawer() + '<span class="home"></span>');
   },
 });
 
@@ -849,10 +879,10 @@ add({
   states: [{ k: 'list', l: 'Bots' }, { k: 'create', l: 'Create bot' }],
   notes: [['d', 'Bots as project cards; create as a sheet.']],
   render(s) {
-    const content = `${secRow('Bots', 4, 'New bot', 'plus')}${BOTS.map((b) => pcard({
+    const content = `${secRow('Bots', 4, 'New bot', 'plus', 'fleet/create')}${BOTS.map((b) => pcard({
       lead: tile(null, { v: TINT[b.n], lt: b.n[0].toUpperCase(), cls: 'lg' }), title: '@' + b.n + (b.frozen ? ' ' + tag('Frozen', 'amber') : ''),
       sub: b.d, chips: `${mchip('chat', `${b.chats} chats`)}${mchip('', 'sonnet-4.5')}`,
-      foot: `${tag(b.s[0], b.s[1])}<span class="grow"></span>${pill('Chat', 'chat')}${pill(b.frozen ? 'Unfreeze' : 'Freeze', b.frozen ? 'play' : 'pause')}`,
+      foot: `${tag(b.s[0], b.s[1])}<span class="grow"></span>${pill('Chat', 'chat', 'chat/talk')}${pill(b.frozen ? 'Unfreeze' : 'Freeze', b.frozen ? 'play' : 'pause')}`,
     })).join('')}`;
     if (s === 'list') return sub({ title: 'Fleet', act: icbtn('refresh', { label: 'Refresh' }), content });
     return sub({ title: 'Fleet', content, overlay: sheet(`${grab}${shHead('Create new bot')}${tabs([['Research', 'search'], ['Deals', 'tag'], ['Code', 'code'], ['Journal', 'lock']], 'Research')}<div style="height:12px"></div>${field({ text: 'Research assistant: read my saved sources and brief me on what changed', area: true })}<div style="height:10px"></div>${list([
@@ -892,9 +922,9 @@ add({
     const facts = `<div class="facts">${[['Next run', '14:00'], ['Last run', 'ok · 12:00'], ['Repeat', 'every 2h'], ['Deliver', 'notification'], ['ID', 'a_7f3c21']].map(([k, v]) => `<div class="kv"><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
     const job = (name, when, wcls, prompt, sched, last, lcls, extra) => pcard({
       lead: tile('timer'), title: `${name} ${tag(when, wcls)}`, sub: prompt, chips: mchip(last === 'ok' ? 'check' : 'x', last), body: extra,
-      foot: `${mchip('calendar', sched)}<span class="grow"></span>${pill('Run', 'play')}${pill('Edit', 'pencil')}`,
+      foot: `${mchip('calendar', sched)}<span class="grow"></span>${pill('Run', 'play')}${pill('Edit', 'pencil', 'automations/edit')}`,
     });
-    const content = `${secRow('Jobs', 4, 'New', 'plus')}
+    const content = `${secRow('Jobs', 4, 'New', 'plus', 'automations/edit')}
       ${job('Morning digest', 'in 25m', 'accent', 'Summarize what needs a reply', 'daily 8:00', 'ok', 'green')}
       ${job('Inbox sweep', 'in 1h 12m', 'accent', 'Summarize what needs a reply', 'every 2h', 'ok', 'green', facts)}
       ${job('Price watch', 'Paused', 'amber', 'Track three product pages for price drops', 'every 6h', 'failed', 'red')}
@@ -911,7 +941,7 @@ add({
   notes: [['d', 'Reference sheet: provider tabs, radio rows, scope tabs.']],
   render(s) {
     const page = `
-      ${pcard({ lead: brand('anthropic', { cls: 'lg' }), title: 'claude-sonnet-4-5', chips: `${mchip('', 'OpenRouter')}${tag('Default', 'accent')}`, foot: `${modelChip('Reasoning · Medium', 'anthropic')}<span class="grow"></span>${pill('Change', 'sliders')}` })}
+      ${pcard({ lead: brand('anthropic', { cls: 'lg' }), title: 'claude-sonnet-4-5', chips: `${mchip('', 'OpenRouter')}${tag('Default', 'accent')}`, foot: `${modelChip('Reasoning · Medium', 'anthropic')}<span class="grow"></span>${pill('Change', 'sliders', 'models/picker')}` })}
       ${secH('plug', 'Providers')}${list([
         lrow({ brand: 'openrouter', title: 'OpenRouter', sub: 'Connected · 14 models', end: tag('Active', 'accent'), chev: true }),
         lrow({ brand: 'ollama', title: 'Ollama', sub: 'Local endpoint · 2 models', end: tag('Connected', 'green'), chev: true }),
@@ -944,7 +974,7 @@ add({
   states: [{ k: 'ready', l: 'Ready' }, { k: 'noguest', l: 'No Linux guest' }],
   notes: [['d', 'Coloured prompt, icon key row.']],
   render(s) {
-    const head = `${statusBar()}<div class="floats">${pgroup([['globe', false, 'Browser'], ['termSquare', true, 'Terminal']])}<span style="display:flex;flex-direction:column;align-items:flex-end;margin-inline-start:auto"></span></div>`;
+    const head = `${statusBar()}<div class="floats">${pgroup([['globe', false, 'Browser', 'browser/page'], ['termSquare', true, 'Terminal']])}<span style="display:flex;flex-direction:column;align-items:flex-end;margin-inline-start:auto"></span></div>`;
     const keys = `<div class="keys"><span class="key">${ic('keyboard', 19)}</span><span class="key"><span>Esc</span></span><span class="key">${ic('tabKey', 19)}</span><span class="key">${ic('chevUp', 19)}</span><span class="key">${ic('chevDown', 19)}</span><span class="key">${ic('chevLeft', 19)}</span><span class="key">${ic('chevRight' in ICONS ? 'chevRight' : 'chev', 19)}</span><span class="key">${ic('chevsRight', 19)}</span></div>`;
     if (s === 'noguest') return `${head}<div class="content" style="--pt:100px"><div class="hero" style="padding-top:80px"><span class="hero-ic">${logo(54)}</span><p class="hero-t">No Linux guest installed</p><div style="margin-top:20px">${btnP('Install Linux environment', 'download')}</div></div></div>${keys}<span class="home"></span>`;
     const P = '<span class="pu">u0_a247</span>@<span class="pu">localhost</span>:<span class="pp">/workspace</span><span class="t2">#</span>';
@@ -974,7 +1004,7 @@ add({
   notes: [['d', 'Shares the terminal chrome, address pill.']],
   render(s) {
     const task = s === 'task';
-    const head = `${statusBar()}${floats({ left: pgroup([['sidebar', false, 'Open sidebar']]), right: pgroup([['globe', true, 'Browser'], ['termSquare', false, 'Terminal']]) })}<div class="addr">${ic('lock', 14)}<span>manpages.debian.org/trixie/proot</span>${ic('refresh', 14)}</div>`;
+    const head = `${statusBar()}${floats({ left: pgroup([['sidebar', false, 'Open sidebar', null, 'sidebar']]), right: pgroup([['globe', true, 'Browser'], ['termSquare', false, 'Terminal', 'terminal/ready']]) })}<div class="addr">${ic('lock', 14)}<span>manpages.debian.org/trixie/proot</span>${ic('refresh', 14)}</div>`;
     const ask = task ? `<div class="askrow">${field({ ph: 'What should Moch do on this page?', focus: true, end: `<button class="rbtn up" type="button" aria-label="Send" style="margin:0">${ic('up', 18)}</button>` })}<span class="taskline"><span class="live"></span>Moch is working on this page<span class="grow"></span><span class="mono" style="color:var(--accent-text)">Stop</span></span></div>` : '';
     const handoff = task ? `<div class="handoff" style="position:absolute;inset-inline:14px;bottom:24px;z-index:4"><span class="av">${logo(34)}</span><span class="lbody"><span class="rt">Moch needs your help</span><span class="rs wrap">This page needs you to continue</span></span>${btnG('Not now', '', 'sm')}${btnP('Take over', '', 'sm')}</div>` : '';
     return `${head}${ask}<div class="content" style="--pt:${task ? 168 : 84}px;--pb:${task ? 108 : 28}px"><div class="webpage"><article>
@@ -1010,8 +1040,8 @@ add({
   states: [{ k: 'yours', l: 'Yours' }, { k: 'browse', l: 'Browse' }, { k: 'detail', l: 'Server detail' }],
   notes: [['d', 'Option cards, catalog accordion, detail sheet.']],
   render(s) {
-    const yours = `${secRow('Yours', 3, 'Add', 'plus')}
-      ${opt({ brand: 'github', title: 'GitHub', sub: 'Connected · 12 tools', end: `${tag('MCP', 'gray')}${chev}` })}
+    const yours = `${secRow('Yours', 3, 'Add', 'plus', 'connectors/browse')}
+      ${opt({ brand: 'github', title: 'GitHub', sub: 'Connected · 12 tools', end: `${tag('MCP', 'gray')}${chev}`, go: 'connectors/detail' })}
       ${opt({ icon: 'folder', v: '--cyan', title: 'Filesystem', sub: 'Idle · 8 tools', end: `${tag('Desktop only', 'amber')}${chev}` })}
       ${opt({ brand: 'linear', title: 'Linear', sub: 'Sign-in needed', end: `${tag('MCP', 'gray')}${chev}` })}`;
     const page = s === 'browse'
@@ -1040,23 +1070,23 @@ add({
         lrow({ lead: bare('lang'), title: 'Language', end: vchip('globe', 'English'), chev: true }),
       ])}
       ${secH('cpu', 'Agent')}${list([
-        lrow({ brand: 'opencode', title: 'Thinker', sub: 'Moch (hermes) · OpenCode', end: tag('Beta', 'amber'), chev: true }),
-        lrow({ brand: 'anthropic', title: 'Models', sub: 'claude-sonnet-4-5 · OpenRouter', chev: true }),
-        lrow({ lead: bare('key'), title: 'Providers', chev: true }),
-        lrow({ icon: 'sparkle', title: 'Skills', sub: '42 commands · 12 skills', chev: true }),
-        lrow({ icon: 'plug', title: 'Connectors', sub: '2 connected · 1 needs sign-in', chev: true }),
+        lrow({ brand: 'opencode', title: 'Thinker', sub: 'Moch (hermes) · OpenCode', end: tag('Beta', 'amber'), chev: true, go: 'onb-thinker/pick' }),
+        lrow({ brand: 'anthropic', title: 'Models', sub: 'claude-sonnet-4-5 · OpenRouter', chev: true, go: 'models/page' }),
+        lrow({ lead: bare('key'), title: 'Providers', chev: true, go: 'onb-providers/list' }),
+        lrow({ icon: 'sparkle', title: 'Skills', sub: '42 commands · 12 skills', chev: true, go: 'skills/all' }),
+        lrow({ icon: 'plug', title: 'Connectors', sub: '2 connected · 1 needs sign-in', chev: true, go: 'connectors/yours' }),
         lrow({ brand: 'ubuntu', title: 'Linux environment', sub: 'Ubuntu 24.04 · 412 MB', chev: true }),
         lrow({ icon: 'cpu', title: 'Embedded agent', end: tag('Running', 'green') }),
       ])}
       ${secH('users', 'Automation')}${list([
-        lrow({ icon: 'bot', title: 'Fleet', sub: 'Autonomous bots', end: ext }),
-        lrow({ icon: 'users', title: 'Crew', sub: 'Task board', end: ext }),
-        lrow({ icon: 'timer', title: 'Automations', sub: 'Scheduled jobs', end: ext }),
+        lrow({ icon: 'bot', title: 'Fleet', sub: 'Autonomous bots', end: ext, go: 'fleet/list' }),
+        lrow({ icon: 'users', title: 'Crew', sub: 'Task board', end: ext, go: 'crew/board' }),
+        lrow({ icon: 'timer', title: 'Automations', sub: 'Scheduled jobs', end: ext, go: 'automations/list' }),
         lrow({ icon: 'bell', title: 'Notifications', end: toggle(true) }),
       ])}`;
     const bottom = `
       ${secH('user', 'Memory & phone')}${list([
-        lrow({ lead: bare('user'), title: 'About me', sub: 'What Moch remembers', end: ext }),
+        lrow({ lead: bare('user'), title: 'About me', sub: 'What Moch remembers', end: ext, go: 'settings/bottom' }),
         lrow({ icon: 'shield', title: 'Local agent only', end: tag('On device', 'green') }),
         lrow({ icon: 'checkCircle', title: 'Agent approvals', sub: 'Off' }),
         lrow({ icon: 'battery', title: 'Battery exemption', end: tag('Exempted', 'green') }),
@@ -1123,10 +1153,15 @@ add({
     (() => { try { return s.render(st); } catch (e) { return `<div class="wall"></div><div class="center"><p class="h2">Render error on ${s.id}/${st}</p><p class="lead mono">${String(e.message)}</p></div>`; } })()
   }</div></div>`;
 
-  const renderSingle = () => {
-    stage.innerHTML = phone(byId[S.screen], curState());
+  let lastKey = '', hist = [];
+  const renderSingle = (mode) => {
+    const key = S.screen + '/' + curState();
+    const kind = mode || (lastKey.split('/')[0] === key.split('/')[0] ? 'fade' : 'push');
+    lastKey = key;
+    stage.innerHTML = phone(byId[S.screen], curState()).replace('class="screen"', `class="screen ${kind}"`);
     const c = stage.querySelector('[data-scroll="bottom"]');
     if (c) c.scrollTop = c.scrollHeight;
+    interact(stage);
   };
   const renderGrid = () => {
     stage.innerHTML = `<div class="grid">${SCREENS.map((s) => s.states.map((x) => `<figure class="cell"><figcaption><b>${s.title}</b> · ${x.l}<br><code>#${s.id}/${x.k}</code></figcaption>${phone(s, x.k)}</figure>`).join('')).join('')}</div>`;
@@ -1162,6 +1197,48 @@ add({
     renderAll();
     window.scrollTo({ top: 0 });
   });
+  /* in-app navigation: rows and buttons with data-go push a screen, the back arrow pops, a scrim dismisses */
+  const go = (target) => {
+    hist.push(S.screen + '/' + curState());
+    const [a, b] = target.split('/');
+    S.screen = a; S.st = b || null; S.view = 'single';
+    renderAll('push'); window.scrollTo({ top: 0 });
+  };
+  const back = () => {
+    const prev = hist.pop();
+    if (prev) { const [a, b] = prev.split('/'); S.screen = a; S.st = b || null; renderAll('pop'); }
+    else { S.st = null; renderAll('fade'); }
+  };
+  const closeSidebar = (ph) => {
+    const d = ph.querySelector('.drawer'), sc = ph.querySelector('.scrim');
+    if (!d || d.classList.contains('closing')) return;
+    d.classList.add('closing'); if (sc) sc.classList.add('closing');
+    setTimeout(() => { d.remove(); if (sc) sc.remove(); }, 230);
+  };
+  const toggleSidebar = (ph) => {
+    if (ph.querySelector('.drawer')) closeSidebar(ph);
+    else ph.querySelector('.screen').insertAdjacentHTML('beforeend', sidebarDrawer());
+  };
+  /* live controls inside the mock: toggles, chips, tabs, accordions */
+  const interact = (root) => {
+    const ph = root.querySelector('.phone');
+    if (!ph) return;
+    ph.querySelectorAll('.toggle').forEach((t) => t.addEventListener('click', (e) => {
+      e.stopPropagation(); t.classList.toggle('on'); t.setAttribute('aria-checked', t.classList.contains('on') ? 'true' : 'false');
+    }));
+    ph.querySelectorAll('.chips, .tabs').forEach((g) => g.querySelectorAll('.fchip, .tab').forEach((c) => c.addEventListener('click', (e) => {
+      e.stopPropagation(); g.querySelectorAll('.on').forEach((x) => x.classList.remove('on')); c.classList.add('on');
+    })));
+    ph.querySelectorAll('.acc').forEach((a) => {
+      const h = a.querySelector('.acc-h');
+      if (h && a.querySelector('.acc-b')) h.addEventListener('click', (e) => { e.stopPropagation(); a.classList.toggle('closed'); });
+    });
+    ph.querySelectorAll('.mrow').forEach((m) => m.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ph.querySelectorAll('.mrow').forEach((x) => { x.classList.remove('on'); const r = x.querySelector('.radio'); if (r) r.classList.remove('on'); });
+      m.classList.add('on'); const r = m.querySelector('.radio'); if (r) r.classList.add('on');
+    }));
+  };
   const sync = () => {
     document.body.dataset.view = S.view;
     document.querySelectorAll('.vseg button').forEach((b) => b.setAttribute('aria-pressed', String(S[b.dataset.k] === b.dataset.v)));
@@ -1171,10 +1248,10 @@ add({
     history.replaceState(null, '', `#${S.screen}/${curState()}`);
     try { localStorage.setItem('moch-glass', JSON.stringify({ theme: S.theme, material: S.material, dir: S.dir, view: S.view })); } catch (e) { /* no storage */ }
   };
-  const renderAll = () => { (S.view === 'grid' ? renderGrid : renderSingle)(); renderIndex(); renderNotes(); sync(); persist(); fit(); };
+  const renderAll = (mode) => { (S.view === 'grid' ? renderGrid : () => renderSingle(mode))(); renderIndex(); renderNotes(); sync(); persist(); fit(); };
 
   const nStates = SCREENS.reduce((n, s) => n + s.states.length, 0);
-  $('#vsub').textContent = `${SCREENS.length} screens · ${nStates} states · 390 × 844`;
+  $('#vsub').textContent = `${SCREENS.length} screens · ${nStates} states · 412 × 915`;
 
   document.querySelectorAll('.vseg button').forEach((b) => b.addEventListener('click', () => {
     S[b.dataset.k] = b.dataset.v;
@@ -1195,11 +1272,21 @@ add({
     renderAll();
   });
   stage.addEventListener('click', (e) => {
-    const f = e.target.closest('.cell');
-    if (!f) return;
-    const p = f.querySelector('.phone');
-    S.screen = p.dataset.screen; S.st = p.dataset.state; S.view = 'single';
-    renderAll();
+    const ph = e.target.closest('.phone');
+    if (!ph) return;
+    if (S.view === 'grid') {
+      const f = e.target.closest('.cell');
+      if (!f) return;
+      const p = f.querySelector('.phone');
+      S.screen = p.dataset.screen; S.st = p.dataset.state; S.view = 'single';
+      renderAll('push'); return;
+    }
+    if (e.target.closest('[data-toggle="sidebar"]')) { e.stopPropagation(); toggleSidebar(ph); return; }
+    if (e.target.closest('[data-close="sidebar"]')) { e.stopPropagation(); closeSidebar(ph); return; }
+    if (e.target.closest('.scrim')) { if (ph.querySelector('.drawer')) closeSidebar(ph); else back(); return; }
+    if (e.target.closest('[data-back]')) { back(); return; }
+    const g = e.target.closest('[data-go]');
+    if (g) { go(g.dataset.go); return; }
   });
   window.addEventListener('hashchange', () => { readHash(); S.view = 'single'; renderAll(); });
   window.addEventListener('keydown', (e) => {
