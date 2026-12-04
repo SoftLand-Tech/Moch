@@ -136,6 +136,14 @@ pub fn ensure_hermes_guest_installed() -> Result<(), String> {
     // venv comes from py3-virtualenv instead of `python3 -m venv`.
     let setup_cmd = r#"set -e
 if command -v apk >/dev/null 2>&1; then
+  # bash is required INDEPENDENTLY of the venv below: hermes' command wrapper
+  # speaks bash (`builtin`), the python-side shims exec /bin/bash directly,
+  # and a stock Alpine minirootfs ships only busybox ash. Guests that already
+  # have a valid venv marker skip the python3 check, so bash gets its own
+  # guarded install.
+  if ! command -v bash >/dev/null 2>&1; then
+    apk --wait 1800 add --no-cache bash
+  fi
   if ! command -v python3 >/dev/null 2>&1 || ! command -v pip3 >/dev/null 2>&1 || ! python3 -m virtualenv --version >/dev/null 2>&1; then
     apk --wait 1800 add --no-cache python3 py3-pip py3-virtualenv ca-certificates
   fi

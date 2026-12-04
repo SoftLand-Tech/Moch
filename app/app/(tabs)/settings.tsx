@@ -54,9 +54,10 @@ import {
   linuxStatus,
   linuxReset,
   linuxBootstrap,
+  bootstrapDefaultDistro,
   type LinuxGuestStatus,
 } from '../../src/lib/mochiRuntime'
-import { DEFAULT_DISTRO, distroIdFromName } from '../../src/lib/linuxDistro'
+import { distroIdFromName } from '../../src/lib/linuxDistro'
 import {
   thinkerAtom,
   ocOneShotAtom,
@@ -117,8 +118,12 @@ function useLinuxGuest() {
       // distro (a PRETTY_NAME, not an id) back to its DistroId and pin the
       // bootstrap to it. DEFAULT_DISTRO is only for a fresh install — passing
       // it for an existing guest would let a DEFAULT_DISTRO change silently
-      // wipe that guest.
-      const r = await linuxBootstrap((st?.bootstrapped && distroIdFromName(st.distro)) || DEFAULT_DISTRO)
+      // wipe that guest — and the fresh install goes through
+      // bootstrapDefaultDistro so an OTA JS on a pre-Alpine native (which
+      // rejects 'alpine' with "unsupported distro") falls back to ubuntu.
+      const r = await (st?.bootstrapped
+        ? linuxBootstrap(distroIdFromName(st.distro))
+        : bootstrapDefaultDistro())
       if (!r || r.ok === false) {
         showAlert(
           tr('linux.install.failed', { why: r?.error || r?.steps || tr('settings.linux.noResult') }),

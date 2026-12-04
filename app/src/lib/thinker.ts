@@ -15,8 +15,8 @@
 import { atom } from 'nanostores'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { log } from './log'
-import { DEFAULT_DISTRO, distroIsAlpine } from './linuxDistro'
-import { linuxBootstrap, linuxExec, linuxStatus } from './mochiRuntime'
+import { distroIsAlpine } from './linuxDistro'
+import { bootstrapDefaultDistro, linuxExec, linuxStatus } from './mochiRuntime'
 
 export type Thinker = 'moch' | 'opencode'
 
@@ -204,7 +204,9 @@ async function runEnsureOpencodeInstalled(
       }
     }
     onStage('guest')
-    const boot = await linuxBootstrap(DEFAULT_DISTRO)
+    // bootstrapDefaultDistro: an OTA JS on a pre-Alpine native gets
+    // "unsupported distro" for 'alpine' and falls back to ubuntu-24.04.
+    const boot = await bootstrapDefaultDistro()
     if (!boot || !boot.ok) {
       const stepDetail = boot?.steps && boot.steps !== '[]' ? boot.steps : ''
       return { ok: false, code: 1, stdout: '', stderr: stepDetail || 'Failed to install the Linux guest.' }

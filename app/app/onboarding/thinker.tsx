@@ -19,8 +19,7 @@ import {
   opencodeBaseUrl,
   type Thinker,
 } from '../../src/lib/thinker'
-import { hermesEnsure, linuxBootstrap, linuxStatus } from '../../src/lib/mochiRuntime'
-import { DEFAULT_DISTRO } from '../../src/lib/linuxDistro'
+import { bootstrapDefaultDistro, hermesEnsure, linuxStatus } from '../../src/lib/mochiRuntime'
 import { connectThisPhone } from '../../src/lib/gateway'
 
 /**
@@ -141,7 +140,9 @@ export default function ThinkerChoice() {
     try {
       if (!guest) {
         setBusyMsg({ key: 'setup.thinker.progress.starting' })
-        const boot = await linuxBootstrap(DEFAULT_DISTRO)
+        // bootstrapDefaultDistro: an OTA JS on a pre-Alpine native gets
+        // "unsupported distro" for 'alpine' and falls back to ubuntu-24.04.
+        const boot = await bootstrapDefaultDistro()
         if (!boot || !boot.ok) {
           setErr(t('setup.env.installFailed'))
           return

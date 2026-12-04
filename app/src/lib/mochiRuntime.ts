@@ -12,6 +12,7 @@
  */
 
 import { NativeModules } from 'react-native'
+import { DEFAULT_DISTRO } from './linuxDistro'
 
 export interface MochiRuntimeStatus {
   running: boolean
@@ -153,6 +154,20 @@ export function linuxReset(): Promise<boolean> {
 export function linuxBootstrap(distro: string): Promise<{ ok: boolean; steps: string; error?: string } | null> {
   if (!bridge) return Promise.resolve(null)
   return enqueueLinuxFsOp(() => bridge.linuxBootstrap(distro))
+}
+
+/**
+ * Bootstrap the default guest, tolerating an older native bridge. OTA ships
+ * this JS to APKs whose pre-Alpine Rust bootstrap only knows ubuntu-24.04 /
+ * debian-12 and rejects 'alpine' with "unsupported distro: alpine" — so try
+ * DEFAULT_DISTRO first and fall back to ubuntu-24.04 on exactly that error.
+ * A native that old has no bundled Alpine tree anyway; the user still gets a
+ * working guest instead of a dead end.
+ */
+export async function bootstrapDefaultDistro(): Promise<{ ok: boolean; steps: string; error?: string } | null> {
+  const first = await linuxBootstrap(DEFAULT_DISTRO)
+  if (!first || first.ok !== false || !/unsupported distro/i.test(first.error ?? '')) return first
+  return linuxBootstrap('ubuntu-24.04')
 }
 
 export function hasNativeOpencodeEnsure(): boolean {
