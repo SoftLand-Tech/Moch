@@ -11,11 +11,15 @@ import { useLocalSearchParams, useRouter } from 'expo-router'
 import {
   Card,
   Field,
-  GhostBtn,
+  IconTile,
   Kicker,
+  ListGroup,
   Pill,
   PrimaryBtn,
+  Row,
+  SectionLabel,
   Spinner,
+  Tag,
   Txt,
 } from '../src/components/ui'
 import { Icon } from '../src/components/Icon'
@@ -24,7 +28,7 @@ import { C, useStyles } from '../src/lib/theme'
 import { rpc } from '../src/lib/gateway'
 import { fleetProfiles, refreshFleet, setActiveBot } from '../src/lib/fleet'
 import { openBotChat } from '../src/lib/botChat'
-import { taskSessionRows, type TaskSessionRow } from '../src/lib/botRosterMeta'
+import { relativeAge, taskSessionRows, type TaskSessionRow } from '../src/lib/botRosterMeta'
 import { openServerSession } from '../src/lib/chat'
 import { useDir, useT } from '../src/lib/strings'
 import { useStore } from '@nanostores/react'
@@ -50,7 +54,10 @@ export default function BotDetail() {
   const profiles = useStore(fleetProfiles)
   // Native Bot Mode identity: the marker title is what the roster calls this
   // bot; the folder id stays the RPC handle (profiles.* take `name`).
-  const botTitle = profiles.find((p) => p.name === bot)?.title || bot
+  const profile = profiles.find((p) => p.name === bot)
+  const botTitle = profile?.title || bot
+  // Hero portrait derived from the real roster profile (no new data).
+  const initial = (botTitle || bot || '?').replace(/^@/, '').trim().charAt(0).toUpperCase() || '?'
   const [soul, setSoul] = useState<string>('')
   const [desc, setDesc] = useState<string>('')
   const [loading, setLoading] = useState(true)
@@ -200,6 +207,12 @@ export default function BotDetail() {
   }
 
   const armed = confirmDelete > 0 || deleting
+  // Hero state derived from the real roster profile (no new data).
+  const state = profile?.frozen
+    ? { kind: 'gray' as const, label: t('bot.state.frozen') }
+    : noProvider
+      ? { kind: 'amber' as const, label: t('bot.state.needsProvider') }
+      : { kind: 'green' as const, label: t('bot.state.ready') }
   const deleteLabel = deleting
     ? t('bot.delete.actionDoing')
     : confirmDelete === 0
@@ -208,36 +221,54 @@ export default function BotDetail() {
 
   return (
     <SafeAreaView style={s.safe} edges={['top', 'bottom']}>
+      {/* Bar chrome (showcase #bot/edit): back arrow, centred bot name, chat
+          and the save action. The scroll body below owns the hero and fields. */}
       <View style={[s.header, { flexDirection: dir.row }]}>
-        <GhostBtn
-          small
+        <Pressable
           onPress={() => router.back()}
+          hitSlop={6}
+          accessibilityRole="button"
           accessibilityLabel={t('common.back')}
-          style={[s.backBtn, { flexDirection: dir.row }]}
+          style={({ pressed }) => [s.backBtn, pressed && s.pressed]}
         >
-          <Icon name={dir.icon.back} size={14} color={C.text} />
-          <Txt size={12} weight="600" color={C.text}>{t('common.back')}</Txt>
-        </GhostBtn>
+          <Icon name={dir.icon.back} size={20} color={C.text} />
+        </Pressable>
         <View style={s.titleBlock}>
-          <Txt size={14.5} weight="800" center numberOfLines={1} style={s.titleName}>
+          <Txt size={15} weight="600" center numberOfLines={1} style={s.titleName}>
             {botTitle || t('bot.fallbackName')}
           </Txt>
-          <Txt size={9.5} weight="700" center color={C.textFaint} style={s.brand}>
-            {t('bot.brand')}
-          </Txt>
         </View>
-        <PrimaryBtn
-          onPress={openChat}
-          disabled={opening}
-          accessibilityLabel={t('bot.chat', { name: botTitle || bot })}
-          style={s.chatBtn}
-        >
-          {opening ? (
-            <Spinner size="small" color={C.onAccent} />
-          ) : (
-            <Icon name="chatbubble-outline" size={16} color={C.onAccent} />
-          )}
-        </PrimaryBtn>
+        <View style={[s.headerActions, { flexDirection: dir.row }]}>
+          <Pressable
+            onPress={openChat}
+            disabled={opening}
+            hitSlop={4}
+            accessibilityRole="button"
+            accessibilityLabel={t('bot.chat', { name: botTitle || bot })}
+            style={({ pressed }) => [s.chatBtn, pressed && s.pressed]}
+          >
+            {opening ? (
+              <Spinner size="small" color={C.accent} />
+            ) : (
+              <Icon name="message-square" size={19} color={C.text} />
+            )}
+          </Pressable>
+          <PrimaryBtn
+            label={t('bot.save.cta')}
+            onPress={save}
+            disabled={saving || loading}
+            small
+            style={s.saveBtn}
+          >
+            {saving ? (
+              <Spinner size="small" color={C.onAccent} />
+            ) : (
+              <Txt size={12} weight="500" color={C.onAccent} numberOfLines={1}>
+                {t('bot.save.cta')}
+              </Txt>
+            )}
+          </PrimaryBtn>
+        </View>
       </View>
 
       {loading ? (
@@ -250,11 +281,35 @@ export default function BotDetail() {
           contentContainerStyle={s.body}
           keyboardShouldPersistTaps="handled"
         >
+          {/* Hero: portrait, handle, live state tag and the job line. */}
+          <View style={[s.hero, { flexDirection: dir.row }]}>
+            <IconTile letter={initial} size="lg" />
+            <View style={s.heroBody}>
+              <View style={[s.heroTop, { flexDirection: dir.row }]}>
+                <Txt size={15.5} weight="700" numberOfLines={1} style={s.heroHandle}>
+                  @{bot}
+                </Txt>
+                <Tag kind={state.kind}>{state.label}</Tag>
+              </View>
+              <Txt size={11.5} color={C.textFaint} numberOfLines={2}>
+                {desc || profile?.description || t('bot.jobPlaceholder')}
+              </Txt>
+              {savedAt ? (
+                <Pill kind="green">{t('bot.savedBadge')}</Pill>
+              ) : (
+                <Txt size={10} color={C.textFaint}>{t('bot.synced')}</Txt>
+              )}
+            </View>
+          </View>
+
           {noProvider ? (
             <Card style={s.warnCard}>
-              <Txt size={12.5} weight="700" color={C.amber} style={s.warnTitle}>
-                {t('bot.noprov.title')}
-              </Txt>
+              <View style={[s.warnHead, { flexDirection: dir.row }]}>
+                <Icon name="triangle-alert" size={15} color={C.amber} />
+                <Txt size={12.5} weight="700" color={C.amber} style={s.warnTitle}>
+                  {t('bot.noprov.title')}
+                </Txt>
+              </View>
               <Txt size={11.5} color={C.textDim} style={s.warnBody}>
                 {t('bot.noprov.body')}
               </Txt>
@@ -269,14 +324,24 @@ export default function BotDetail() {
             </Card>
           ) : null}
 
-          <Kicker style={s.firstKicker}>{t('bot.jobKicker')}</Kicker>
+          <View style={[s.fieldHead, { flexDirection: dir.row }]}>
+            <Kicker style={s.inlineKicker}>{t('bot.jobKicker')}</Kicker>
+            <Txt size={10.5} color={C.textFaint} numberOfLines={1} style={s.hint}>
+              {t('bot.jobHint')}
+            </Txt>
+          </View>
           <Field
             value={desc}
             onChangeText={setDesc}
             placeholder={t('bot.jobPlaceholder')}
           />
 
-          <Kicker>{t('bot.soulKicker')}</Kicker>
+          <View style={[s.fieldHead, { flexDirection: dir.row }]}>
+            <Kicker style={s.inlineKicker}>{t('bot.soulKicker')}</Kicker>
+            <Txt size={10.5} color={C.textFaint} numberOfLines={1} style={s.hint}>
+              {t('bot.soulHint')}
+            </Txt>
+          </View>
           <Field
             value={soul}
             onChangeText={setSoul}
@@ -285,78 +350,54 @@ export default function BotDetail() {
             style={s.soulInput}
           />
 
-          <View style={[s.saveRow, { flexDirection: dir.row }]}>
-            <PrimaryBtn
-              label={t('bot.save.cta')}
-              onPress={save}
-              disabled={saving}
-              children={saving ? <Spinner size="small" color={C.onAccent} /> : undefined}
-            />
-            {savedAt ? (
-              <Pill kind="green">{t('bot.savedBadge')}</Pill>
-            ) : (
-              <Txt size={11} color={C.textFaint}>{t('bot.synced')}</Txt>
-            )}
-          </View>
-
-          <Kicker style={s.tasksKicker}>{t('bot.tasks.kicker')}</Kicker>
-          <Card>
-            <Txt size={11} color={C.textFaint} style={s.tasksHint}>
-              {t('bot.tasks.hint')}
-            </Txt>
-            {tasksLoading ? (
-              <View style={s.tasksSpin}>
-                <Spinner size="small" />
-              </View>
-            ) : tasks.length === 0 ? (
-              <Txt size={11.5} color={C.textDim}>{t('bot.tasks.empty')}</Txt>
-            ) : (
-              tasks.map((task) => (
-                <Pressable
+          <SectionLabel icon="message-square">{t('bot.tasks.kicker')}</SectionLabel>
+          <Txt size={11} color={C.textFaint} style={s.tasksHint}>
+            {t('bot.tasks.hint')}
+          </Txt>
+          {tasksLoading ? (
+            <View style={s.tasksSpin}>
+              <Spinner size="small" />
+            </View>
+          ) : tasks.length === 0 ? (
+            <Txt size={11.5} color={C.textDim}>{t('bot.tasks.empty')}</Txt>
+          ) : (
+            <ListGroup>
+              {tasks.map((task) => (
+                <Row
                   key={task.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={task.title || t('bot.tasks.untitled')}
+                  lead={<IconTile name="message-square" size="sm" />}
+                  title={task.title || t('bot.tasks.untitled')}
+                  subtitle={task.preview || undefined}
+                  end={<Txt size={10.5} mono color={C.textFaint}>{relativeAge(task.lastActiveTs)}</Txt>}
                   onPress={() => { void openTask(task.id) }}
-                  style={({ pressed }) => [s.taskRow, { flexDirection: dir.row }, pressed && s.taskRowPressed]}
-                >
-                  <Icon name="git-branch-outline" size={13} color={C.textDim} />
-                  <View style={s.taskText}>
-                    <Txt size={12} weight="600" numberOfLines={1} style={s.taskTitle}>
-                      {task.title || t('bot.tasks.untitled')}
-                    </Txt>
-                    {task.preview ? (
-                      <Txt size={11} color={C.textDim} numberOfLines={1}>{task.preview}</Txt>
-                    ) : null}
-                  </View>
-                  <Icon name={dir.icon.forward} size={12} color={C.textFaint} />
-                </Pressable>
-              ))
-            )}
-          </Card>
+                  accessibilityLabel={task.title || t('bot.tasks.untitled')}
+                />
+              ))}
+            </ListGroup>
+          )}
 
           {bot !== 'default' ? (
             <>
-              <Kicker style={s.dangerKicker}>{t('bot.delete.title')}</Kicker>
-              <Card style={s.dangerCard}>
-                <Txt size={11.5} color={C.textDim} style={s.dangerBody}>
-                  {t('bot.delete.desc', { name: bot })}
+              <SectionLabel icon="triangle-alert">{t('bot.delete.title')}</SectionLabel>
+              <Txt size={11.5} color={C.textDim} style={s.dangerBody}>
+                {t('bot.delete.desc', { name: bot })}
+              </Txt>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={deleteLabel}
+                accessibilityState={{ disabled: deleting }}
+                disabled={deleting}
+                onPress={() => {
+                  if (confirmDelete === 0) { setConfirmDelete(1); return }
+                  if (confirmDelete === 1) { setConfirmDelete(2); void doDelete() }
+                }}
+                style={[s.deleteBtn, { flexDirection: dir.row }, armed && s.deleteArmed]}
+              >
+                <Icon name="trash-2" size={15} color={armed ? '#FFFFFF' : C.red} />
+                <Txt size={12.5} weight="700" center color={armed ? '#FFFFFF' : C.red}>
+                  {deleteLabel}
                 </Txt>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={deleteLabel}
-                  accessibilityState={{ disabled: deleting }}
-                  disabled={deleting}
-                  onPress={() => {
-                    if (confirmDelete === 0) { setConfirmDelete(1); return }
-                    if (confirmDelete === 1) { setConfirmDelete(2); void doDelete() }
-                  }}
-                  style={[s.deleteBtn, { flexDirection: dir.row }, armed && s.deleteArmed]}
-                >
-                  <Txt size={12} weight="700" center color={armed ? '#FFFFFF' : C.red}>
-                    {deleteLabel}
-                  </Txt>
-                </Pressable>
-              </Card>
+              </Pressable>
             </>
           ) : null}
         </KeyboardAwareScrollView>
@@ -368,67 +409,69 @@ export default function BotDetail() {
 const makeS = () =>
   StyleSheet.create({
     safe: { flex: 1, backgroundColor: C.bg },
+    // Bar chrome: back arrow (start), centred title, chat + save (end).
     header: {
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 8,
-      minHeight: 44,
-      paddingVertical: 8,
-      paddingHorizontal: 14,
+      minHeight: 46,
+      paddingVertical: 5,
+      paddingHorizontal: 12,
       borderBottomWidth: 1,
       borderBottomColor: C.border,
     },
-    backBtn: { paddingVertical: 5, paddingHorizontal: 10, minHeight: 30 },
+    backBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
     titleBlock: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center' },
     titleName: { maxWidth: '100%' },
-    brand: { letterSpacing: 0.76, textTransform: 'uppercase', marginTop: 1 },
-    chatBtn: {
-      width: 32,
-      height: 32,
-      minHeight: 32,
-      borderRadius: 16,
-      paddingVertical: 0,
-      paddingHorizontal: 0,
-    },
+    headerActions: { alignItems: 'center', gap: 6, flexShrink: 0 },
+    chatBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+    saveBtn: { minHeight: 30, paddingHorizontal: 10, borderRadius: 8 },
     scroll: { flex: 1 },
     spinWrap: { marginTop: 24, alignItems: 'center' },
     body: { paddingTop: 10, paddingHorizontal: 14, paddingBottom: 24 },
+
+    // Hero: portrait, handle + state, job.
+    hero: {
+      alignItems: 'center',
+      gap: 10,
+      padding: 10,
+      marginBottom: 10,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.bgCard,
+    },
+    heroBody: { flex: 1, minWidth: 0, gap: 3 },
+    heroTop: { alignItems: 'center', gap: 7 },
+    heroHandle: { flexShrink: 1, minWidth: 0 },
+
     warnCard: {
       backgroundColor: C.amberSoft,
       borderColor: 'rgba(245,165,36,0.35)',
     },
-    warnTitle: { marginBottom: 4 },
+    warnHead: { alignItems: 'center', gap: 6, marginBottom: 4 },
+    warnTitle: { flexShrink: 1 },
     warnBody: { marginBottom: 8, lineHeight: 17 },
     warnBtn: { alignSelf: 'flex-start', minHeight: 28, paddingHorizontal: 12 },
-    firstKicker: { marginTop: 2 },
+
+    fieldHead: { alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 14 },
+    inlineKicker: { marginTop: 0, marginBottom: 0, marginHorizontal: 0, flexShrink: 0 },
+    hint: { flexShrink: 1 },
     soulInput: { minHeight: 112, lineHeight: 19 },
-    saveRow: {
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 10,
-      marginTop: 10,
-    },
-    tasksKicker: { marginTop: 22 },
-    tasksHint: { lineHeight: 16, marginBottom: 8 },
+
+    tasksHint: { lineHeight: 16, marginTop: 6, marginBottom: 8 },
     tasksSpin: { paddingVertical: 8 },
-    taskRow: { alignItems: 'center', gap: 8, paddingVertical: 7 },
-    taskRowPressed: { opacity: 0.6 },
-    taskText: { flex: 1, minWidth: 0 },
-    taskTitle: { marginBottom: 1 },
-    dangerKicker: { color: C.red, marginTop: 22 },
-    dangerCard: {
-      backgroundColor: C.redSoft,
-      borderColor: 'rgba(255,90,90,0.3)',
-    },
-    dangerBody: { lineHeight: 17, marginBottom: 8 },
+    dangerBody: { lineHeight: 17, marginTop: 2, marginBottom: 10 },
     deleteBtn: {
       width: '100%',
-      paddingVertical: 8,
+      paddingVertical: 9,
       borderRadius: 10,
       borderWidth: 1,
       borderColor: C.red,
       alignItems: 'center',
       justifyContent: 'center',
+      gap: 6,
     },
     deleteArmed: { backgroundColor: C.red },
+    pressed: { opacity: 0.55 },
   })

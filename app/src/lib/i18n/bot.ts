@@ -14,8 +14,15 @@ export const bot: Catalog = {
 
     // Job + SOUL editor.
     'bot.jobKicker': 'Job',
+    'bot.jobHint': 'What this bot is for',
     'bot.jobPlaceholder': 'What is this bot for?',
     'bot.soulKicker': 'SOUL (System Persona)',
+    'bot.soulHint': 'How it speaks, what it never does',
+
+    // Hero state (derived from the roster profile).
+    'bot.state.ready': 'Ready',
+    'bot.state.needsProvider': 'Needs provider',
+    'bot.state.frozen': 'Paused',
 
     // Save row.
     'bot.save.cta': 'Save changes',
@@ -52,8 +59,14 @@ export const bot: Catalog = {
     'bot.fallbackName': 'بوت',
 
     'bot.jobKicker': 'المهمة',
+    'bot.jobHint': 'الغرض من هذا البوت',
     'bot.jobPlaceholder': 'ما الغرض من هذا البوت؟',
     'bot.soulKicker': 'SOUL (شخصية النظام)',
+    'bot.soulHint': 'كيف يتحدث، وما لا يفعله أبدًا',
+
+    'bot.state.ready': 'جاهز',
+    'bot.state.needsProvider': 'يحتاج مزوّدًا',
+    'bot.state.frozen': 'متوقف',
 
     'bot.save.cta': 'حفظ التغييرات',
     'bot.savedBadge': 'تم الحفظ ✓',
@@ -87,8 +100,14 @@ export const bot: Catalog = {
     'bot.fallbackName': '机器人',
 
     'bot.jobKicker': '任务',
+    'bot.jobHint': '这个机器人的用途',
     'bot.jobPlaceholder': '这个机器人是做什么的？',
     'bot.soulKicker': 'SOUL（系统人设）',
+    'bot.soulHint': '它如何说话，以及绝不做什么',
+
+    'bot.state.ready': '就绪',
+    'bot.state.needsProvider': '需要提供方',
+    'bot.state.frozen': '已暂停',
 
     'bot.save.cta': '保存更改',
     'bot.savedBadge': '已保存 ✓',
@@ -120,8 +139,14 @@ export const bot: Catalog = {
     'bot.fallbackName': 'Bot',
 
     'bot.jobKicker': 'Tâche',
+    'bot.jobHint': 'À quoi sert ce bot',
     'bot.jobPlaceholder': 'À quoi sert ce bot ?',
     'bot.soulKicker': 'SOUL (persona système)',
+    'bot.soulHint': 'Comment il parle, ce qu’il ne fait jamais',
+
+    'bot.state.ready': 'Prêt',
+    'bot.state.needsProvider': 'Fournisseur requis',
+    'bot.state.frozen': 'En pause',
 
     'bot.save.cta': 'Enregistrer les modifications',
     'bot.savedBadge': 'enregistré ✓',

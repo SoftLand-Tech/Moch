@@ -14,6 +14,7 @@ import {
 import { WebView } from 'react-native-webview'
 import type { WebViewNavigation } from 'react-native-webview'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
+import { useRouter } from 'expo-router'
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, {
   useAnimatedStyle,
@@ -23,10 +24,10 @@ import Animated, {
 } from 'react-native-reanimated'
 import * as Haptics from 'expo-haptics'
 import { useStore } from '@nanostores/react'
-import { ScreenShell } from '../../src/components/ScreenShell'
+import { ScreenShell, useScreenShell } from '../../src/components/ScreenShell'
 import { Icon } from '../../src/components/Icon'
 import { C, useStyles } from '../../src/lib/theme'
-import { Card, Elev, Field, HeaderButton, PrimaryBtn, SheetGrabber, Txt } from '../../src/components/ui'
+import { Card, Elev, Field, HeaderButton, PrimaryBtn, RoundBtn, SheetGrabber, Txt } from '../../src/components/ui'
 import { useDir, useT } from '../../src/lib/strings'
 import {
   browserViewportAtom,
@@ -122,6 +123,9 @@ export default function Browser() {
   const s = useStyles(makeS)
   const t = useT()
   const dir = useDir()
+  const insets = useSafeAreaInsets()
+  const router = useRouter()
+  const shell = useScreenShell()
   // BUG-133: tapping a web-page input (a search box in the page itself) opens
   // the IME over the pool with no inset handling anywhere — react-native-
   // webview has none built-in under edge-to-edge. The chat-pad pattern on
@@ -533,13 +537,54 @@ export default function Browser() {
     ) : null
 
   return (
-    <ScreenShell title={t('browser.title')}>
-      {/* Speed pass: the shell's top bar already applies the top inset
-          (ScreenShell) — this wrapper adds none, so there is no double
-          status-bar band and no stacked bottom inset fighting the pool's
-          kbPad (BUG-133's verified avoidance stays the single owner). */}
+    <ScreenShell mode="flat">
+      {/* Flat mode: the shell draws no bar, and the wrapper adds no top inset —
+          the floating pill groups below own the top edge. No bottom inset
+          either, so nothing fights the pool's kbPad (BUG-133's verified
+          avoidance stays the single owner). */}
       <SafeAreaView style={s.safe} edges={[]}>
         <View style={s.root}>
+          {/* Floating controls (SPEC-NEXT §5): sidebar pill at the start,
+              Browser + Terminal pill group at the end. The highlighted icon is
+              the state; the address pill sits underneath. */}
+          <View
+            style={[s.floats, { top: insets.top + 6, flexDirection: dir.row }]}
+            pointerEvents="box-none"
+          >
+            <View style={[s.pgroup, { flexDirection: dir.row }]}>
+              <Pressable
+                onPress={() => shell?.openDrawer()}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel={t('chat.float.sidebar')}
+                style={({ pressed }) => [s.pbtn, pressed && s.pressed]}
+              >
+                <Icon name="panel-left" size={19} color={C.text} />
+              </Pressable>
+            </View>
+            <View style={[s.pgroup, { flexDirection: dir.row }]}>
+              <Pressable
+                onPress={() => router.navigate('/(tabs)/browser')}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel={t('chat.float.browser')}
+                style={({ pressed }) => [s.pbtn, s.pbtnOn, pressed && s.pressed]}
+              >
+                <Icon name="globe" size={19} color={C.text} />
+              </Pressable>
+              <Pressable
+                onPress={() => router.navigate('/(tabs)/terminal')}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel={t('chat.float.terminal')}
+                style={({ pressed }) => [s.pbtn, pressed && s.pressed]}
+              >
+                <Icon name="square-terminal" size={19} color={C.textDim} />
+              </Pressable>
+            </View>
+          </View>
+          <View style={{ height: insets.top + 44 }} pointerEvents="none" />
+
           {/* TabChips strip — real tabs + the mockup's round "+" button. */}
           <View style={[s.tabStrip, { flexDirection: dir.row }]}>
             <ScrollView
@@ -961,29 +1006,27 @@ const UrlRow = memo(function UrlRow({
   }, [draft, onSubmit])
   return (
     <View style={[s.urlRow, { flexDirection: dir.row }]}>
-      <HeaderButton
-        style={s.navBtn}
-        onPress={onBack}
-        disabled={!canBack}
-        accessibilityLabel={t('browser.goBack')}
-      >
-        <Icon name={dir.icon.back} size={14} color={canBack ? C.text : C.textFaint} />
-      </HeaderButton>
-      {/* The mockup row is back + reload; forward appears only when the live
-          tab actually has forward history (feature preserved, chrome quiet). */}
-      {canFwd ? (
+      <View style={[s.addrPill, { flexDirection: dir.row }, focused && s.addrPillFocused]}>
         <HeaderButton
           style={s.navBtn}
-          onPress={onFwd}
-          accessibilityLabel={t('browser.goForward')}
+          onPress={onBack}
+          disabled={!canBack}
+          accessibilityLabel={t('browser.goBack')}
         >
-          <Icon name={dir.icon.forward} size={14} color={C.text} />
+          <Icon name={dir.icon.back} size={14} color={canBack ? C.text : C.textFaint} />
         </HeaderButton>
-      ) : null}
-      <HeaderButton style={s.navBtn} onPress={onReload} accessibilityLabel={t('browser.reload')}>
-        <Icon name="refresh" size={13} color={C.text} />
-      </HeaderButton>
-      <View style={[s.urlWrap, { flexDirection: dir.row }, focused && s.urlWrapFocused]}>
+        {/* Forward appears only when the live tab actually has forward
+            history (feature preserved, chrome quiet). */}
+        {canFwd ? (
+          <HeaderButton
+            style={s.navBtn}
+            onPress={onFwd}
+            accessibilityLabel={t('browser.goForward')}
+          >
+            <Icon name={dir.icon.forward} size={14} color={C.text} />
+          </HeaderButton>
+        ) : null}
+        <Icon name="lock" size={12} color={C.textFaint} />
         <TextInput
           ref={inputRef}
           style={s.urlInput}
@@ -1015,6 +1058,9 @@ const UrlRow = memo(function UrlRow({
             <Icon name="close" size={12} color={C.textFaint} />
           </Pressable>
         )}
+        <HeaderButton style={s.navBtn} onPress={onReload} accessibilityLabel={t('browser.reload')}>
+          <Icon name="refresh" size={13} color={C.text} />
+        </HeaderButton>
       </View>
       <Pressable
         style={[s.askToggle, askOpen && s.askToggleOn]}
@@ -1023,7 +1069,7 @@ const UrlRow = memo(function UrlRow({
         accessibilityState={{ expanded: askOpen }}
         accessibilityLabel={t('browser.askToggleA11y')}
       >
-        <Txt size={10.5} weight="700" color={askOpen ? C.onAccent : C.accent}>
+        <Txt size={10.5} weight="700" color={askOpen ? C.onAccent : C.accent} numberOfLines={1}>
           {t('browser.askToggle')}
         </Txt>
       </Pressable>
@@ -1056,12 +1102,11 @@ const AskRow = memo(function AskRow({ onAsk }: { onAsk: (task: string) => void }
         wrapStyle={s.askInputWrap}
         accessibilityLabel={t('browser.askInputA11y')}
       />
-      <PrimaryBtn
-        label={t('browser.send')}
-        onPress={send}
-        small
-        style={s.askSend}
-        textStyle={s.askSendText}
+      <RoundBtn
+        icon="arrow-up"
+        filled
+        size={28}
+        onPress={draft.trim() ? send : undefined}
         accessibilityLabel={t('browser.sendA11y')}
       />
     </Elev>
@@ -1087,12 +1132,6 @@ const BrowserTaskStrip = memo(function BrowserTaskStrip({
       ? t('browser.task.handoff')
       : t(`browser.task.${task.status}`)
   const localError = task.errorKey ? t(task.errorKey) : task.error
-  const detail =
-    pending && busy && handoff?.reason
-      ? handoff.reason
-      : localError
-        ? localError
-        : task.task
   const dot =
     task.status === 'running'
       ? C.accent
@@ -1104,52 +1143,61 @@ const BrowserTaskStrip = memo(function BrowserTaskStrip({
             ? C.accent
             : C.textFaint
   return (
-    <View
-      style={[s.strip, { flexDirection: dir.row }, pending && busy && s.stripAlert]}
-      accessibilityLabel={t('browser.task.status')}
-    >
-      <View style={[s.dot, { backgroundColor: dot }]} />
-      <View style={s.textWrap}>
-        <Txt size={10.5} weight="700" color={task.status === 'failed' ? C.red : C.text} numberOfLines={1}>
+    <View style={s.taskWrap}>
+      <View
+        style={[s.taskline, { flexDirection: dir.row }, pending && busy && s.tasklineAlert]}
+        accessibilityLabel={t('browser.task.status')}
+      >
+        <View style={[s.liveDot, { backgroundColor: dot }]} />
+        <Txt
+          size={10.5}
+          mono
+          color={task.status === 'failed' ? C.red : C.textDim}
+          numberOfLines={1}
+          style={s.taskLabel}
+        >
           {label}
         </Txt>
-        <Txt size={9.5} color={C.textFaint} numberOfLines={1}>
-          {detail}
-        </Txt>
-      </View>
-      {busy ? (
-        <View style={[s.actions, { flexDirection: dir.row }]}>
+        <View style={s.taskSpacer} />
+        {busy ? (
+          <>
+            <Pressable
+              hitSlop={8}
+              onPress={() => void stopBrowserTask()}
+              accessibilityRole="button"
+              accessibilityLabel={t('browser.task.stop')}
+            >
+              <Txt size={10} mono color={C.accentText}>
+                {t('browser.task.stop')}
+              </Txt>
+            </Pressable>
+            <Pressable
+              onPress={() => void takeoverBrowserTask()}
+              style={[s.takeOver, pending && s.takeOverOn]}
+              accessibilityRole="button"
+              accessibilityLabel={t('browser.task.takeOver')}
+            >
+              <Txt size={10} weight="700" color={pending ? C.onAccent : C.accentText}>
+                {t('browser.task.takeOver')}
+              </Txt>
+            </Pressable>
+          </>
+        ) : (
           <Pressable
             hitSlop={8}
-            onPress={() => void stopBrowserTask()}
+            onPress={dismissBrowserTask}
             accessibilityRole="button"
-            accessibilityLabel={t('browser.task.stop')}
+            accessibilityLabel={t('browser.task.dismiss')}
           >
-            <Txt size={10} weight="700" color={C.textDim}>
-              {t('browser.task.stop')}
-            </Txt>
+            <Icon name="close" size={11} color={C.textFaint} />
           </Pressable>
-          <Pressable
-            onPress={() => void takeoverBrowserTask()}
-            style={[s.takeOver, pending && s.takeOverPrimary]}
-            accessibilityRole="button"
-            accessibilityLabel={t('browser.task.takeOver')}
-          >
-            <Txt size={10} weight="800" color={pending ? C.onAccent : C.accent}>
-              {t('browser.task.takeOver')}
-            </Txt>
-          </Pressable>
-        </View>
-      ) : (
-        <Pressable
-          hitSlop={8}
-          onPress={dismissBrowserTask}
-          accessibilityRole="button"
-          accessibilityLabel={t('browser.task.dismiss')}
-        >
-          <Icon name="close" size={11} color={C.textFaint} />
-        </Pressable>
-      )}
+        )}
+      </View>
+      {localError ? (
+        <Txt size={9.5} color={C.red} numberOfLines={2} style={s.taskError}>
+          {localError}
+        </Txt>
+      ) : null}
     </View>
   )
 })
@@ -1230,6 +1278,33 @@ const makeS = () =>
   StyleSheet.create({
     safe: { flex: 1, backgroundColor: C.bg },
     root: { flex: 1 },
+    // ── Floating controls (sidebar pill start, tool pill group end) ──────────
+    floats: {
+      position: 'absolute',
+      start: 12,
+      end: 12,
+      zIndex: 4,
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    pgroup: {
+      alignItems: 'center',
+      gap: 3,
+      padding: 3,
+      borderWidth: 1,
+      borderColor: C.border,
+      borderRadius: 999,
+      backgroundColor: C.bgCard,
+    },
+    pbtn: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    pbtnOn: { backgroundColor: C.bgWell },
+    pressed: { opacity: 0.55 },
     // TabChips strip (mockup: 0 12 6, gap 5, centered; round 24px + at the end)
     tabStrip: {
       alignItems: 'center',
@@ -1442,29 +1517,29 @@ const makeUrlRowS = () =>
       paddingHorizontal: 12,
       paddingBottom: 6,
     },
-    // shell-icon-btn at 26px (mockup overrides width/height only).
-    navBtn: { width: 26, height: 26, borderRadius: 10 },
-    // Mono URL field: inputBg, border, radius 9, 10.5 textDim, single line.
-    urlWrap: {
+    // shell-icon-btn at 24px inside the pill.
+    navBtn: { width: 24, height: 24, borderRadius: 12 },
+    // Address pill (showcase #browser/page): card surface, 36 high, radius 999,
+    // lock icon, mono URL and the reload action.
+    addrPill: {
       flex: 1,
       minWidth: 0,
-      flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
-      backgroundColor: C.inputBg,
+      height: 36,
+      backgroundColor: C.bgCard,
       borderWidth: 1,
       borderColor: C.border,
-      borderRadius: 9,
-      paddingVertical: 5,
-      paddingHorizontal: 8,
+      borderRadius: 999,
+      paddingHorizontal: 6,
     },
-    urlWrapFocused: { borderColor: C.accent },
+    addrPillFocused: { borderColor: C.accent },
     urlInput: {
       flex: 1,
       minWidth: 0,
       padding: 0,
-      color: C.textDim,
-      fontSize: 10.5,
+      color: C.text,
+      fontSize: 11,
       fontFamily: Platform.select({ android: 'monospace', ios: 'Menlo', default: 'monospace' }),
       writingDirection: 'ltr',
       textAlign: 'left',
@@ -1472,11 +1547,11 @@ const makeUrlRowS = () =>
     // "Ask Moch" toggle: accent border; accent bg when open.
     askToggle: {
       borderWidth: 1,
-      borderColor: C.accent,
+      borderColor: C.accentLine,
       backgroundColor: C.accentSoft,
-      borderRadius: 9,
-      paddingVertical: 5,
-      paddingHorizontal: 8,
+      borderRadius: 999,
+      paddingVertical: 6,
+      paddingHorizontal: 9,
       flexShrink: 0,
     },
     askToggleOn: { backgroundColor: C.accent },
@@ -1502,37 +1577,38 @@ const makeAskS = () =>
       paddingVertical: 5,
       paddingHorizontal: 8,
     },
-    askSend: { minHeight: 28, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 11 },
-    askSendText: { fontSize: 11 },
   })
 
 const makeTaskS = () =>
   StyleSheet.create({
-    strip: {
-      marginHorizontal: 12,
-      marginBottom: 8,
-      paddingVertical: 6,
+    // Showcase taskline: an inline mono pill with a live dot and Stop.
+    taskWrap: { marginHorizontal: 12, marginBottom: 8, gap: 4 },
+    taskline: {
+      alignSelf: 'stretch',
+      alignItems: 'center',
+      gap: 6,
+      minHeight: 28,
+      paddingVertical: 4,
       paddingHorizontal: 9,
-      borderRadius: 10,
+      borderRadius: 999,
       borderWidth: 1,
       borderColor: C.border,
       backgroundColor: C.bgCard,
-      alignItems: 'center',
-      gap: 7,
     },
-    stripAlert: { borderColor: C.accent, backgroundColor: C.accentSoft },
-    dot: { width: 6, height: 6, borderRadius: 3, flexShrink: 0 },
-    textWrap: { flex: 1, minWidth: 0 },
-    actions: { alignItems: 'center', gap: 8, flexShrink: 0 },
+    tasklineAlert: { borderColor: C.accentLine, backgroundColor: C.accentSoft },
+    liveDot: { width: 8, height: 8, borderRadius: 4, flexShrink: 0 },
+    taskLabel: { flexShrink: 1, minWidth: 0 },
+    taskSpacer: { flex: 1 },
     takeOver: {
-      borderRadius: 8,
+      borderRadius: 999,
       borderWidth: 1,
-      borderColor: C.accent,
+      borderColor: C.accentLine,
       backgroundColor: C.accentSoft,
-      paddingVertical: 4,
+      paddingVertical: 3,
       paddingHorizontal: 8,
     },
-    takeOverPrimary: { backgroundColor: C.accent, borderColor: C.accent },
+    takeOverOn: { backgroundColor: C.accent, borderColor: C.accent },
+    taskError: { paddingHorizontal: 9 },
   })
 
 const makePoolS = () =>
