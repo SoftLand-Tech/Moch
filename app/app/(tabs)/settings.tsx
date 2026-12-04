@@ -113,7 +113,11 @@ function useLinuxGuest() {
     if (busy) return
     setBusy(true)
     try {
-      const r = await linuxBootstrap(DEFAULT_DISTRO)
+      // "Reinstall" must keep the guest the user already has: pin the
+      // bootstrap to the installed distro (linuxStatus reports it) and reach
+      // for DEFAULT_DISTRO only when nothing is bootstrapped yet — otherwise
+      // a DEFAULT_DISTRO change would silently wipe an installed guest.
+      const r = await linuxBootstrap((st?.bootstrapped && st.distro) || DEFAULT_DISTRO)
       if (!r || r.ok === false) {
         showAlert(
           tr('linux.install.failed', { why: r?.steps || tr('settings.linux.noResult') }),

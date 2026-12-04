@@ -2,7 +2,7 @@
 
 **Moch — your agent runs on your phone. Your model is your choice.**
 
-An open-source AI workspace with Hermes built in and OpenCode inside an optional Ubuntu Linux guest. No Moch account, relay or remote gateway required.
+An open-source AI workspace with Hermes built in and OpenCode inside a bundled Alpine Linux guest (Ubuntu 24.04 and Debian 12 available as downloads). No Moch account, relay or remote gateway required.
 
 [![Current CI beta: 1.0.53-beta.3, versionCode 58](https://img.shields.io/badge/dev-1.0.53--beta.3-8250DF)](https://github.com/SoftLand-Tech/Moch/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -34,7 +34,7 @@ Hermes runs embedded in the app and provides the broader Moch feature set: chat,
 
 ### OpenCode: optional inside Moch Linux
 
-OpenCode runs inside the optional Ubuntu/proot guest, with its own on-device control plane. It is a selectable thinker, **not the default** and **not the official OpenCode app**. It is integrated rather than bundled in the APK; Moch downloads it into Moch Linux on first use.
+OpenCode runs inside the Moch Linux guest — Alpine 3.22 by default, installed offline from the APK, with its own on-device control plane. It is a selectable thinker, **not the default** and **not the official OpenCode app**. It is integrated rather than bundled in the APK; Moch downloads it into Moch Linux on first use.
 
 OpenCode mode keeps Chat, Projects/OpenCode sessions, Terminal, Browser and Settings. Hermes-only surfaces such as Fleet, Crew, Automations, Skills, Connectors and Inbox are hidden. Its reduced one-shot fallback has no token streaming or interactive permission cards.
 
@@ -50,7 +50,7 @@ Existing chats keep the thinker they were created with. Switching thinker affect
 
 - **Streaming chat with thinking and tool activity** — replies, reasoning blocks, approvals and session history, with details that vary by thinker.
 - **Projects and multiple sessions** — keep conversations and project working directories together.
-- **Terminal tabs and Moch Linux** — Ubuntu 24.04 under proot inside the app, with package installation, compilers and servers available on-device.
+- **Terminal tabs and Moch Linux** — a Linux guest under proot inside the app (Alpine 3.22 bundled by default; Ubuntu 24.04 and Debian 12 as downloads), with package installation, compilers and servers available on-device.
 - **Browser control and human takeover** — the agent can work in the visible browser while you keep control.
 - **Hermes-only automation surfaces** — Fleet/bots, Crew, Automations, Skills, Connectors and Inbox are hidden in OpenCode mode.
 - **Four app languages** — English, Arabic with RTL, Chinese and French.

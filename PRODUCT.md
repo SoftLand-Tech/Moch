@@ -16,7 +16,7 @@ The primary visitor is a general local-AI user who wants a useful AI agent on th
 
 ## Product Purpose
 
-Moch is an open-source Android AI workspace with an on-device agent control plane. Hermes runs embedded by default; OpenCode can run inside the optional Moch Linux Ubuntu guest. The product brings chat, projects, tools, a terminal and browser control together on the phone.
+Moch is an open-source Android AI workspace with an on-device agent control plane. Hermes runs embedded by default; OpenCode runs inside the bundled Moch Linux guest — Alpine 3.22 by default (installs offline), with Ubuntu 24.04 and Debian 12 as optional downloads. The product brings chat, projects, tools, a terminal and browser control together on the phone.
 
 Website success means a first-time visitor understands that the agent runs on their phone, understands that they choose the thinker and model provider, trusts the privacy/network explanation, and downloads the current CI beta or follows the real on-device setup flow.
 
@@ -44,7 +44,7 @@ Moch integrates OpenCode as a selectable thinker. It is not the official OpenCod
 ### Verified capabilities
 
 - Embedded Hermes runtime and local loopback gateway.
-- Optional OpenCode thinker inside the on-device Ubuntu/proot guest.
+- Optional OpenCode thinker inside the on-device Linux/proot guest (Alpine by default).
 - Streaming chat, thinking/tool activity, approvals, projects and session history, subject to thinker differences.
 - Terminal tabs, project working directories and browser control/takeover.
 - Hermes mode adds Fleet/bots, Crew, Automations, Skills, Connectors and Inbox.
