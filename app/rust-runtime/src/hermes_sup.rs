@@ -197,6 +197,18 @@ fn spawn_hermes_proot(cfg: &RuntimeConfig, token: &str) -> Result<libc::pid_t, S
     );
     extras.insert("MOCH_IN_PROOT".to_string(), "1".to_string());
     extras.insert("MOCH_HOST_PID".to_string(), cfg.host_pid.to_string());
+    // The browser MCP server is started BEFORE this child exists, so Hermes
+    // boots with the browser already configured (no warm-up window, no live
+    // flip needed on a cold start). Empty when it could not start: Hermes
+    // then simply has no browser tools.
+    let mcp_url = match crate::browser_mcp::start_in(&cfg.hermes_home, cfg.host_pid)
+        .get("url")
+        .and_then(|v| v.as_str())
+    {
+        Some(url) => url.to_string(),
+        None => String::new(),
+    };
+    extras.insert("MOCH_BROWSER_MCP_URL".to_string(), mcp_url);
     extras.insert(
         "MOCH_CONTROL_URL".to_string(),
         format!("http://127.0.0.1:{}", cfg.control_port),
@@ -594,12 +606,24 @@ pub fn notify_browser_gate(active: bool, port: u16, token: &str) {
     };
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let body = json!({
+    let mut body = json!({
         "active": active,
         "port": port,
         "token": token,
-    })
-    .to_string();
+    });
+    // The live half of the browser hand-off: the relay is up, so make sure the
+    // MCP server is too and tell the gateway where it is. It applies the URL
+    // idempotently (config + live-session refresh), so the per-second retry
+    // loop in BrowserRelayModule costs nothing once the first call landed.
+    if active {
+        if let Some(url) = crate::browser_mcp::start_in(&cfg.hermes_home, cfg.host_pid)
+            .get("url")
+            .and_then(|v| v.as_str())
+        {
+            body["mcp_url"] = json!(url);
+        }
+    }
+    let body = body.to_string();
     let req = format!(
         "POST /moch/browser-gate HTTP/1.1\r\nHost: 127.0.0.1:{HERMES_PORT}\r\nX-Hermes-Session-Token: {gw_token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()

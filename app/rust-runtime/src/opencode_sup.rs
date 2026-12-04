@@ -53,15 +53,21 @@ pub fn guest_alive(password: &str) -> bool {
 
 fn start_browser_stack() -> Value {
     let started = browser_mcp::ensure_started();
+    let url = started.get("url").and_then(|v| v.as_str()).map(str::to_string);
     if started.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-        if let Some(port) = started.get("port").and_then(|v| v.as_u64()) {
-            let seed = browser_mcp::seed_opencode_config(port as u16);
+        if let Some(url) = url {
+            let seed = browser_mcp::seed_opencode_config(&url);
             let mut obj = started.as_object().cloned().unwrap_or_default();
+            // The URL carries the server token: this object travels back to the
+            // app layer as status, so it stops here.
+            obj.remove("url");
             obj.insert("seed".to_string(), seed);
             return json!({ "browser_mcp": Value::Object(obj) });
         }
     }
-    json!({ "browser_mcp": started })
+    let mut obj = started.as_object().cloned().unwrap_or_default();
+    obj.remove("url");
+    json!({ "browser_mcp": Value::Object(obj) })
 }
 
 fn write_legacy_pty(text: &str) -> bool {
