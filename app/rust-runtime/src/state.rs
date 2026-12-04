@@ -14,6 +14,10 @@ pub struct RuntimeConfig {
     pub scratch_dir: PathBuf,
     pub native_lib_dir: PathBuf,
     pub runtime_asset_tar: PathBuf,
+    /// The APK's bundled guest image (moch-alpine-guest.tgz): proot + libs +
+    /// an extracted Alpine rootfs. The "alpine" distro unpacks this offline —
+    /// no download at all for that path.
+    pub guest_bundle_tar: PathBuf,
     pub host_pid: u32,
     pub control_port: u16,
     pub control_token: String,

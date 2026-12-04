@@ -18,6 +18,10 @@ import java.net.URL
 object MochNative {
   private const val TAG = "MochNative"
   private const val RUNTIME_ASSET = "moch-hermes-runtime.tgz"
+  // Ready-to-run Alpine guest bundle (proot + libs + Alpine rootfs) packed by
+  // scripts/package-alpine-guest.sh — the "alpine" distro bootstraps offline
+  // from this file; missing it only breaks that one distro choice.
+  private const val GUEST_BUNDLE_ASSET = "moch-alpine-guest.tgz"
 
   @Volatile private var appContext: Context? = null
   @Volatile private var initialized = false
@@ -36,29 +40,32 @@ object MochNative {
 
     val cacheDir = File(app.filesDir, ".hermes/cache").apply { mkdirs() }
     val assetOut = File(cacheDir, RUNTIME_ASSET)
-    extractRuntimeAsset(app, assetOut)
+    extractAsset(app, RUNTIME_ASSET, assetOut)
+    val guestBundleOut = File(cacheDir, GUEST_BUNDLE_ASSET)
+    extractAsset(app, GUEST_BUNDLE_ASSET, guestBundleOut)
 
     val res =
         nativeInit(
             app.filesDir.absolutePath,
             app.applicationInfo.nativeLibraryDir,
             assetOut.absolutePath,
+            guestBundleOut.absolutePath,
             Process.myPid(),
         )
     Log.i(TAG, "nativeInit: $res")
     initialized = true
   }
 
-  private fun extractRuntimeAsset(context: Context, dest: File) {
+  private fun extractAsset(context: Context, asset: String, dest: File) {
     try {
-      context.assets.open(RUNTIME_ASSET).use { input ->
-        val tmp = File(dest.parentFile, "$RUNTIME_ASSET.tmp")
+      context.assets.open(asset).use { input ->
+        val tmp = File(dest.parentFile, "$asset.tmp")
         FileOutputStream(tmp).use { output -> input.copyTo(output) }
         if (dest.exists()) dest.delete()
         tmp.renameTo(dest)
       }
     } catch (e: Exception) {
-      Log.w(TAG, "failed extracting $RUNTIME_ASSET: ${e.message}")
+      Log.w(TAG, "failed extracting $asset: ${e.message}")
     }
   }
 
@@ -124,6 +131,7 @@ object MochNative {
       filesDir: String,
       nativeLibDir: String,
       runtimeAssetTar: String,
+      guestBundleTar: String,
       hostPid: Int,
   ): String
 
