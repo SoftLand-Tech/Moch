@@ -60,11 +60,9 @@ import {
 import { distroIdFromName } from '../../src/lib/linuxDistro'
 import {
   thinkerAtom,
-  ocOneShotAtom,
   ensureOpencodeInstalled,
   startOpencodeServer,
   setThinker,
-  setOpencodeOneShot,
   stopOpencodeServer,
 } from '../../src/lib/thinker'
 import { parseAbout, readAbout, saveAbout, type AboutFields } from '../../src/lib/aboutMe'
@@ -312,16 +310,13 @@ function SettingsInner() {
   const msgCount = useStore(useMemo(() => computed(messages, (m) => m.length), []))
   const notifOn = useStore(notificationsEnabled)
   const thinker = useStore(thinkerAtom)
-  const ocOneShot = useStore(ocOneShotAtom)
   const activeTheme = useStore(themeId)
   const [aboutBusy, setAboutBusy] = React.useState(false)
   const [langOpen, setLangOpen] = React.useState(false)
   const [thinkerOpen, setThinkerOpen] = React.useState(false)
   const [thinkerBusy, setThinkerBusy] = React.useState(false)
-  const [retryingServer, setRetryingServer] = React.useState(false)
   const [thinkerStageMsg, setThinkerStageMsg] = React.useState<string | null>(null)
   const [thinkerErr, setThinkerErr] = React.useState<string | null>(null)
-  const [thinkerOneShotOffer, setThinkerOneShotOffer] = React.useState(false)
   const [aboutOpen, setAboutOpen] = React.useState(false)
   const [aboutForm, setAboutForm] = React.useState<AboutFields>({ name: '', work: '', extra: '' })
   const [aboutError, setAboutError] = React.useState<string | null>(null)
@@ -364,11 +359,9 @@ function SettingsInner() {
   // ── Thinker rows ────────────────────────────────────────────────────────
   const thinkerValue =
     thinker === 'moch' ? t('settings.thinker.moch')
-    : ocOneShot ? t('settings.thinker.oneshot')
     : t('settings.thinker.server')
   const thinkerSub =
     thinker === 'moch' ? t('settings.thinker.moch.sub')
-    : ocOneShot ? t('settings.thinker.oneshot.sub')
     : t('settings.thinker.server.sub')
 
   // ── Language picker ─────────────────────────────────────────────────────
@@ -429,11 +422,10 @@ function SettingsInner() {
   }
 
   const openThinkerSheet = () => {
-    if (retryingServer || linux.busy) return
+    if (linux.busy) return
     if (!thinkerBusy) {
       setThinkerErr(null)
       setThinkerStageMsg(null)
-      setThinkerOneShotOffer(false)
     }
     setThinkerOpen(true)
   }
@@ -442,49 +434,16 @@ function SettingsInner() {
     if (!thinkerBusy) setThinkerOpen(false)
   }
 
-  const retryServerMode = () => {
-    if (retryingServer || thinkerBusy || linux.busy) return
-    setRetryingServer(true)
-    void (async () => {
-      try {
-        const inst = await ensureOpencodeInstalled({ autoInstallGuest: true })
-        void linux.refresh()
-        if (!inst.ok) {
-          showAlert(
-            t('settings.thinker.retryServer'),
-            inst.stderr || t('settings.thinker.installFailed'),
-            [{ text: t('chrome.alert.ok') }],
-          )
-          return
-        }
-        await setOpencodeOneShot(false)
-        showAlert(t('settings.thinker.serverMode.title'), t('settings.thinker.serverMode.body'), [
-          { text: t('chrome.alert.ok') },
-        ])
-      } catch (e) {
-        showAlert(
-          t('settings.thinker.retryServer'),
-          e instanceof Error ? e.message : String(e),
-          [{ text: t('chrome.alert.ok') }],
-        )
-      } finally {
-        setRetryingServer(false)
-      }
-    })()
-  }
-
   /**
    * Thinker switch: picker sheet instead of the old two-button alert. Picking
    * OpenCode ensures the Linux guest and OpenCode binary are installed and
-   * starts the server before switching, offering one-shot fallback if the
-   * server fails on-device.
+   * starts the server before switching.
    */
   const chooseThinker = (id: 'moch' | 'opencode') => {
-    if (id === thinker || thinkerBusy || retryingServer || linux.busy) return
+    if (id === thinker || thinkerBusy || linux.busy) return
     if (id === 'opencode') {
       setThinkerBusy(true)
       setThinkerErr(null)
-      setThinkerOneShotOffer(false)
       setThinkerStageMsg(t('settings.thinker.checking'))
       void (async () => {
         try {
@@ -511,10 +470,8 @@ function SettingsInner() {
           const up = await startOpencodeServer()
           if (!up.ok) {
             setThinkerErr(t('settings.thinker.serverFailed'))
-            setThinkerOneShotOffer(true)
             return
           }
-          await setOpencodeOneShot(false)
           await setThinker('opencode')
           setThinkerOpen(false)
           showAlert(t('settings.thinker.selected.title'), t('settings.thinker.selected.body'), [
@@ -531,12 +488,10 @@ function SettingsInner() {
     }
     setThinkerBusy(true)
     setThinkerErr(null)
-    setThinkerOneShotOffer(false)
     setThinkerStageMsg(t('settings.thinker.stopping'))
     void (async () => {
       try {
         await stopOpencodeServer().catch(() => {})
-        await setOpencodeOneShot(false)
         await setThinker('moch')
         setThinkerOpen(false)
       } catch (e) {
@@ -546,20 +501,6 @@ function SettingsInner() {
         setThinkerStageMsg(null)
       }
     })()
-  }
-
-  const continueThinkerOneShot = async () => {
-    if (thinkerBusy) return
-    setThinkerBusy(true)
-    try {
-      await setOpencodeOneShot(true)
-      await setThinker('opencode')
-      setThinkerOneShotOffer(false)
-      setThinkerErr(null)
-      setThinkerOpen(false)
-    } finally {
-      setThinkerBusy(false)
-    }
   }
 
   /** Open the editable About-me sheet, prefilled from the stored profile. */
@@ -722,14 +663,14 @@ function SettingsInner() {
                 if (linux.installed) confirmLinuxReinstall()
                 else void linux.runInstall()
               }}
-              disabled={linux.busy || thinkerBusy || retryingServer}
+              disabled={linux.busy || thinkerBusy}
               right={linux.busy ? <Spinner size="small" color={C.accent} /> : undefined}
             />
             {linux.installed ? (
               <Row
                 label={t('settings.linux.reset')}
                 danger
-                disabled={linux.busy || thinkerBusy || retryingServer}
+                disabled={linux.busy || thinkerBusy}
                 onPress={confirmLinuxReset}
               />
             ) : null}
@@ -771,20 +712,10 @@ function SettingsInner() {
               value={thinkerValue}
               valueColor={C.accent}
             />
-            {thinker === 'opencode' && ocOneShot ? (
-              <Row
-                label={t('settings.thinker.retryServer')}
-                sub={t('settings.thinker.retryServer.sub')}
-                chevron={!retryingServer}
-                right={retryingServer ? <Spinner size="small" color={C.accent} /> : undefined}
-                disabled={retryingServer || thinkerBusy || linux.busy}
-                onPress={retryServerMode}
-              />
-            ) : null}
             <Row
               label={t('settings.thinker.switch')}
               chevron
-              disabled={retryingServer || linux.busy}
+              disabled={linux.busy}
               onPress={openThinkerSheet}
             />
             <Row
@@ -1006,14 +937,6 @@ function SettingsInner() {
                 {thinkerErr}
               </Txt>
             ) : null}
-            {thinkerOneShotOffer && !thinkerBusy ? (
-              <PrimaryBtn
-                onPress={() => void continueThinkerOneShot()}
-                accessibilityLabel={t('settings.thinker.oneshot.a11y')}
-                label={t('settings.thinker.oneshot.cta')}
-                style={s.thinkerOneShotBtn}
-              />
-            ) : null}
           </SheetCard>
         </View>
       </Modal>
@@ -1141,7 +1064,6 @@ const makeS = () => StyleSheet.create({
   thinkerStatusRow: { alignItems: 'center', gap: 8, marginTop: 12 },
   thinkerStatusText: { flex: 1, lineHeight: 16 },
   thinkerError: { marginTop: 10, lineHeight: 16 },
-  thinkerOneShotBtn: { marginTop: 12 },
   // About-me sheet
   aboutForm: { marginTop: 4 },
   aboutLabel: { marginTop: 10, marginBottom: 4 },

@@ -16,7 +16,7 @@ import { fetch as expoFetch } from 'expo/fetch'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { opencodePassword, opencodeBasicAuth, b64ascii, OC_PORT } from './opencodeSecret'
 import { hasNativeOpencodeEnsure, linuxTermProbe, linuxTermStart, linuxTermWrite, opencodeEnsureNative } from './mochiRuntime'
-import { ensureOpencodeInstalled, guestRun } from './thinker'
+import { ensureOpencodeInstalled } from './thinker'
 import { rpc } from './gateway'
 import { log } from './log'
 import { ocHistoryPageQuery, nextOcHistoryCursor } from './ocHistory'
@@ -339,33 +339,6 @@ export const ocFormCancel = (sessionId: string, formId: string, message?: string
   )
 
 export const ocModels = () => ocFetch<OcModel[]>('/api/model', { timeoutMs: 30_000 })
-
-/**
- * Model inventory without a server: `opencode models` prints
- * `providerID/modelID` per line. Used in one-shot mode (and only there).
- */
-export async function ocModelsOneShot(): Promise<OcModel[]> {
-  const inst = await ensureOpencodeInstalled()
-  if (!inst.ok) {
-    throw new OcError(0, inst.stderr || 'OpenCode is not installed.')
-  }
-  const r = await guestRun('opencode models 2>/dev/null', 60_000)
-  if (!r.ok) throw new OcError(0, (r.stderr || 'Could not list OpenCode models.').trim().slice(-200))
-  const out: OcModel[] = []
-  for (const line of r.stdout.split('\n')) {
-    const t = line.trim()
-    if (!t || t.startsWith(' ') || !t.includes('/')) continue
-    const slash = t.indexOf('/')
-    const providerID = t.slice(0, slash)
-    const modelID = t.slice(slash + 1).split(/\s/)[0]
-    if (providerID && modelID)
-      // Ref id of a `provider/model` line is the bare model id. One-shot
-      // never POSTs it (picks ride `-m provider/model`), but the field is
-      // required on OcModel so the row shapes stay interchangeable.
-      out.push({ id: modelID, providerID, modelID, name: modelID })
-  }
-  return out
-}
 
 export const ocDefaultModel = () => ocFetch<OcModel | null>('/api/model/default', { timeoutMs: 15_000 })
 

@@ -79,23 +79,15 @@ export const settings: Catalog = {
 
     'settings.thinker.active': 'Active thinker',
     'settings.thinker.moch': 'Moch (hermes)',
-    'settings.thinker.oneshot': 'OpenCode · one-shot',
     'settings.thinker.server': 'OpenCode · server',
     'settings.thinker.moch.sub': 'The full agent on this phone. Everything is available.',
-    'settings.thinker.oneshot.sub':
-      'Same free models, no server: each message runs once and the answer lands whole. No streaming, no tool approvals.',
     'settings.thinker.server.sub':
       'Free-model brain in the Linux guest. Bots, crew, automations and the agent browser are hidden.',
-    'settings.thinker.retryServer': 'Retry server mode',
-    'settings.thinker.retryServer.sub': 'Try the streaming server again (needs a working Linux guest)',
     'settings.thinker.switch': 'Switch thinker',
     'settings.thinker.switch.sub': 'Changes which brain answers new chats',
     'settings.thinker.switch.title': 'Switch thinker',
     'settings.thinker.switch.body':
       'New chats use the other brain. Existing chats keep their own history. OpenCode needs the Linux guest installed and its server running.',
-    'settings.thinker.serverMode.title': 'Server mode selected',
-    'settings.thinker.serverMode.body':
-      'Open a new chat — Moch will try starting the OpenCode server again.',
     'settings.thinker.selected.title': 'OpenCode selected',
     'settings.thinker.selected.body':
       'OpenCode is installed and ready in the Linux guest. Open a new chat to start.',
@@ -107,9 +99,7 @@ export const settings: Catalog = {
     'settings.thinker.stopping': 'Stopping OpenCode…',
     'settings.thinker.installFailed': 'Could not install OpenCode.',
     'settings.thinker.serverFailed':
-      'The OpenCode server could not start on this phone. You can still use OpenCode in one-shot mode — same models, answers arrive whole instead of streaming.',
-    'settings.thinker.oneshot.cta': 'Continue in one-shot mode →',
-    'settings.thinker.oneshot.a11y': 'Continue in one-shot mode',
+      'The OpenCode server could not start on this phone. Retry, or check the Linux guest and OpenCode setup.',
     'settings.thinker.providers': 'Providers',
     'settings.thinker.providers.sub': 'Add or change a provider key',
     'settings.thinker.opencode': 'OpenCode',
@@ -230,23 +220,15 @@ export const settings: Catalog = {
 
     'settings.thinker.active': 'المفكّر النشط',
     'settings.thinker.moch': 'Moch (hermes)',
-    'settings.thinker.oneshot': 'OpenCode · لمرة واحدة',
     'settings.thinker.server': 'OpenCode · خادم',
     'settings.thinker.moch.sub': 'الوكيل الكامل على هذا الهاتف. كل شيء متاح.',
-    'settings.thinker.oneshot.sub':
-      'نفس النماذج المجانية، بلا خادم: كل رسالة تُشغَّل مرة واحدة وتصل الإجابة كاملة. لا بث، ولا موافقات أدوات.',
     'settings.thinker.server.sub':
       'دماغ النماذج المجانية في ضيف لينكس. البوتات والطاقم والأتمتة ومتصفح الوكيل مخفيّة.',
-    'settings.thinker.retryServer': 'أعد المحاولة في وضع الخادم',
-    'settings.thinker.retryServer.sub': 'جرّب خادم البث مرة أخرى (يتطلب ضيف لينكس يعمل)',
     'settings.thinker.switch': 'بدّل المفكّر',
     'settings.thinker.switch.sub': 'يغيّر الدماغ الذي يجيب المحادثات الجديدة',
     'settings.thinker.switch.title': 'تبديل المفكّر',
     'settings.thinker.switch.body':
       'تستخدم المحادثات الجديدة الدماغ الآخر. تحتفظ المحادثات الحالية بتاريخها. يحتاج OpenCode إلى ضيف لينكس مثبّت وخادمه يعمل.',
-    'settings.thinker.serverMode.title': 'تم اختيار وضع الخادم',
-    'settings.thinker.serverMode.body':
-      'افتح محادثة جديدة — سيحاول Moch تشغيل خادم OpenCode مرة أخرى.',
     'settings.thinker.selected.title': 'تم اختيار OpenCode',
     'settings.thinker.selected.body':
       'تم تثبيت OpenCode وهو جاهز في ضيف لينكس. افتح محادثة جديدة للبدء.',
@@ -258,9 +240,7 @@ export const settings: Catalog = {
     'settings.thinker.stopping': 'جارٍ إيقاف OpenCode…',
     'settings.thinker.installFailed': 'تعذّر تثبيت OpenCode.',
     'settings.thinker.serverFailed':
-      'تعذّر تشغيل خادم OpenCode على هذا الهاتف. يمكنك مع ذلك استخدام OpenCode في الوضع لمرة واحدة — النماذج نفسها، لكن الإجابات تصل كاملة بدل أن تُبثّ.',
-    'settings.thinker.oneshot.cta': 'المتابعة في الوضع لمرة واحدة ←',
-    'settings.thinker.oneshot.a11y': 'المتابعة في الوضع لمرة واحدة',
+      'تعذّر تشغيل خادم OpenCode على هذا الهاتف. أعد المحاولة، أو تحقّق من إعداد ضيف لينكس وOpenCode.',
     'settings.thinker.providers': 'المزوّدون',
     'settings.thinker.providers.sub': 'أضف مفتاح المزوّد أو غيّره',
     'settings.thinker.opencode': 'OpenCode',
@@ -380,21 +360,14 @@ export const settings: Catalog = {
 
     'settings.thinker.active': '当前思考器',
     'settings.thinker.moch': 'Moch (hermes)',
-    'settings.thinker.oneshot': 'OpenCode · 单次',
     'settings.thinker.server': 'OpenCode · 服务器',
     'settings.thinker.moch.sub': '此手机上的完整智能体，一切功能均可用。',
-    'settings.thinker.oneshot.sub':
-      '同样的免费模型，无需服务器：每条消息运行一次，答案完整返回。无流式输出，无工具审批。',
     'settings.thinker.server.sub': 'Linux 环境中的免费模型大脑。机器人、团队、自动化和智能体浏览器将被隐藏。',
-    'settings.thinker.retryServer': '重试服务器模式',
-    'settings.thinker.retryServer.sub': '再次尝试流式服务器（需要可用的 Linux 环境）',
     'settings.thinker.switch': '切换思考器',
     'settings.thinker.switch.sub': '更改回答新对话的“大脑”',
     'settings.thinker.switch.title': '切换思考器',
     'settings.thinker.switch.body':
       '新对话将使用另一个大脑。已有对话保留各自历史。OpenCode 需要安装 Linux 环境并运行其服务器。',
-    'settings.thinker.serverMode.title': '已选择服务器模式',
-    'settings.thinker.serverMode.body': '打开一个新对话 —— Moch 将再次尝试启动 OpenCode 服务器。',
     'settings.thinker.selected.title': '已选择 OpenCode',
     'settings.thinker.selected.body':
       'OpenCode 已在 Linux 环境中安装并就绪。打开一个新对话即可开始。',
@@ -406,9 +379,7 @@ export const settings: Catalog = {
     'settings.thinker.stopping': '正在停止 OpenCode…',
     'settings.thinker.installFailed': '无法安装 OpenCode。',
     'settings.thinker.serverFailed':
-      'OpenCode 服务器无法在这台手机上启动。你仍可以使用单次模式的 OpenCode——模型相同，只是答案会整段返回而非流式。',
-    'settings.thinker.oneshot.cta': '以单次模式继续 →',
-    'settings.thinker.oneshot.a11y': '以单次模式继续',
+      'OpenCode 服务器无法在这台手机上启动。请重试，或检查 Linux 环境和 OpenCode 的设置。',
     'settings.thinker.providers': '提供方',
     'settings.thinker.providers.sub': '添加或更改提供方密钥',
     'settings.thinker.opencode': 'OpenCode',
@@ -530,23 +501,15 @@ export const settings: Catalog = {
 
     'settings.thinker.active': 'Penseur actif',
     'settings.thinker.moch': 'Moch (hermes)',
-    'settings.thinker.oneshot': 'OpenCode · one-shot',
     'settings.thinker.server': 'OpenCode · serveur',
     'settings.thinker.moch.sub': "L'agent complet sur ce téléphone. Tout est disponible.",
-    'settings.thinker.oneshot.sub':
-      "Mêmes modèles gratuits, sans serveur : chaque message s'exécute une fois et la réponse arrive entière. Pas de streaming, pas d'approbation d'outils.",
     'settings.thinker.server.sub':
       "Cerveau à modèles gratuits dans l'invité Linux. Bots, équipe, automatisations et navigateur de l'agent sont masqués.",
-    'settings.thinker.retryServer': 'Réessayer le mode serveur',
-    'settings.thinker.retryServer.sub': 'Réessayer le serveur de streaming (nécessite un invité Linux fonctionnel)',
     'settings.thinker.switch': 'Changer de penseur',
     'settings.thinker.switch.sub': 'Change le penseur qui répond aux nouvelles discussions',
     'settings.thinker.switch.title': 'Changer de penseur',
     'settings.thinker.switch.body':
       "Les nouvelles discussions utilisent l'autre penseur. Les discussions existantes gardent leur historique. OpenCode nécessite l'invité Linux installé et son serveur en marche.",
-    'settings.thinker.serverMode.title': 'Mode serveur sélectionné',
-    'settings.thinker.serverMode.body':
-      'Ouvrez une nouvelle discussion — Moch retentera de démarrer le serveur OpenCode.',
     'settings.thinker.selected.title': 'OpenCode sélectionné',
     'settings.thinker.selected.body':
       'OpenCode est installé et prêt dans l’invité Linux. Ouvrez une nouvelle discussion pour commencer.',
@@ -558,9 +521,7 @@ export const settings: Catalog = {
     'settings.thinker.stopping': 'Arrêt d’OpenCode…',
     'settings.thinker.installFailed': 'Impossible d’installer OpenCode.',
     'settings.thinker.serverFailed':
-      "Le serveur OpenCode n'a pas pu démarrer sur ce téléphone. Vous pouvez tout de même utiliser OpenCode en mode unique — mêmes modèles, réponses complètes au lieu d'un flux.",
-    'settings.thinker.oneshot.cta': 'Continuer en mode unique →',
-    'settings.thinker.oneshot.a11y': 'Continuer en mode unique',
+      "Le serveur OpenCode n'a pas pu démarrer sur ce téléphone. Réessayez ou vérifiez l'installation de l'invité Linux et d'OpenCode.",
     'settings.thinker.providers': 'Fournisseurs',
     'settings.thinker.providers.sub': 'Ajouter ou modifier une clé de fournisseur',
     'settings.thinker.opencode': 'OpenCode',

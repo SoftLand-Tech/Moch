@@ -47,20 +47,8 @@ export function parseOcDefaultPick(raw: unknown): OcDefaultPick | null {
   return { providerID, modelID, id }
 }
 
-/** The `provider/model` spelling `opencode run -m` expects. */
+/** The `provider/model` spelling for a saved default pick. */
 export function ocDefaultPickModelRef(pick: OcDefaultPick | null | undefined): string | null {
   if (!pick?.providerID || !pick.modelID) return null
   return `${pick.providerID}/${pick.modelID}`
-}
-
-/**
- * One-shot model resolution: a chat's own pick always wins; the app default is
- * only the fallback when the chat never picked.
- */
-export function ocOneShotModelRef(
-  chatPick: string | null | undefined,
-  defaultPick: OcDefaultPick | null | undefined,
-): string | null {
-  const own = typeof chatPick === 'string' ? chatPick.trim() : ''
-  return own || ocDefaultPickModelRef(defaultPick)
 }

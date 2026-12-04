@@ -36,7 +36,7 @@ Moch integrates OpenCode as a selectable thinker. It is not the official OpenCod
 - Stable GitHub release: **v1.0.0**, a legacy linked/relay-only build. It does not contain the embedded runtime or OpenCode and must never be presented as the current local-first experience.
 - First-run flow: **Environment → Thinker → Providers → About you**.
 - Alpine 3.22 is the default guest selection and ships bundled in the APK (installs offline); Ubuntu 24.04 and Debian 12 install by download. OpenCode runs inside whichever guest is installed.
-- OpenCode is downloaded from `opencode.ai` into Moch Linux on first selection, then runs on-device in server mode or a reduced one-shot fallback.
+- OpenCode is downloaded from `opencode.ai` into Moch Linux on first selection, then runs on-device in server mode.
 - Hermes remains the default thinker and the broader feature surface. OpenCode keeps Chat, Projects/OpenCode sessions, Terminal, Browser and Settings; Hermes-specific Fleet, Crew, Automations, Skills, Connectors and Inbox are hidden in OpenCode mode.
 - Expo Go is not equivalent to the current CI beta APK because the native embedded-runtime bridge is unavailable there.
 - The repository still contains legacy `moch-link` and relay code for the stable v1.0.0 era. The new site must not lead with QR pairing or remote setup.
@@ -64,7 +64,6 @@ This work adds a guard so a saved non-loopback configuration from the remote era
 ### Release and platform constraints
 
 - The local-first/OpenCode story applies to current CI builds, not stable v1.0.0.
-- OpenCode one-shot mode has no token streaming or interactive permission cards.
 - No iOS release is currently offered.
 - Existing `docs/screenshots/*.png` are pre-redesign Hermes-era captures. They must be labeled as legacy or replaced; never present them as the current OpenCode UI.
 

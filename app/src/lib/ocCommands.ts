@@ -82,7 +82,7 @@ export function isOcCommandName(name: string): boolean {
   return ocCommandListAtom.get().some((c) => c.name.toLowerCase() === bare)
 }
 
-/** One-shot mode has no server and no command registry — commands are moot. */
+/** True once the OpenCode server's command registry has loaded (empty until the server is up). */
 export function ocCommandsAvailable(): boolean {
   return ocCommandListAtom.get().length > 0
 }

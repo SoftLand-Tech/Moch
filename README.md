@@ -36,7 +36,7 @@ Hermes runs embedded in the app and provides the broader Moch feature set: chat,
 
 OpenCode runs inside the Moch Linux guest — Alpine 3.22 by default, installed offline from the APK, with its own on-device control plane. It is a selectable thinker, **not the default** and **not the official OpenCode app**. It is integrated rather than bundled in the APK; Moch downloads it into Moch Linux on first use.
 
-OpenCode mode keeps Chat, Projects/OpenCode sessions, Terminal, Browser and Settings. Hermes-only surfaces such as Fleet, Crew, Automations, Skills, Connectors and Inbox are hidden. Its reduced one-shot fallback has no token streaming or interactive permission cards.
+OpenCode mode keeps Chat, Projects/OpenCode sessions, Terminal, Browser and Settings. Hermes-only surfaces such as Fleet, Crew, Automations, Skills, Connectors and Inbox are hidden.
 
 Existing chats keep the thinker they were created with. Switching thinker affects new chats.
 

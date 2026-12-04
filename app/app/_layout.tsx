@@ -33,7 +33,7 @@ import { syncBackendIdentity } from '../src/lib/backendIdentity'
 import { pruneRelayMedia } from '../src/lib/mediaCache'
 import { C, loadTheme, useStyles } from '../src/lib/theme'
 import { loadActiveBot } from '../src/lib/fleet'
-import { loadThinker, loadOpencodeOneShot, thinkerAtom, ocOneShotAtom } from '../src/lib/thinker'
+import { loadThinker, thinkerAtom } from '../src/lib/thinker'
 import { hasNativeOpencodeEnsure } from '../src/lib/mochiRuntime'
 import { ocEnsureServer } from '../src/lib/opencodeClient'
 import { loadOnboarded } from '../src/lib/aboutMe'
@@ -70,7 +70,6 @@ export default function RootLayout() {
   const retryArmed = useStore(retryPending)
   const online = useStore(isConnectedAtom)
   const thinker = useStore(thinkerAtom)
-  const ocOneShot = useStore(ocOneShotAtom)
   // BUGFIX (launch crash: "Rendered more hooks than the previous render"):
   // this subscription MUST run on every render. It used to sit below the
   // `if (!cfg)` early return, so the first render (saved config still
@@ -104,7 +103,6 @@ export default function RootLayout() {
     void loadTheme()
     void loadActiveBot()
     void loadThinker()
-    void loadOpencodeOneShot()
     void loadOnboarded()
     // Captured, not fired-and-forgotten: the boot IIFE below awaits this
     // BEFORE its first dial. initPush restores the saved push token into the
@@ -265,10 +263,10 @@ export default function RootLayout() {
   // failures stay silent here because the picker and the send path both
   // re-ensure on demand (and surface the real error if that fails too).
   useEffect(() => {
-    if (thinker !== 'opencode' || ocOneShot) return
+    if (thinker !== 'opencode') return
     if (!online && !hasNativeOpencodeEnsure()) return
     void ocEnsureServer().catch(() => {})
-  }, [online, thinker, ocOneShot])
+  }, [online, thinker])
 
   useEffect(() => {
     if (!pendingOpen || !online) return
