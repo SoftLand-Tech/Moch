@@ -443,6 +443,11 @@ async function main() {
       state.lastDownloadUrl === 'https://opencode.ai/update/api/latest/cli/opencode/opencode-linux-arm64.tar.gz',
       state.lastDownloadUrl,
     )
+    check(
+      'Ubuntu install does not install Alpine runtime packages',
+      !state.execCalls.some((c) => c.includes('libstdc++')),
+      state.execCalls.join(' | ').slice(0, 200),
+    )
   }
 
   // ── 2b. Alpine guest (PRETTY_NAME) -> musl build ─────────────────────────
@@ -463,6 +468,11 @@ async function main() {
         state.lastDownloadUrl ===
           'https://opencode.ai/update/api/latest/cli/opencode/opencode-linux-arm64-musl.tar.gz',
       `r=${JSON.stringify(r)} url=${state.lastDownloadUrl}`,
+    )
+    check(
+      'Alpine install adds libstdc++ before running the musl binary',
+      state.execCalls.some((c) => /apk .*add --no-cache libstdc\+\+/.test(c)),
+      state.execCalls.join(' | ').slice(0, 220),
     )
   }
 

@@ -56,7 +56,7 @@ OpenCode mode keeps Chat, Projects/OpenCode sessions, Terminal, Browser and Sett
 - For the current local-first experience, use the current CI beta APK or a native Android development build.
 - For source development: Node.js and npm. Expo SDK 57's documented runtime is Node 22.13.x.
 - A hosted model provider or compatible local model endpoint for inference.
-- Moch Linux is optional for Hermes and required for OpenCode.
+- The Linux guest is required for both thinkers — Alpine 3.22 is the default and installs offline from the APK; Ubuntu 24.04 and Debian 12 are optional downloads.
 
 No iOS release is currently offered.
 

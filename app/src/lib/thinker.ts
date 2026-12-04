@@ -136,7 +136,8 @@ export async function installOpencode(onProgress?: (pct: number) => void): Promi
     return { ok: false, code: 1, stdout: '', stderr: 'The Linux guest looks broken (/tmp is missing) — reinstall it under Settings → Runtime & agent.' }
   }
   const st = await linuxStatus().catch(() => null)
-  const variant = distroIsAlpine(st?.distro) ? 'opencode-linux-arm64-musl.tar.gz' : 'opencode-linux-arm64.tar.gz'
+  const alpine = distroIsAlpine(st?.distro)
+  const variant = alpine ? 'opencode-linux-arm64-musl.tar.gz' : 'opencode-linux-arm64.tar.gz'
   const dest = new File(tmpDir, 'opencode-arm64.tgz')
   try {
     if (dest.exists) dest.delete()
@@ -155,17 +156,22 @@ export async function installOpencode(onProgress?: (pct: number) => void): Promi
     return { ok: false, code: 1, stdout: '', stderr: `Downloading OpenCode failed: ${e instanceof Error ? e.message : String(e)}` }
   }
   // Untar in the guest, then verify — the only shell the guest must run.
-  const r = await guestRun(
-    [
-      'set -e',
-      'mkdir -p /usr/local/bin',
-      'tar xzf /tmp/opencode-arm64.tgz -C /usr/local/bin opencode',
-      'chmod +x /usr/local/bin/opencode',
-      'rm -f /tmp/opencode-arm64.tgz',
-      'opencode --version',
-    ].join(' && '),
-    240_000,
+  const guestSteps = ['set -e', 'mkdir -p /usr/local/bin']
+  if (alpine) {
+    // The musl build's NEEDED list includes libstdc++.so.6 (verified against
+    // the published tarball), and a stock Alpine minirootfs ships neither
+    // g++ nor its runtime — install it before the binary's first exec
+    // (--version). --wait matches the other apk writers; a failure here
+    // still surfaces at the version probe below.
+    guestSteps.push('apk --wait 1800 add --no-cache libstdc++')
+  }
+  guestSteps.push(
+    'tar xzf /tmp/opencode-arm64.tgz -C /usr/local/bin opencode',
+    'chmod +x /usr/local/bin/opencode',
+    'rm -f /tmp/opencode-arm64.tgz',
+    'opencode --version',
   )
+  const r = await guestRun(guestSteps.join(' && '), 240_000)
   try { if (dest.exists) dest.delete() } catch {}
   return r
 }

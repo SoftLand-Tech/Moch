@@ -39,16 +39,31 @@ SHMEM_SHA256="0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6"
 
 log() { printf '[alpine-guest] %s\n' "$*"; }
 
+# sha256 digest without assuming GNU coreutils: macOS has shasum, alpine has
+# sha256sum, openssl is the last-resort fallback (same posture as install.sh).
+sha256_of() { # file -> lowercase hex digest
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    openssl dgst -sha256 "$1" | awk '{print $NF}'
+  fi
+}
+
 fetch_pinned() { # url sha256 dest
   local url="$1" sha="$2" dest="$3"
-  if [ -f "$dest" ] && echo "$sha  $dest" | sha256sum -c --quiet >/dev/null 2>&1; then
+  if [ -f "$dest" ] && [ "$(sha256_of "$dest")" = "$sha" ]; then
     log "cached: $(basename "$dest")"
     return
   fi
   log "downloading $(basename "$dest")…"
   mkdir -p "$(dirname "$dest")"
   curl -fsSL --retry 3 --retry-delay 2 -A "Moch/1.0" "$url" -o "$dest"
-  echo "$sha  $dest" | sha256sum -c --quiet
+  [ "$(sha256_of "$dest")" = "$sha" ] || {
+    log "sha256 MISMATCH: $(basename "$dest")" >&2
+    exit 1
+  }
   log "sha256 ok: $(basename "$dest")"
 }
 
