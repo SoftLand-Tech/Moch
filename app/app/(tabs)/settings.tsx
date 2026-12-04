@@ -123,13 +123,15 @@ function useLinuxGuest() {
       // rejects 'alpine' with "unsupported distro") falls back to ubuntu.
       //
       // `st` is null until the first poll lands (or forever if it failed), and
-      // "Install" is tappable in that window. Resolve the real status first:
-      // bootstrapping blind would re-provision an installed Ubuntu/Debian
-      // guest as Alpine, deleting everything inside it. bootstrapDefaultDistro
-      // itself also pins to the installed guest, so this is belt-and-braces.
-      let known = st
-      if (!known) known = await linuxStatus().catch(() => null)
-      if (known && known !== st && aliveRef.current) setSt(known)
+      // "Install" is tappable in that window. Always re-read the real status
+      // here: bootstrapping blind would re-provision an installed Ubuntu/Debian
+      // guest as Alpine, and a *stale* status (a Reset in the last 60 s poll
+      // interval) would send a fresh install to the old distro by download
+      // instead of the offline Alpine default. bootstrapDefaultDistro also
+      // pins to an installed guest, so this is belt-and-braces.
+      const fresh = await linuxStatus().catch(() => null)
+      const known = fresh ?? st
+      setSt(fresh)
       const r = await (known?.bootstrapped
         ? linuxBootstrap(distroIdFromName(known.distro))
         : bootstrapDefaultDistro())
@@ -169,6 +171,9 @@ function useLinuxGuest() {
         )
         return
       }
+      // The poll is 60 s: without this the row keeps claiming the guest is
+      // installed and the next Install would target the distro it just lost.
+      await refresh()
     } catch (e) {
       showAlert(
         tr('linux.reset.failed', { why: e instanceof Error ? e.message : String(e) }),
