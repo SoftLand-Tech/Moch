@@ -11,6 +11,7 @@ use std::io::{BufReader, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -883,6 +884,27 @@ pub fn build_guest_launch(
 }
 
 pub fn exec_in_guest(command: &str, timeout_s: u64) -> serde_json::Value {
+    exec_in_guest_inner(command, timeout_s, None)
+}
+
+/// Like `exec_in_guest`, but aborts — killing the guest command — when
+/// `cancel` flips true. The Hermes supervisor uses this so a guest-tree
+/// replacement can interrupt a long venv install instead of waiting for the
+/// 20-minute timeout; the venv marker is only written on success, so a retry
+/// re-runs the setup.
+pub fn exec_in_guest_cancellable(
+    command: &str,
+    timeout_s: u64,
+    cancel: &AtomicBool,
+) -> serde_json::Value {
+    exec_in_guest_inner(command, timeout_s, Some(cancel))
+}
+
+fn exec_in_guest_inner(
+    command: &str,
+    timeout_s: u64,
+    cancel: Option<&AtomicBool>,
+) -> serde_json::Value {
     let cfg = match get_config() {
         Ok(c) => c,
         Err(e) => return json!({ "ok": false, "error": e }),
@@ -921,10 +943,17 @@ pub fn exec_in_guest(command: &str, timeout_s: u64) -> serde_json::Value {
     });
 
     let deadline = Instant::now() + Duration::from_secs(timeout_s.max(1));
+    let mut cancelled = false;
     let exit_status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break Some(st),
             Ok(None) => {
+                if cancel.map(|c| c.load(Ordering::SeqCst)).unwrap_or(false) {
+                    cancelled = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -944,7 +973,11 @@ pub fn exec_in_guest(command: &str, timeout_s: u64) -> serde_json::Value {
             if let Some(h) = stderr_handle {
                 let _ = h.join();
             }
-            json!({ "ok": false, "error": "timeout" })
+            if cancelled {
+                json!({ "ok": false, "error": "cancelled" })
+            } else {
+                json!({ "ok": false, "error": "timeout" })
+            }
         }
         Some(st) => {
             let stdout = stdout_handle.and_then(|h| h.join().ok()).unwrap_or_default();

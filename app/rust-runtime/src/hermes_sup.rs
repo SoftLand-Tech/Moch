@@ -1,4 +1,4 @@
-use crate::linux_env::{build_guest_launch, exec_in_guest, extract_tar_auto, sha256_file};
+use crate::linux_env::{build_guest_launch, exec_in_guest, exec_in_guest_cancellable, extract_tar_auto, sha256_file};
 use crate::state::{gateway_lock, generate_token_hex, get_config, RuntimeConfig};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -118,13 +118,31 @@ fn sync_app_bundle(cfg: &RuntimeConfig) -> Result<(), String> {
 }
 
 pub fn ensure_hermes_guest_installed() -> Result<(), String> {
+    ensure_hermes_guest_installed_inner(None)
+}
+
+/// Supervisor variant: a guest-tree replacement (distro switch) must be able
+/// to interrupt the long venv setup, otherwise the bootstrap waits out its
+/// stop timeout and the switch fails until the install finishes.
+fn ensure_hermes_guest_installed_supervised() -> Result<(), String> {
+    ensure_hermes_guest_installed_inner(Some(&STOP_REQUESTED))
+}
+
+fn ensure_hermes_guest_installed_inner(cancel: Option<&AtomicBool>) -> Result<(), String> {
     let _guard = install_lock().lock().unwrap();
     let cfg = get_config()?;
     if !guest_installed(&cfg) {
         return Err("Linux guest is not installed yet".to_string());
     }
+    let stopped = || cancel.map(|c| c.load(Ordering::SeqCst)).unwrap_or(false);
+    if stopped() {
+        return Err("cancelled".to_string());
+    }
 
     sync_app_bundle(&cfg)?;
+    if stopped() {
+        return Err("cancelled".to_string());
+    }
 
     let venv_dir = cfg
         .linux_dir
@@ -187,8 +205,14 @@ fi
 /opt/moch-hermes/venv/bin/pip install --no-cache-dir --prefer-binary -r /opt/moch-hermes/app/requirements-guest.txt
 /opt/moch-hermes/venv/bin/python3 -m compileall -q /opt/moch-hermes/app/moch /opt/moch-hermes/app/hermes-src || true
 "#;
-    let res = exec_in_guest(setup_cmd, 1200);
+    let res = match cancel {
+        Some(c) => exec_in_guest_cancellable(setup_cmd, 1200, c),
+        None => exec_in_guest(setup_cmd, 1200),
+    };
     if res.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        if stopped() {
+            return Err("cancelled".to_string());
+        }
         let err = res
             .get("stderr")
             .and_then(|v| v.as_str())
@@ -366,7 +390,15 @@ fn supervised_loop() {
         }
     };
 
-    if let Err(e) = ensure_hermes_guest_installed() {
+    if let Err(e) = ensure_hermes_guest_installed_supervised() {
+        // A tree-replacing stop cancels the setup on purpose: exit cleanly,
+        // without an error or a "gave up" state.
+        if STOP_REQUESTED.load(Ordering::SeqCst) {
+            if let Ok(mut b) = boot_thread_lock().lock() {
+                *b = false;
+            }
+            return;
+        }
         if let Ok(mut g) = gateway_lock().lock() {
             g.starting = false;
             g.error = Some(e);

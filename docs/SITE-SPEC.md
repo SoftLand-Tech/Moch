@@ -10,7 +10,7 @@ This is the shared contract for the single `feat/local-first-site-identity` PR. 
 
 Supporting line:
 
-> An open-source AI workspace with Hermes built in and OpenCode inside an optional Ubuntu Linux guest. No Moch account, relay or remote gateway required.
+> An open-source AI workspace with Hermes built in and OpenCode inside a bundled Alpine Linux guest (Ubuntu 24.04 and Debian 12 available as downloads). No Moch account, relay or remote gateway required.
 
 Required caveat, visible near the first privacy/local claim:
 
@@ -72,7 +72,7 @@ Do not publish any of these without qualification:
 `docs/setup.html` must document the actual first-run flow:
 
 1. Download the current CI beta.
-2. Environment: install Ubuntu 24.04 (default) or skip; OpenCode requires Linux.
+2. Environment: install Alpine 3.22 (default, bundled — installs offline) or choose Ubuntu 24.04 / Debian 12; OpenCode requires Linux.
 3. Thinker: Moch (Hermes, default) or OpenCode.
 4. Providers: Hermes key or OpenCode hosted/local provider; OpenCode free hosted models need no key but use the network.
 5. About you, notification and battery permissions.

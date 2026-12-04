@@ -114,6 +114,7 @@ export default function Environment() {
   const [installingPackages, setInstallingPackages] = useState(false)
   const [stage, setStage] = useState<InstallStage | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [selected, setSelected] = useState<string[]>(defaultsPackageIds())
   const [results, setResults] = useState<Record<string, PackageResult>>({})
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ languages: true, build: true })
@@ -201,13 +202,15 @@ export default function Environment() {
     if (installing) return
     setInstalling(true)
     setError(null)
+    setNotice(null)
     setResults({})
     setStage({ kind: 'download' })
     try {
       // The default distro goes through bootstrapDefaultDistro so an OTA JS
       // on a pre-Alpine native ("unsupported distro: alpine") falls back to
       // ubuntu-24.04; an explicit user pick bootstraps exactly as chosen.
-      const r = await (distro === DEFAULT_DISTRO ? bootstrapDefaultDistro() : linuxBootstrap(distro))
+      const r: { ok: boolean; steps: string; error?: string; fallback?: boolean } | null =
+        await (distro === DEFAULT_DISTRO ? bootstrapDefaultDistro() : linuxBootstrap(distro))
       if (!r || r.ok === false) {
         const detail = r?.error || (r?.steps && r.steps !== '[]' ? r.steps : '')
         setError(detail ? `${t('setup.env.installFailed')}\n${detail}` : t('setup.env.installFailed'))
@@ -215,6 +218,15 @@ export default function Environment() {
       }
       const st = await linuxStatus().catch(() => null)
       setInstalled(st)
+      // An older native can reject the bundled Alpine guest, in which case
+      // bootstrapDefaultDistro installs Ubuntu. Follow the guest that actually
+      // installed so the tiles and primary button never claim Alpine is
+      // selected above an Ubuntu guest (and never offer a switch that would
+      // just repeat the fallback).
+      if (st?.bootstrapped) {
+        setDistro(distroIdFromName(st.distro))
+        setNotice(r?.fallback ? t('setup.env.fallback.ubuntu') : null)
+      }
       let allOk = true
       if (selected.length) {
         const res = await installSelected()
@@ -345,6 +357,10 @@ export default function Environment() {
               </Txt>
             </View>
           </View>
+        ) : null}
+
+        {notice ? (
+          <Txt size={11.5} color={C.amber} style={s.notice}>{notice}</Txt>
         ) : null}
 
         <Kicker style={s.kickerFirst}>{t('setup.env.distro.kicker')}</Kicker>
@@ -552,6 +568,7 @@ const makeS = () => StyleSheet.create({
     marginBottom: 10,
   },
   readySub: { marginTop: 2 },
+  notice: { marginBottom: 10, lineHeight: 16 },
   kickerFirst: { marginTop: 2 },
   tiles: { gap: 6, marginBottom: 10 },
   tile: {

@@ -88,6 +88,8 @@ export const setup: Catalog = {
     'setup.env.linuxFallback': 'Linux',
     'setup.env.ready.title': 'Linux is ready',
     'setup.env.ready.sub': '{distro} · {size} MB — you can add packages below.',
+    'setup.env.fallback.ubuntu':
+      'This build predates the bundled Alpine guest, so Ubuntu 24.04 was installed instead. Update the app to get Alpine.',
     'setup.env.packages.kicker': 'Categorised Packages (One-Tap)',
     'setup.env.collapse': 'Collapse {name}',
     'setup.env.expand': 'Expand {name}',
@@ -348,6 +350,8 @@ export const setup: Catalog = {
     'setup.env.linuxFallback': 'Linux',
     'setup.env.ready.title': 'Linux جاهز',
     'setup.env.ready.sub': '{distro} · {size} ميغابايت — يمكنك إضافة حزم أدناه.',
+    'setup.env.fallback.ubuntu':
+      'هذا الإصدار أقدم من ضيف Alpine المضمّن، لذا تم تثبيت Ubuntu 24.04 بدلاً منه. حدّث التطبيق للحصول على Alpine.',
     'setup.env.packages.kicker': 'حزم مصنّفة (بنقرة واحدة)',
     'setup.env.collapse': 'طيّ {name}',
     'setup.env.expand': 'توسيع {name}',
@@ -602,6 +606,8 @@ export const setup: Catalog = {
     'setup.env.linuxFallback': 'Linux',
     'setup.env.ready.title': 'Linux 已就绪',
     'setup.env.ready.sub': '{distro} · {size} MB —— 你可以在下方添加软件包。',
+    'setup.env.fallback.ubuntu':
+      '此版本早于内置的 Alpine 客户机，因此改为安装 Ubuntu 24.04。更新应用即可获得 Alpine。',
     'setup.env.packages.kicker': '分类软件包（一键安装）',
     'setup.env.collapse': '收起{name}',
     'setup.env.expand': '展开{name}',
@@ -855,6 +861,8 @@ export const setup: Catalog = {
     'setup.env.linuxFallback': 'Linux',
     'setup.env.ready.title': 'Linux est prêt',
     'setup.env.ready.sub': '{distro} · {size} Mo — vous pouvez ajouter des paquets ci-dessous.',
+    'setup.env.fallback.ubuntu':
+      'Cette version est antérieure à l’invité Alpine intégré ; Ubuntu 24.04 a donc été installé à la place. Mettez l’application à jour pour obtenir Alpine.',
     'setup.env.packages.kicker': 'Paquets classés (en un geste)',
     'setup.env.collapse': 'Réduire {name}',
     'setup.env.expand': 'Développer {name}',

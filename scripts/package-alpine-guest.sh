@@ -22,6 +22,23 @@ set -euo pipefail
 #   bin/lib/libtalloc.so.2
 #   bin/lib/libandroid-shmem.so
 #   rootfs/…
+#
+# ── Licensing / corresponding source ────────────────────────────────────────
+# The bundle redistributes separately-built binaries (mere aggregation; Moch
+# links nothing against them and modifies none of them):
+#   • proot 5.1.107.104 — GPL-2.0-or-later (STMicroelectronics / Termux).
+#     License: embedded/licenses/proot-COPYING.
+#     Source: https://github.com/termux/proot/tree/v5.1.107.96
+#   • libtalloc 2.5.0 — LGPL-3.0-or-later (Samba team).
+#     License: embedded/licenses/LGPL-3.0.txt.
+#     Source: https://www.samba.org/ftp/talloc/talloc-2.5.0.tar.gz
+#   • libandroid-shmem 0.7 — BSD-3-Clause (Termux).
+#     License: embedded/licenses/libandroid-shmem-LICENSE.
+#     Source: https://github.com/termux/libandroid-shmem/tree/v0.7
+#   • Alpine 3.22.8 minirootfs — BusyBox and apk-tools (GPL-2.0), musl (MIT),
+#     OpenSSL (Apache-2.0) and the rest of Alpine's base packages.
+#     Source: https://gitlab.alpinelinux.org/alpine/aports/-/tree/v3.22.8
+# Full notice: embedded/licenses/GUEST-BUNDLE-NOTICE.md.
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ASSETS_DIR="$ROOT/app/android/app/src/main/assets"

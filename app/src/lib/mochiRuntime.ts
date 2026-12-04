@@ -164,10 +164,17 @@ export function linuxBootstrap(distro: string): Promise<{ ok: boolean; steps: st
  * A native that old has no bundled Alpine tree anyway; the user still gets a
  * working guest instead of a dead end.
  */
-export async function bootstrapDefaultDistro(): Promise<{ ok: boolean; steps: string; error?: string } | null> {
+export async function bootstrapDefaultDistro(): Promise<{
+  ok: boolean
+  steps: string
+  error?: string
+  /** True when an older native rejected Alpine and Ubuntu was installed instead. */
+  fallback?: boolean
+} | null> {
   const first = await linuxBootstrap(DEFAULT_DISTRO)
   if (!first || first.ok !== false || !/unsupported distro/i.test(first.error ?? '')) return first
-  return linuxBootstrap('ubuntu-24.04')
+  const second = await linuxBootstrap('ubuntu-24.04')
+  return second ? { ...second, fallback: true } : second
 }
 
 export function hasNativeOpencodeEnsure(): boolean {
