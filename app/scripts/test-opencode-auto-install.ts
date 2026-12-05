@@ -170,8 +170,10 @@ Module._load = function patchedLoad(request: string, parent: unknown, isMain: bo
             bootstrapped: state.bootstrapped,
             sizeMb: state.bootstrapped ? 120 : 0,
             // The runtime reports the PRETTY_NAME from /etc/os-release, never
-            // a bootstrap id — keep the mock honest about that shape.
-            distro: state.distroName,
+            // a bootstrap id — keep the mock honest about that shape. With no
+            // rootfs it reports null, which the Android bridge turns into a
+            // real null (it used to be the string "null").
+            distro: state.rootfsExists || state.bootstrapped ? state.distroName : null,
             // An interrupted reset leaves a tree without bin/proot: status
             // reports bootstrapped:false while a rootfs is still on disk.
             guestTree: state.rootfsExists,
@@ -380,6 +382,27 @@ async function main() {
         distros.distroIdFromName('Alpine Linux v3.22'),
         distros.distroIdFromName('Ubuntu 24.04.4 LTS'),
         distros.distroIdFromName('Debian GNU/Linux 12 (bookworm)'),
+      ].join(' '),
+    )
+  }
+
+  // ── 0b2. A status with no guest must not read as Ubuntu ──────────────────
+  {
+    // The Android bridge historically stringified a JSON null distro as the
+    // literal "null"; mapping that to ubuntu-24.04 turned a failed Alpine
+    // install into an Ubuntu download on the next tap.
+    check(
+      'distroIdFromName never turns an empty status into Ubuntu',
+      distros.distroIdFromName(null) === distros.DEFAULT_DISTRO &&
+        distros.distroIdFromName(undefined) === distros.DEFAULT_DISTRO &&
+        distros.distroIdFromName('') === distros.DEFAULT_DISTRO &&
+        distros.distroIdFromName('null') === distros.DEFAULT_DISTRO &&
+        distros.distroIdFromName('undefined') === distros.DEFAULT_DISTRO &&
+        distros.distroIdFromName('Ubuntu 24.04.4 LTS') === 'ubuntu-24.04',
+      [
+        distros.distroIdFromName(null),
+        distros.distroIdFromName('null'),
+        distros.distroIdFromName('Ubuntu 24.04.4 LTS'),
       ].join(' '),
     )
   }

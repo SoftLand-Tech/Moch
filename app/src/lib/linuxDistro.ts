@@ -30,9 +30,14 @@ export function distroIsAlpine(distro: string | null | undefined): boolean {
  * linuxBootstrap would try to install a distro called "Alpine Linux v3.22"
  * and fail. A bootstrapped guest is always one of the three installable
  * distros, so anything that is neither Alpine nor Debian is Ubuntu.
+ *
+ * Anything that is not a real guest gets the DEFAULT_DISTRO, not Ubuntu: the
+ * Android bridge used to stringify a JSON null as "null" and an empty status
+ * must never be read as "the user has Ubuntu".
  */
 export function distroIdFromName(distro: string | null | undefined): DistroId {
   if (distroIsAlpine(distro)) return 'alpine'
   if (/debian/i.test(distro ?? '')) return 'debian-12'
+  if (!distro || /^(null|undefined|)$/i.test(distro.trim())) return DEFAULT_DISTRO
   return 'ubuntu-24.04'
 }

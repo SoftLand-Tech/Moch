@@ -257,7 +257,13 @@ export default function Environment() {
         // claiming a guest that is no longer on disk.
         const after = await linuxStatus().catch(() => null)
         setInstalled(after)
-        if (after?.distro) setDistro(distroIdFromName(after.distro))
+        // Only follow a guest that is really on disk. With nothing installed
+        // there is no distro to follow, and a null/`"null"` distro would map
+        // to Ubuntu — turning a failed Alpine install into an Ubuntu download
+        // on the next tap.
+        if ((after?.bootstrapped || after?.guestTree) && after?.distro) {
+          setDistro(distroIdFromName(after.distro))
+        }
         return
       }
       const st = await linuxStatus().catch(() => null)

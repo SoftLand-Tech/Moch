@@ -181,6 +181,17 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
     }.start()
   }
 
+  /**
+   * status().distro is JSON null before any rootfs exists. `optString(key, "")`
+   * returns the literal string "null" for a JSON null on Android — which the
+   * screens then map to Ubuntu via distroIdFromName. Emit a real null instead
+   * (same guard the gateway_info reader above uses).
+   */
+  private fun distroOrNull(obj: org.json.JSONObject): String? {
+    val v = obj.opt("distro")
+    return if (v == null || v == org.json.JSONObject.NULL) null else v.toString()
+  }
+
   @ReactMethod
   fun linuxStatus(promise: Promise) {
     try {
@@ -189,7 +200,7 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
       val map = Arguments.createMap()
       map.putBoolean("bootstrapped", obj.optBoolean("bootstrapped", false))
       map.putDouble("sizeMb", obj.optDouble("size_mb", 0.0))
-      map.putString("distro", obj.optString("distro", ""))
+      map.putString("distro", distroOrNull(obj))
       map.putBoolean("reinstallReplaces", obj.optBoolean("reinstall_replaces", false))
       map.putBoolean("guestTree", obj.optBoolean("guest_tree", false))
       promise.resolve(map)
@@ -207,7 +218,7 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
         val map = Arguments.createMap()
         map.putBoolean("bootstrapped", obj.optBoolean("bootstrapped", false))
         map.putDouble("sizeMb", obj.optDouble("size_mb", 0.0))
-        map.putString("distro", obj.optString("distro", ""))
+        map.putString("distro", distroOrNull(obj))
         map.putBoolean("reinstallReplaces", obj.optBoolean("reinstall_replaces", false))
         map.putBoolean("guestTree", obj.optBoolean("guest_tree", false))
         promise.resolve(map)
