@@ -441,11 +441,13 @@ function SettingsInner() {
     ])
   }
 
-  const confirmLinuxReinstall = (replace?: boolean) => {
+  const confirmLinuxReinstall = () => {
     // A stale stamp (a bundle bump) or a different distro makes bootstrap
     // rebuild the tree: every package and the venv inside is lost. Say that
-    // instead of promising the contents are kept.
-    const replaces = replace ?? !!linux.st?.reinstallReplaces
+    // instead of promising the contents are kept. reinstall_replaces comes
+    // from the same rootfs_action bootstrap() runs, so it is accurate for an
+    // incomplete tree too (proot missing + live rootfs = repaired in place).
+    const replaces = !!linux.st?.reinstallReplaces
     const body = replaces
       ? t('settings.linux.reinstall.replaceBody')
       : t('settings.linux.reinstall.body')
@@ -750,12 +752,13 @@ function SettingsInner() {
             <Row
               label={linux.installed ? t('settings.linux.reinstall') : t('settings.linux.install')}
               onPress={() => {
-                if (linux.installed) confirmLinuxReinstall()
-                else if (linux.st?.guestTree) {
-                  // A tree on disk that cannot run (interrupted reset): the
-                  // Install path rebuilds it, so everything inside is lost.
-                  confirmLinuxReinstall(true)
-                } else void linux.runInstall()
+                // Any tree on disk gets a confirmation — but which one comes
+                // from reinstall_replaces, which native computes with the same
+                // rootfs_action bootstrap() uses. An interrupted reset that
+                // only lost bin/proot is repaired in place (packages kept, no
+                // replacement), so forcing the destructive copy would be a lie.
+                if (linux.installed || linux.st?.guestTree) confirmLinuxReinstall()
+                else void linux.runInstall()
               }}
               disabled={linux.busy || thinkerBusy || retryingServer}
               right={linux.busy ? <Spinner size="small" color={C.accent} /> : undefined}

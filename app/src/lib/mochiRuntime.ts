@@ -139,7 +139,8 @@ export interface LinuxGuestStatus {
   /**
    * True when a guest tree exists on disk even if it cannot run (an
    * interrupted reset can leave etc/os-release without bin/proot). bootstrap
-   * replaces such a tree, so it must never be treated as a blank slate.
+   * repairs that tree in place or replaces it depending on the stamp, but it
+   * is never a blank slate: treat it as the installed guest.
    */
   guestTree?: boolean
 }
@@ -222,9 +223,9 @@ async function bootstrapDistroInner(opts: { switchTo?: string }): Promise<{
   const st = await linuxStatus()
   // `bootstrapped` needs a runnable guest; `guestTree` is any rootfs on disk.
   // An interrupted reset leaves the tree (and every package in it) without
-  // bin/proot, which the native side repairs by REPLACING it. Pinning to the
-  // tree's distro keeps that a reinstall of the same guest; falling through to
-  // DEFAULT_DISTRO would switch the user to Alpine and delete the tree.
+  // bin/proot, which the native side then repairs (or rebuilds, if the stamp
+  // is stale). Pinning to the tree's distro keeps that a reinstall of the same
+  // guest; falling through to DEFAULT_DISTRO would switch the user to Alpine.
   const onDisk = st?.distro ? distroIdFromName(st.distro) : null
   if (st?.bootstrapped || st?.guestTree) {
     const pinned = await linuxBootstrap(onDisk ?? DEFAULT_DISTRO)

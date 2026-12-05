@@ -1159,10 +1159,10 @@ pub fn status(walk: bool) -> serde_json::Value {
         }
         guard.unwrap_or(0.0)
     };
-    // A guest TREE on disk, even when it cannot run: an interrupted reset can
-    // leave rootfs/etc/os-release without bin/proot. bootstrap() replaces that
-    // tree (it is "incomplete"), taking every installed package and the Hermes
-    // venv with it, so callers must not treat it as a blank slate.
+    // A tree on disk that cannot run: an interrupted reset can leave
+    // rootfs/etc/os-release without bin/proot. It is still the guest the user
+    // installed — a same-distro reinstall repairs it in place, a distro swap
+    // or a stale stamp replaces it — so callers must not treat it as blank.
     let guest_tree = os_release.exists();
     let installed = proot.exists() && guest_tree;
     // Report whether reinstalling would REPLACE the tree. This must mirror

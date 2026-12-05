@@ -216,9 +216,9 @@ export default function Environment() {
       const curReady = !!cur?.bootstrapped
       const curId = cur?.distro ? distroIdFromName(cur.distro) : null
       // A tree on disk that cannot run (an interrupted reset: rootfs/etc is
-      // there, bin/proot is not) is still a guest the native side REPLACES.
-      // Treat it exactly like a ready guest, or picking another tile here
-      // would silently wipe it while every other entry point confirms.
+      // there, bin/proot is not) is still a guest. Treat it exactly like a
+      // ready one, so picking another tile confirms a switch and the current
+      // tile repairs that guest in place rather than switching distros.
       const curGuest = curReady || !!cur?.guestTree
       if (curReady && cur !== installed) setInstalled(cur)
       if (curGuest && curId !== distro && !opts.confirmed) {

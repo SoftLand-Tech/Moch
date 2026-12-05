@@ -569,9 +569,9 @@ async function main() {
   }
 
   // A tree on disk that cannot run (an interrupted reset left os-release but
-  // no bin/proot) must still be treated as an installed guest: the native side
-  // REPLACES that tree, so falling through to the Alpine default would switch
-  // the user's distro and delete every package inside it.
+  // no bin/proot) must still be treated as an installed guest: falling through
+  // to the Alpine default would switch the user's distro, and the native side
+  // replaces a tree it cannot repair.
   resetState({ bootstrapped: false, rootfsExists: true, tmpExists: false, distroName: 'Debian GNU/Linux 12 (bookworm)' })
   {
     const boot = await (await import('../src/lib/mochiRuntime')).bootstrapDefaultDistro()
