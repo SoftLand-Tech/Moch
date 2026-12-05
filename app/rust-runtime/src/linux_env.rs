@@ -440,16 +440,21 @@ fn bundled_rootfs_action(
         // Different distro (a switch) or no stamp at all — not salvageable.
         return RootfsAction::Rebuild;
     }
+    // A half-deleted tree (an interrupted reset can leave bin/proot and the
+    // shims while rootfs/etc is gone) must be REPLACED, never overlaid: the
+    // bundle would unpack on top of stale files, and a venv that kept
+    // bin/python3 plus its marker still passes the installed check. This must
+    // come before the completeness check — both Keep and RepairInPlace assume
+    // a live tree.
+    if !rootfs_ok {
+        return RootfsAction::Rebuild;
+    }
     if proot_ok && libs_ok {
         return RootfsAction::Keep;
     }
-    if rootfs_ok {
-        // Matching stamp and a real tree: only the launcher/shim files are
-        // gone, so restore them without touching what the user installed.
-        RootfsAction::RepairInPlace
-    } else {
-        RootfsAction::Rebuild
-    }
+    // Matching stamp and a real tree: only the launcher/shim files are gone,
+    // so restore them without touching what the user installed.
+    RootfsAction::RepairInPlace
 }
 
 /// What bootstrap() will do to the tree on disk. ONE decision function, so
@@ -1332,6 +1337,10 @@ mod tests {
         assert_eq!(bundled_rootfs_action(Some("s"), "s", true, false, false), RepairInPlace);
         // No tree left: rebuild from the bundle.
         assert_eq!(bundled_rootfs_action(Some("s"), "s", false, false, false), Rebuild);
+        // Half-deleted tree (bin/proot + shims survived, rootfs/etc gone): an
+        // interrupted reset. Must be REPLACED, not overlaid.
+        assert_eq!(bundled_rootfs_action(Some("s"), "s", false, true, true), Rebuild);
+        assert_eq!(bundled_rootfs_action(Some("s"), "s", false, true, false), Rebuild);
         // Another distro's stamp (a switch) or no stamp: rebuild.
         assert_eq!(bundled_rootfs_action(Some("other"), "s", true, true, true), Rebuild);
         assert_eq!(bundled_rootfs_action(None, "s", true, true, true), Rebuild);

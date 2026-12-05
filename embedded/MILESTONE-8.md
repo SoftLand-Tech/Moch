@@ -71,7 +71,9 @@ adb logcat -s MochHermes | grep -i linux
 Expected (same as M7.5, now under the raised target):
 
 ```
-linux bootstrap: {ok=True, steps=[proot: ok, libtalloc: ok, ...stamp: ok]}
+linux bootstrap: {ok=True, steps=[proot: ok, alpine bundle: ok (offline), ...stamp: ok]}
+# or, when a guest is already installed (the probe never switches distros):
+linux bootstrap: skipped, a guest is already installed
 linux exec: {'ok': True, ... 'stdout': 'Linux ... aarch64 GNU/Linux\n...'
 ```
 
