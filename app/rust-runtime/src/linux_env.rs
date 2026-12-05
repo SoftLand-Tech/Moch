@@ -1154,7 +1154,12 @@ pub fn status(walk: bool) -> serde_json::Value {
         }
         guard.unwrap_or(0.0)
     };
-    let installed = proot.exists() && os_release.exists();
+    // A guest TREE on disk, even when it cannot run: an interrupted reset can
+    // leave rootfs/etc/os-release without bin/proot. bootstrap() replaces that
+    // tree (it is "incomplete"), taking every installed package and the Hermes
+    // venv with it, so callers must not treat it as a blank slate.
+    let guest_tree = os_release.exists();
+    let installed = proot.exists() && guest_tree;
     // Report whether reinstalling would REPLACE the tree. This must mirror
     // bootstrap()'s decision exactly, or the destructive copy is a lie:
     //  - bundled Alpine rebuilds on a missing or different stamp;
@@ -1163,21 +1168,19 @@ pub fn status(walk: bool) -> serde_json::Value {
     // That covers a distro switch, a bundle bump (ALPINE_BUNDLE_STAMP changed
     // with a new image, which this PR's release notes tell releasers to make)
     // and a changed download pin — every case that takes the packages and the
-    // Hermes venv inside the guest with it.
+    // Hermes venv inside the guest with it. Gated on the TREE, not on
+    // `installed`: an incomplete tree is exactly the case that gets replaced.
     let stamp = read_stamp(&cfg.linux_dir);
     let expected = expected_rootfs_stamp(distro.as_deref());
     let bundled_guest = expected == Some(ALPINE_BUNDLE_STAMP);
-    // Missing proot/shim files make the bundled guest "incomplete", which the
-    // action turns into RepairInPlace (not a replacement) when the tree is
-    // current. Anything that is not Keep takes contents with it.
-    let reinstall_replaces = installed
+    let reinstall_replaces = guest_tree
         && match expected {
             Some(want) => matches!(
                 rootfs_action(
                     bundled_guest,
                     stamp.rootfs.as_deref(),
                     want,
-                    os_release.exists(),
+                    guest_tree,
                     proot.exists(),
                     cfg.linux_dir.join("bin").join("lib").join("libtalloc.so.2").exists()
                         && cfg.linux_dir.join("bin").join("lib").join("libandroid-shmem.so").exists(),
@@ -1189,7 +1192,8 @@ pub fn status(walk: bool) -> serde_json::Value {
         };
     json!({
         "bootstrapped": installed,
-        "rootfs_exists": installed,
+        "rootfs_exists": guest_tree,
+        "guest_tree": guest_tree,
         "distro": distro,
         "loader_ok": loader_ok,
         "size_mb": size_mb,

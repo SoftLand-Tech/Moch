@@ -42,8 +42,8 @@ interface HermesBridgeModule {
    * (native default 30s) rather than omitted.
    */
   linuxExec(command: string, timeoutSec: number | null): Promise<LinuxExecResult>
-  linuxStatus(): Promise<{ bootstrapped: boolean; sizeMb: number; distro: string; reinstallReplaces?: boolean }>
-  linuxStatusLive(): Promise<{ bootstrapped: boolean; sizeMb: number; distro: string; reinstallReplaces?: boolean }>
+  linuxStatus(): Promise<{ bootstrapped: boolean; sizeMb: number; distro: string; reinstallReplaces?: boolean; guestTree?: boolean }>
+  linuxStatusLive(): Promise<{ bootstrapped: boolean; sizeMb: number; distro: string; reinstallReplaces?: boolean; guestTree?: boolean }>
   linuxReset(): Promise<boolean>
   linuxTermProbe(): Promise<{ pty: boolean; guest: boolean; shell: boolean; error?: string }>
   linuxTermStart(cols: number, rows: number): Promise<{ ok: boolean; alreadyRunning: boolean; error?: string }>
@@ -136,6 +136,12 @@ export interface LinuxGuestStatus {
    * inside the guest is lost, so confirm before bootstrapping.
    */
   reinstallReplaces?: boolean
+  /**
+   * True when a guest tree exists on disk even if it cannot run (an
+   * interrupted reset can leave etc/os-release without bin/proot). bootstrap
+   * replaces such a tree, so it must never be treated as a blank slate.
+   */
+  guestTree?: boolean
 }
 
 // Serialize guest-mutating filesystem operations (bootstrap / reset) so two
@@ -214,8 +220,14 @@ async function bootstrapDistroInner(opts: { switchTo?: string }): Promise<{
   // If this throws, propagate: bootstrapping blind could wipe a guest we
   // could not see. Callers surface the error and the user retries.
   const st = await linuxStatus()
-  if (st?.bootstrapped) {
-    const pinned = await linuxBootstrap(distroIdFromName(st.distro))
+  // `bootstrapped` needs a runnable guest; `guestTree` is any rootfs on disk.
+  // An interrupted reset leaves the tree (and every package in it) without
+  // bin/proot, which the native side repairs by REPLACING it. Pinning to the
+  // tree's distro keeps that a reinstall of the same guest; falling through to
+  // DEFAULT_DISTRO would switch the user to Alpine and delete the tree.
+  const onDisk = st?.distro ? distroIdFromName(st.distro) : null
+  if (st?.bootstrapped || st?.guestTree) {
+    const pinned = await linuxBootstrap(onDisk ?? DEFAULT_DISTRO)
     return pinned ? { ...pinned, existing: true } : pinned
   }
   const first = await linuxBootstrap(DEFAULT_DISTRO)

@@ -35,6 +35,8 @@ interface GuestState {
   tarballExists: boolean
   opencodeInstalled: boolean
   bootstrapOk: boolean
+  /** status().reinstallReplaces — what the guest would do on reinstall. */
+  reinstallReplaces: boolean
   bootstrapSteps: string
   bootstrapCalls: number
   /** Distro ids passed to linuxBootstrap, in order (fallback pinning). */
@@ -63,6 +65,7 @@ const state: GuestState = {
   tarballExists: false,
   opencodeInstalled: false,
   bootstrapOk: true,
+  reinstallReplaces: false,
   bootstrapSteps: '',
   bootstrapCalls: 0,
   bootstrapDistroCalls: [],
@@ -87,6 +90,7 @@ function resetState(overrides?: Partial<GuestState>) {
   state.tarballExists = false
   state.opencodeInstalled = false
   state.bootstrapOk = true
+  state.reinstallReplaces = false
   state.bootstrapSteps = ''
   state.bootstrapCalls = 0
   state.bootstrapDistroCalls = []
@@ -168,6 +172,10 @@ Module._load = function patchedLoad(request: string, parent: unknown, isMain: bo
             // The runtime reports the PRETTY_NAME from /etc/os-release, never
             // a bootstrap id — keep the mock honest about that shape.
             distro: state.distroName,
+            // An interrupted reset leaves a tree without bin/proot: status
+            // reports bootstrapped:false while a rootfs is still on disk.
+            guestTree: state.rootfsExists,
+            reinstallReplaces: state.reinstallReplaces,
           }),
           linuxBootstrap: async (distro: string) => {
             state.bootstrapCalls++
@@ -556,6 +564,22 @@ async function main() {
     check(
       'bootstrapDefaultDistro with no guest still bootstraps the Alpine default',
       JSON.stringify(state.bootstrapDistroCalls) === JSON.stringify(['alpine']) && boot?.ok === true,
+      `bootstraps=${JSON.stringify(state.bootstrapDistroCalls)} boot=${JSON.stringify(boot)}`,
+    )
+  }
+
+  // A tree on disk that cannot run (an interrupted reset left os-release but
+  // no bin/proot) must still be treated as an installed guest: the native side
+  // REPLACES that tree, so falling through to the Alpine default would switch
+  // the user's distro and delete every package inside it.
+  resetState({ bootstrapped: false, rootfsExists: true, tmpExists: false, distroName: 'Debian GNU/Linux 12 (bookworm)' })
+  {
+    const boot = await (await import('../src/lib/mochiRuntime')).bootstrapDefaultDistro()
+    check(
+      'bootstrapDefaultDistro pins a runnable-less guest tree to its own distro',
+      JSON.stringify(state.bootstrapDistroCalls) === JSON.stringify(['debian-12']) &&
+        boot?.ok === true &&
+        boot?.existing === true,
       `bootstraps=${JSON.stringify(state.bootstrapDistroCalls)} boot=${JSON.stringify(boot)}`,
     )
   }

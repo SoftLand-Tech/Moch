@@ -246,6 +246,13 @@ export default function Environment() {
       if (!r || r.ok === false) {
         const detail = r?.error || (r?.steps && r.steps !== '[]' ? r.steps : '')
         setError(detail ? `${t('setup.env.installFailed')}\n${detail}` : t('setup.env.installFailed'))
+        // A failed switch has already deleted the old rootfs on the native
+        // side (bootstrap removes it before downloading). Re-read the real
+        // status so the ready card, the tiles and the primary label stop
+        // claiming a guest that is no longer on disk.
+        const after = await linuxStatus().catch(() => null)
+        setInstalled(after)
+        if (after?.distro) setDistro(distroIdFromName(after.distro))
         return
       }
       const st = await linuxStatus().catch(() => null)

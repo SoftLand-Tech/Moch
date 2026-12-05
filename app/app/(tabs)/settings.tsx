@@ -441,18 +441,19 @@ function SettingsInner() {
     ])
   }
 
-  const confirmLinuxReinstall = () => {
+  const confirmLinuxReinstall = (replace?: boolean) => {
     // A stale stamp (a bundle bump) or a different distro makes bootstrap
     // rebuild the tree: every package and the venv inside is lost. Say that
     // instead of promising the contents are kept.
-    const body = linux.st?.reinstallReplaces
+    const replaces = replace ?? !!linux.st?.reinstallReplaces
+    const body = replaces
       ? t('settings.linux.reinstall.replaceBody')
       : t('settings.linux.reinstall.body')
     showAlert(t('settings.linux.reinstall.title'), body, [
       { text: t('common.cancel'), style: 'cancel' },
       {
         text: t('settings.linux.reinstall.confirm'),
-        style: linux.st?.reinstallReplaces ? 'destructive' : 'default',
+        style: replaces ? 'destructive' : 'default',
         onPress: () => { void linux.runInstall() },
       },
     ])
@@ -750,7 +751,11 @@ function SettingsInner() {
               label={linux.installed ? t('settings.linux.reinstall') : t('settings.linux.install')}
               onPress={() => {
                 if (linux.installed) confirmLinuxReinstall()
-                else void linux.runInstall()
+                else if (linux.st?.guestTree) {
+                  // A tree on disk that cannot run (interrupted reset): the
+                  // Install path rebuilds it, so everything inside is lost.
+                  confirmLinuxReinstall(true)
+                } else void linux.runInstall()
               }}
               disabled={linux.busy || thinkerBusy || retryingServer}
               right={linux.busy ? <Spinner size="small" color={C.accent} /> : undefined}
