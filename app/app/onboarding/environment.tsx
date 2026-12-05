@@ -214,9 +214,14 @@ export default function Environment() {
       let cur = installed
       if (!cur) cur = await linuxStatus().catch(() => null)
       const curReady = !!cur?.bootstrapped
-      const curId = cur && cur.bootstrapped ? distroIdFromName(cur.distro) : null
+      const curId = cur?.distro ? distroIdFromName(cur.distro) : null
+      // A tree on disk that cannot run (an interrupted reset: rootfs/etc is
+      // there, bin/proot is not) is still a guest the native side REPLACES.
+      // Treat it exactly like a ready guest, or picking another tile here
+      // would silently wipe it while every other entry point confirms.
+      const curGuest = curReady || !!cur?.guestTree
       if (curReady && cur !== installed) setInstalled(cur)
-      if (curReady && curId !== distro && !opts.confirmed) {
+      if (curGuest && curId !== distro && !opts.confirmed) {
         // Only when the mount poll had not landed yet (next() confirms its own
         // switch and passes confirmed:true). Same destructive copy either way.
         const picked = await showAlert(
@@ -233,10 +238,10 @@ export default function Environment() {
         if (picked.style === 'cancel') return
       }
       // Three distinct intents:
-      //  - installed guest, same tile → re-bootstrap in place (never switch)
-      //  - installed guest, other tile → confirmed switch (wipes old rootfs)
+      //  - guest on disk, same tile → re-bootstrap in place (never switch)
+      //  - guest on disk, other tile → confirmed switch (wipes old rootfs)
       //  - no guest → fresh install; the default tile keeps the OTA fallback
-      const r: { ok: boolean; steps: string; error?: string; fallback?: boolean } | null = curReady
+      const r: { ok: boolean; steps: string; error?: string; fallback?: boolean } | null = curGuest
         ? curId === distro
           ? await bootstrapDefaultDistro()
           : await bootstrapDistroSwitch(distro)
