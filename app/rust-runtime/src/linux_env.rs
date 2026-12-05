@@ -452,6 +452,29 @@ fn bundled_rootfs_action(
     }
 }
 
+/// What bootstrap() will do to the tree on disk. ONE decision function, so
+/// status()'s `reinstall_replaces` warning can never disagree with the action
+/// an actual reinstall takes.
+fn rootfs_action(
+    bundled: bool,
+    stamp_rootfs: Option<&str>,
+    expected: &str,
+    rootfs_ok: bool,
+    proot_ok: bool,
+    libs_ok: bool,
+) -> RootfsAction {
+    if bundled {
+        return bundled_rootfs_action(stamp_rootfs, expected, rootfs_ok, proot_ok, libs_ok);
+    }
+    // A download guest keeps a stamp-less tree (the Python mirror's rule);
+    // only a *different* stamp or a missing tree is rebuilt.
+    if !rootfs_ok || (stamp_rootfs.is_some() && stamp_rootfs != Some(expected)) {
+        RootfsAction::Rebuild
+    } else {
+        RootfsAction::Keep
+    }
+}
+
 fn read_stamp(linux_dir: &Path) -> ProvisionStamp {
     let path = linux_dir.join(STAMP_NAME);
     fs::read_to_string(path)
@@ -668,9 +691,8 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
     // os-release probe below and only fail later at the completeness check
     // with "reinstall from Settings". For the bundled path decide on the
     // stamp instead: the bundle is local and cheap, so re-extract rather
-    // than leave a mis-sized tree.
-    let stamp_mismatch =
-        stamp.rootfs.is_some() && stamp.rootfs.as_deref() != Some(rootfs_id.as_str());
+    // than leave a mis-sized tree. The decision itself lives in rootfs_action
+    // so status()'s reinstall warning cannot drift from it.
     let rootfs_ok = rootfs.join("etc").join("os-release").exists();
     let proot_ok = proot_bin.exists();
     let libs_ok =
@@ -681,13 +703,14 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
     // status() then reports "not installed" and Settings offers Install, so
     // repair from the local bundle instead of dead-ending on "reinstall from
     // Settings" (which hits this same check).
-    let action = if bundled {
-        bundled_rootfs_action(stamp.rootfs.as_deref(), rootfs_id.as_str(), rootfs_ok, proot_ok, libs_ok)
-    } else if stamp_mismatch || !rootfs_ok {
-        RootfsAction::Rebuild
-    } else {
-        RootfsAction::Keep
-    };
+    let action = rootfs_action(
+        bundled,
+        stamp.rootfs.as_deref(),
+        rootfs_id.as_str(),
+        rootfs_ok,
+        proot_ok,
+        libs_ok,
+    );
     // The bundled image is local: prove it is there BEFORE anything is deleted,
     // otherwise a build that shipped without it turns "switch to Alpine" into
     // "no guest at all" (the old rootfs was already removed by then).
@@ -1132,21 +1155,37 @@ pub fn status(walk: bool) -> serde_json::Value {
         guard.unwrap_or(0.0)
     };
     let installed = proot.exists() && os_release.exists();
-    // Report whether reinstalling would REPLACE the tree. bootstrap() rebuilds
-    // when the on-device stamp names a different rootfs — a distro switch, or
-    // the same distro after a bundle bump (ALPINE_BUNDLE_STAMP changed with a
-    // new image) or a changed download pin. Callers must confirm that before
-    // tapping reinstall, because every package and the venv inside the guest
-    // is lost.
+    // Report whether reinstalling would REPLACE the tree. This must mirror
+    // bootstrap()'s decision exactly, or the destructive copy is a lie:
+    //  - bundled Alpine rebuilds on a missing or different stamp;
+    //  - a download guest (Ubuntu/Debian) keeps a stamp-less tree and only
+    //    rebuilds when the stamp names a *different* rootfs or the tree is gone.
+    // That covers a distro switch, a bundle bump (ALPINE_BUNDLE_STAMP changed
+    // with a new image, which this PR's release notes tell releasers to make)
+    // and a changed download pin — every case that takes the packages and the
+    // Hermes venv inside the guest with it.
     let stamp = read_stamp(&cfg.linux_dir);
     let expected = expected_rootfs_stamp(distro.as_deref());
+    let bundled_guest = expected == Some(ALPINE_BUNDLE_STAMP);
+    // Missing proot/shim files make the bundled guest "incomplete", which the
+    // action turns into RepairInPlace (not a replacement) when the tree is
+    // current. Anything that is not Keep takes contents with it.
     let reinstall_replaces = installed
-        && match (stamp.rootfs.as_deref(), expected) {
-            (Some(have), Some(want)) => have != want,
-            // No stamp at all: bootstrap rebuilds.
-            (None, _) => true,
-            // Unknown guest: assume the safe answer.
-            (Some(_), None) => false,
+        && match expected {
+            Some(want) => matches!(
+                rootfs_action(
+                    bundled_guest,
+                    stamp.rootfs.as_deref(),
+                    want,
+                    os_release.exists(),
+                    proot.exists(),
+                    cfg.linux_dir.join("bin").join("lib").join("libtalloc.so.2").exists()
+                        && cfg.linux_dir.join("bin").join("lib").join("libandroid-shmem.so").exists(),
+                ),
+                RootfsAction::Rebuild
+            ),
+            // Unknown guest: never cry wolf.
+            None => false,
         };
     json!({
         "bootstrapped": installed,
@@ -1243,6 +1282,29 @@ mod tests {
             Some(Path::new("../../../etc/shadow"))
         )
         .is_err());
+    }
+
+    #[test]
+    fn rootfs_action_matches_the_python_mirror_for_downloads() {
+        use RootfsAction::*;
+        let ubuntu = "https://example/ubuntu.tar.gz";
+        // A download guest keeps a stamp-less tree — the rule the Python
+        // mirror (test_linux_exec.py) pins, and the one status() must report
+        // so a plain Ubuntu/Debian reinstall does not warn about data loss.
+        assert_eq!(rootfs_action(false, None, ubuntu, true, true, true), Keep);
+        assert_eq!(rootfs_action(true, None, ALPINE_BUNDLE_STAMP, true, true, true), Rebuild);
+        // Matching stamp: keep, and still repairable in place when incomplete.
+        assert_eq!(rootfs_action(false, Some(ubuntu), ubuntu, true, true, true), Keep);
+        assert_eq!(rootfs_action(false, Some(ubuntu), ubuntu, true, false, false), Keep);
+        assert_eq!(
+            rootfs_action(true, Some(ALPINE_BUNDLE_STAMP), ALPINE_BUNDLE_STAMP, true, false, true),
+            RepairInPlace
+        );
+        // A different stamp is a switch/bundle bump: rebuild either way.
+        assert_eq!(rootfs_action(false, Some(ALPINE_BUNDLE_STAMP), ubuntu, true, true, true), Rebuild);
+        assert_eq!(rootfs_action(true, Some(ubuntu), ALPINE_BUNDLE_STAMP, true, true, true), Rebuild);
+        // No tree at all: rebuild.
+        assert_eq!(rootfs_action(false, Some(ubuntu), ubuntu, false, true, true), Rebuild);
     }
 
     #[test]
