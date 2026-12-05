@@ -27,6 +27,8 @@ export interface EmbeddedGatewayInfo {
   token: string | null
   workspace: string | null
   error: string | null
+  /** A non-fatal repair problem (e.g. the browser's MCP client). */
+  warning?: string | null
 }
 
 interface HermesBridgeModule {
@@ -80,6 +82,8 @@ interface HermesBridgeModule {
     log?: string
     browser_mcp?: { ok?: boolean; port?: number; error?: string }
   }>
+  /** The embedded gateway's own log tail (proot child stdout/stderr). */
+  runtimeLogTail?(maxChars: number): Promise<string>
   /** Install/verify Hermes Python runtime inside the proot Linux guest. */
   hermesEnsure?(): Promise<{ ok: boolean; error?: string }>
 }
@@ -186,6 +190,16 @@ export function opencodeEnsureNative(
 } | null> {
   if (!bridge?.opencodeEnsure) return Promise.resolve(null)
   return bridge.opencodeEnsure(password, launch)
+}
+
+/** The embedded gateway's own log tail, or "" when there is none yet. */
+export async function runtimeLogTail(maxChars = 20_000): Promise<string> {
+  if (!bridge?.runtimeLogTail) return ''
+  try {
+    return (await bridge.runtimeLogTail(maxChars)) ?? ''
+  } catch {
+    return ''
+  }
 }
 
 export function hermesEnsure(): Promise<{ ok: boolean; error?: string } | null> {

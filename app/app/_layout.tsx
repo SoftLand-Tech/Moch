@@ -147,9 +147,11 @@ export default function RootLayout() {
       if (cancelled) return
       try {
         await connectThisPhone()
-      } catch {
-        // The onboarding screen owns the retry surface; a failed boot leaves
-        // connConfig null and renders it there.
+      } catch (e) {
+        // dial() has already put the reason on gatewayError (which the chat
+        // banner renders); log it too so a boot failure is diagnosable instead
+        // of a silent, permanent "Starting your agent…".
+        console.warn('[boot] on-phone agent did not connect:', e instanceof Error ? e.message : String(e))
       }
     })()
 

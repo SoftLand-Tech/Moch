@@ -1318,16 +1318,19 @@ export default function Chat() {
             <Pressable
               style={({ pressed }) => [s.banner, { flexDirection: dir.row }, pressed && s.btnPressed]}
               onPress={() => { void retryNow().catch(() => {}) }}
+              // A failed start names its cause here: the strip has room for one
+              // line, the dialog has room for the whole message.
+              onLongPress={gerr ? () => showAlert(t('chat.offline.plain'), gerr) : undefined}
               accessibilityRole="button"
               accessibilityLabel={t('chat.offline.reconnectA11y')}
             >
               <Text style={[s.bannerText, rtlText]} numberOfLines={2}>
                 {conn === 'connecting'
                   ? t('chat.offline.connecting')
-                  : !everOpen
-                    ? t('chat.offline.starting')
-                    : gerr
-                      ? t('chat.offline.retry')
+                  : gerr
+                    ? t('chat.offline.retry')
+                    : !everOpen
+                      ? t('chat.offline.starting')
                       : t('chat.offline.plain')}
                 {qb.length ? ` · ${t('chat.offline.queued', { n: qb.length })}` : ''}
               </Text>

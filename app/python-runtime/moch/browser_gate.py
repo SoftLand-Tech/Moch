@@ -89,7 +89,13 @@ def is_active() -> bool:
 
 def _write_key(key_path: str, value: Any) -> bool:
     """Persist one config.yaml key through the gateway's own writer (the
-    `/yolo` and `approvals.mode` path). Never raises."""
+    `/yolo` and `approvals.mode` path). Never raises.
+
+    The writer round-trips through hermes' config loader, so a first write can
+    bring up the user config file. It refuses a dotted path whose parent is not
+    a mapping (``tools`` holding a platform-toolset list, say): that key is
+    left alone and reported. Everything else is written.
+    """
     try:
         from tui_gateway import server as gateway
 
@@ -97,10 +103,19 @@ def _write_key(key_path: str, value: Any) -> bool:
         if not callable(writer):
             logger.warning("browser gate: gateway config writer is missing; %s not persisted", key_path)
             return False
+    except Exception:  # noqa: BLE001
+        logger.debug("browser gate: the gateway is not importable yet", exc_info=True)
+        return False
+    try:
         writer(key_path, value)
         return True
-    except Exception:  # noqa: BLE001 — config trouble must not break the gate
-        logger.debug("browser gate: writing %s failed", key_path, exc_info=True)
+    except Exception as exc:  # noqa: BLE001 — config trouble must not break the gate
+        logger.warning(
+            "browser gate: %s could not be written (%s: %s) — leaving it alone",
+            key_path,
+            type(exc).__name__,
+            exc,
+        )
         return False
 
 
@@ -130,6 +145,8 @@ def tool_search_is_explicit(config: dict[str, Any]) -> bool | None:
     if not isinstance(tools, dict):
         return False
     tool_search = tools.get("tool_search")
+    if tool_search is None:
+        return None  # a tools section without the setting is not a choice
     if isinstance(tool_search, dict):
         return "enabled" in tool_search
     # A bare bool is the legacy form of the same setting.
@@ -166,6 +183,23 @@ def planned_writes(config: dict[str, Any], url: str) -> list[tuple[str, Any]]:
 
 
 def _load_config() -> dict[str, Any]:
+    """config.yaml AS WRITTEN — never the merged/defaults view.
+
+    ``hermes_cli.config.load_config()`` merges the shipped defaults, so the
+    default ``tools.tool_search.enabled: auto`` would look like a user choice
+    and the gate would never switch Tool Search off (and a key that already
+    has its wanted value would look unwritten). The gateway's raw primitive is
+    the same one its own write-back uses.
+    """
+    try:
+        from tui_gateway import server as gateway
+
+        raw = getattr(gateway, "_load_cfg_raw", None)
+        if callable(raw):
+            cfg = raw()
+            return cfg if isinstance(cfg, dict) else {}
+    except Exception:  # noqa: BLE001 — no gateway yet (tests, boot): fall through
+        logger.debug("browser gate: raw config unavailable", exc_info=True)
     try:
         from hermes_cli.config import load_config
 

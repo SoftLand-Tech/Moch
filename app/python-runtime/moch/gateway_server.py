@@ -212,13 +212,6 @@ def _run_server(port: int) -> None:
 
         _tg_server._SlashWorker = InProcessSlashWorker
 
-        # Bug 5: Moch's capability notes must never rewrite the submitted text.
-        # Route them through hermes' model-only per-turn note (_hud_surface_note
-        # feeds _prepare_turn_input's run_message), so the model sees them while
-        # the transcript, the session title and every client stay clean.
-        # Idempotent; re-armed on every boot attempt.
-        _install_moch_model_note(_tg_server)
-
         # BUG-109: ARM the fleet runtime for the embedded install. Every moch/
         # fleet module (fleet.py, fleet_worker.py, dm_bridge.py) and the install
         # block below gate on MOCH_FLEET=1 / MOCH_EMBEDDED=1, and NOTHING in the

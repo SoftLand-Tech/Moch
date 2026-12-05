@@ -171,6 +171,7 @@ class _Harness:
             cfg[leaf] = copy.deepcopy(value)
 
         server._write_config_key = _write_config_key  # type: ignore[attr-defined]
+        server._load_cfg_raw = lambda: copy.deepcopy(harness.config)  # type: ignore[attr-defined]
         server._sessions = self.sessions  # type: ignore[attr-defined]
         server._sessions_lock = threading.Lock()  # type: ignore[attr-defined]
         server._load_enabled_toolsets = lambda platform=None: ["hermes-cli"]  # type: ignore[attr-defined]
@@ -261,6 +262,10 @@ class ApplyTests(_GateTestCase):
         self.harness.config["tools"] = {"tool_search": {"enabled": "on"}}
         browser_gate.apply(_URL)
         self.assertEqual(self.harness.config["tools"]["tool_search"]["enabled"], "on", "the user's pin is not overwritten")
+        # The raw view is what decides this: hermes' merged view always carries
+        # the default "auto", which must not read as a user choice.
+        self.assertIs(browser_gate.tool_search_is_explicit({"tools": {"tool_search": {"threshold_pct": 5}}}), False)
+        self.assertIs(browser_gate.tool_search_is_explicit({"tools": {}}), None)
         # A `tools:` list (platform toolsets) is never clobbered to reach the setting.
         self.harness.config = {"tools": ["hermes-cli"]}
         browser_gate._STATE["url"] = None

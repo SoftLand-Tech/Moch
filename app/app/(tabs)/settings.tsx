@@ -29,6 +29,7 @@ import {
   PrimaryBtn,
 } from '../../src/components/ui'
 import { C, useStyles, setTheme, THEME_OPTIONS, themeId, type ThemeId } from '../../src/lib/theme'
+import { runtimeLogTail } from '../../src/lib/mochiRuntime'
 import { LOCALE_OPTIONS, localeAtom, setLocale, useDir, useT, tr } from '../../src/lib/strings'
 import {
   connConfig,
@@ -168,7 +169,7 @@ function useLinuxGuest() {
 
 /** Embedded gateway / Mochi runtime status + battery-exemption request. */
 function useRuntimeInfo() {
-  const [gw, setGw] = React.useState<{ ready: boolean; port: number | null; hermesVersion?: string | null } | null>(null)
+  const [gw, setGw] = React.useState<{ ready: boolean; port: number | null; hermesVersion?: string | null; warning?: string | null } | null>(null)
   const [battery, setBattery] = React.useState<'idle' | 'already' | 'requested'>('idle')
   React.useEffect(() => {
     let alive = true
@@ -677,6 +678,29 @@ function SettingsInner() {
             <Row
               label={t('settings.runtime.restart')}
               onPress={() => { void restartEmbeddedRuntime().catch(() => {}) }}
+            />
+            {runtime.gw?.warning ? (
+              <Row
+                label={t('settings.runtime.warning')}
+                sub={runtime.gw.warning}
+                onPress={() => {
+                  if (runtime.gw?.warning) showAlert(t('settings.runtime.warning'), runtime.gw.warning)
+                }}
+              />
+            ) : null}
+            <Row
+              label={t('settings.runtime.log')}
+              sub={t('settings.runtime.log.sub')}
+              onPress={() => {
+                void (async () => {
+                  const tail = await runtimeLogTail(30_000)
+                  const text = tail.trim()
+                    ? tail
+                    : '(empty — the gateway log does not exist yet)'
+                  await Clipboard.setStringAsync(text)
+                  showAlert(t('settings.runtime.log'), text.slice(-3000), [{ text: 'OK' }])
+                })()
+              }}
             />
             <Row
               label={t('settings.runtime.battery')}
