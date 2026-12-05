@@ -1,6 +1,8 @@
 /**
  * Regression tests for OpenCode auto-install (`ensureOpencodeInstalled`,
- * `ocEnsureServer`, `ocModelsOneShot`, and `runOneShotTurn`).
+ * `ocEnsureServer`, `ocModelsOneShot`, and `runOneShotTurn`) — plus pins for
+ * the Alpine/glibc download variant per guest distro and the apk package
+ * catalogue mapping for the default selection.
  *
  * Run: cd app && npx tsx scripts/test-opencode-auto-install.ts
  */
@@ -33,10 +35,20 @@ interface GuestState {
   tarballExists: boolean
   opencodeInstalled: boolean
   bootstrapOk: boolean
+  /** status().reinstallReplaces — what the guest would do on reinstall. */
+  reinstallReplaces: boolean
   bootstrapSteps: string
   bootstrapCalls: number
+  /** Distro ids passed to linuxBootstrap, in order (fallback pinning). */
+  bootstrapDistroCalls: string[]
+  /** When true, the mocked bridge rejects 'alpine' like a pre-Alpine native. */
+  rejectAlpineDistro: boolean
   downloadCalls: number
   downloadShouldFail: boolean
+  /** PRETTY_NAME the mocked linuxStatus reports (the runtime never returns ids). */
+  distroName: string
+  /** URL the last createDownloadTask was called with (variant pinning). */
+  lastDownloadUrl: string
   downloadGate: Promise<void> | null
   downloadGateResolve: (() => void) | null
   bootstrapGate: Promise<void> | null
@@ -53,10 +65,15 @@ const state: GuestState = {
   tarballExists: false,
   opencodeInstalled: false,
   bootstrapOk: true,
+  reinstallReplaces: false,
   bootstrapSteps: '',
   bootstrapCalls: 0,
+  bootstrapDistroCalls: [],
+  rejectAlpineDistro: false,
   downloadCalls: 0,
   downloadShouldFail: false,
+  distroName: 'Ubuntu 24.04.4 LTS',
+  lastDownloadUrl: '',
   downloadGate: null,
   downloadGateResolve: null,
   bootstrapGate: null,
@@ -73,10 +90,15 @@ function resetState(overrides?: Partial<GuestState>) {
   state.tarballExists = false
   state.opencodeInstalled = false
   state.bootstrapOk = true
+  state.reinstallReplaces = false
   state.bootstrapSteps = ''
   state.bootstrapCalls = 0
+  state.bootstrapDistroCalls = []
+  state.rejectAlpineDistro = false
   state.downloadCalls = 0
   state.downloadShouldFail = false
+  state.distroName = 'Ubuntu 24.04.4 LTS'
+  state.lastDownloadUrl = ''
   state.downloadGate = null
   state.downloadGateResolve = null
   state.bootstrapGate = null
@@ -113,10 +135,11 @@ class MockFile {
     state.tarballExists = false
   }
   static createDownloadTask(
-    _url: string,
+    url: string,
     dest: MockFile,
     opts?: { onProgress?: (p: { bytesWritten: number; totalBytes: number }) => void },
   ) {
+    state.lastDownloadUrl = url
     return {
       async downloadAsync() {
         state.downloadCalls++
@@ -146,10 +169,23 @@ Module._load = function patchedLoad(request: string, parent: unknown, isMain: bo
           linuxStatus: async () => ({
             bootstrapped: state.bootstrapped,
             sizeMb: state.bootstrapped ? 120 : 0,
-            distro: 'ubuntu-24.04',
+            // The runtime reports the PRETTY_NAME from /etc/os-release, never
+            // a bootstrap id — keep the mock honest about that shape. With no
+            // rootfs it reports null, which the Android bridge turns into a
+            // real null (it used to be the string "null").
+            distro: state.rootfsExists || state.bootstrapped ? state.distroName : null,
+            // An interrupted reset leaves a tree without bin/proot: status
+            // reports bootstrapped:false while a rootfs is still on disk.
+            guestTree: state.rootfsExists,
+            reinstallReplaces: state.reinstallReplaces,
           }),
-          linuxBootstrap: async (_distro: string) => {
+          linuxBootstrap: async (distro: string) => {
             state.bootstrapCalls++
+            state.bootstrapDistroCalls.push(distro)
+            if (state.rejectAlpineDistro && distro === 'alpine') {
+              // A pre-Alpine native: unknown distro, nothing installed.
+              return { ok: false, steps: '[]', error: 'unsupported distro: alpine' }
+            }
             if (state.bootstrapGate) await state.bootstrapGate
             if (state.bootstrapOk) {
               state.bootstrapped = true
@@ -331,6 +367,76 @@ async function main() {
   const ocClient = await import('../src/lib/opencodeClient')
   const ocChat = await import('../src/lib/opencodeChat')
   const gateway = await import('../src/lib/gateway')
+  const packages = await import('../src/lib/linuxPackages')
+  const distros = await import('../src/lib/linuxDistro')
+
+  // ── 0b. Pin distroIdFromName: status distros are PRETTY_NAMEs ────────────
+  {
+    check(
+      'distroIdFromName maps PRETTY_NAMEs (and ids) back to bootstrap ids',
+      distros.distroIdFromName('Alpine Linux v3.22') === 'alpine' &&
+        distros.distroIdFromName('alpine') === 'alpine' &&
+        distros.distroIdFromName('Ubuntu 24.04.4 LTS') === 'ubuntu-24.04' &&
+        distros.distroIdFromName('Debian GNU/Linux 12 (bookworm)') === 'debian-12',
+      [
+        distros.distroIdFromName('Alpine Linux v3.22'),
+        distros.distroIdFromName('Ubuntu 24.04.4 LTS'),
+        distros.distroIdFromName('Debian GNU/Linux 12 (bookworm)'),
+      ].join(' '),
+    )
+  }
+
+  // ── 0b2. A status with no guest must not read as Ubuntu ──────────────────
+  {
+    // The Android bridge historically stringified a JSON null distro as the
+    // literal "null"; mapping that to ubuntu-24.04 turned a failed Alpine
+    // install into an Ubuntu download on the next tap.
+    check(
+      'distroIdFromName never turns an empty status into Ubuntu',
+      distros.distroIdFromName(null) === distros.DEFAULT_DISTRO &&
+        distros.distroIdFromName(undefined) === distros.DEFAULT_DISTRO &&
+        distros.distroIdFromName('') === distros.DEFAULT_DISTRO &&
+        distros.distroIdFromName('null') === distros.DEFAULT_DISTRO &&
+        distros.distroIdFromName('undefined') === distros.DEFAULT_DISTRO &&
+        distros.distroIdFromName('Ubuntu 24.04.4 LTS') === 'ubuntu-24.04',
+      [
+        distros.distroIdFromName(null),
+        distros.distroIdFromName('null'),
+        distros.distroIdFromName('Ubuntu 24.04.4 LTS'),
+      ].join(' '),
+    )
+  }
+
+  // ── 0. Pin the apk catalogue mapping for the default selection ───────────
+  // The wizard's default selection must resolve to the Alpine spellings
+  // (build-base, py3-virtualenv, …), never the apt ones — Alpine is the
+  // default guest and has no apt. Pure-function pins, same spirit as
+  // test-install-watcher.ts pinning the watcher shell.
+  {
+    const defaults = packages.defaultsPackageIds()
+    const apk = packages.apkCommand(defaults) ?? ''
+    const apt = packages.aptCommand(defaults) ?? ''
+    check(
+      'defaultsPackageIds is non-empty',
+      defaults.length > 0,
+      JSON.stringify(defaults),
+    )
+    check(
+      'apkCommand(defaults) uses the Alpine spellings (build-base, py3-virtualenv, sqlite)',
+      apk.includes('build-base') && apk.includes('py3-virtualenv') && apk.includes('sqlite'),
+      apk,
+    )
+    check(
+      'apkCommand(defaults) never leaks apt-only spellings (build-essential, python3-venv)',
+      !/\bbuild-essential\b/.test(apk) && !/\bpython3-venv\b/.test(apk),
+      apk,
+    )
+    check(
+      'aptCommand(defaults) still uses the apt spellings (build-essential, python3-venv)',
+      apt.includes('build-essential') && apt.includes('python3-venv'),
+      apt,
+    )
+  }
 
   // ── 1. Already installed -> succeeds immediately without download ────────
   resetState({ bootstrapped: true, rootfsExists: true, tmpExists: true, opencodeInstalled: true })
@@ -362,6 +468,42 @@ async function main() {
         events[0]?.[0] === 'downloading' &&
         events.some(([s, pct]) => s === 'downloading' && pct === 99),
       `r=${JSON.stringify(r)} downloads=${state.downloadCalls} events=${JSON.stringify(events)}`,
+    )
+    check(
+      'Ubuntu guest (PRETTY_NAME) picks the glibc OpenCode build',
+      state.lastDownloadUrl === 'https://opencode.ai/update/api/latest/cli/opencode/opencode-linux-arm64.tar.gz',
+      state.lastDownloadUrl,
+    )
+    check(
+      'Ubuntu install does not install Alpine runtime packages',
+      !state.execCalls.some((c) => c.includes('libstdc++')),
+      state.execCalls.join(' | ').slice(0, 200),
+    )
+  }
+
+  // ── 2b. Alpine guest (PRETTY_NAME) -> musl build ─────────────────────────
+  resetState({
+    bootstrapped: true,
+    rootfsExists: true,
+    tmpExists: true,
+    opencodeInstalled: false,
+    distroName: 'Alpine Linux v3.22',
+  })
+  {
+    const r = await thinker.ensureOpencodeInstalled({})
+    check(
+      'Alpine guest (PRETTY_NAME) picks the musl OpenCode build and installs it',
+      r.ok &&
+        state.downloadCalls === 1 &&
+        state.opencodeInstalled &&
+        state.lastDownloadUrl ===
+          'https://opencode.ai/update/api/latest/cli/opencode/opencode-linux-arm64-musl.tar.gz',
+      `r=${JSON.stringify(r)} url=${state.lastDownloadUrl}`,
+    )
+    check(
+      'Alpine install adds libstdc++ before running the musl binary',
+      state.execCalls.some((c) => /apk .*add --no-cache libstdc\+\+/.test(c)),
+      state.execCalls.join(' | ').slice(0, 220),
     )
   }
 
@@ -400,6 +542,68 @@ async function main() {
         stages[0] === 'guest' &&
         stages.includes('downloading'),
       `r=${JSON.stringify(r)} stages=${JSON.stringify(stages)}`,
+    )
+  }
+
+  // ── 4b. Pre-Alpine native (OTA) -> default bootstrap falls back ──────────
+  // bootstrapDefaultDistro must retry with ubuntu-24.04 when the native
+  // rejects 'alpine' with "unsupported distro" — an OTA JS on an APK whose
+  // Rust bootstrap predates Alpine gets exactly that error.
+  resetState({ bootstrapped: false, rootfsExists: false, tmpExists: false, opencodeInstalled: false, rejectAlpineDistro: true })
+  {
+    const r = await thinker.ensureOpencodeInstalled({ autoInstallGuest: true })
+    check(
+      'unsupported-distro error for alpine falls back to a ubuntu-24.04 bootstrap',
+      r.ok &&
+        state.bootstrapCalls === 2 &&
+        JSON.stringify(state.bootstrapDistroCalls) === JSON.stringify(['alpine', 'ubuntu-24.04']) &&
+        state.bootstrapped &&
+        state.opencodeInstalled,
+      `r=${JSON.stringify(r)} bootstraps=${JSON.stringify(state.bootstrapDistroCalls)}`,
+    )
+  }
+
+  // ── 4c. bootstrapDefaultDistro never switches an installed guest ─────────
+  // Settings (and every other "make sure a guest exists" caller) uses this
+  // helper, whose status may still be loading when the user taps Install.
+  // Bootstrapping DEFAULT_DISTRO there would re-provision (delete) an
+  // existing Ubuntu/Debian guest, so the helper must pin the installed one.
+  resetState({ bootstrapped: true, rootfsExists: true, tmpExists: true, distroName: 'Ubuntu 24.04.4 LTS' })
+  {
+    const boot = await (await import('../src/lib/mochiRuntime')).bootstrapDefaultDistro()
+    check(
+      'bootstrapDefaultDistro re-bootstraps the installed guest instead of switching to Alpine',
+      JSON.stringify(state.bootstrapDistroCalls) === JSON.stringify(['ubuntu-24.04']) &&
+        boot?.ok === true &&
+        boot?.existing === true,
+      `bootstraps=${JSON.stringify(state.bootstrapDistroCalls)} boot=${JSON.stringify(boot)}`,
+    )
+  }
+
+  // Fresh install still takes the Alpine-first default with its OTA fallback.
+  resetState({ bootstrapped: false, rootfsExists: false, tmpExists: false })
+  {
+    const boot = await (await import('../src/lib/mochiRuntime')).bootstrapDefaultDistro()
+    check(
+      'bootstrapDefaultDistro with no guest still bootstraps the Alpine default',
+      JSON.stringify(state.bootstrapDistroCalls) === JSON.stringify(['alpine']) && boot?.ok === true,
+      `bootstraps=${JSON.stringify(state.bootstrapDistroCalls)} boot=${JSON.stringify(boot)}`,
+    )
+  }
+
+  // A tree on disk that cannot run (an interrupted reset left os-release but
+  // no bin/proot) must still be treated as an installed guest: falling through
+  // to the Alpine default would switch the user's distro, and the native side
+  // replaces a tree it cannot repair.
+  resetState({ bootstrapped: false, rootfsExists: true, tmpExists: false, distroName: 'Debian GNU/Linux 12 (bookworm)' })
+  {
+    const boot = await (await import('../src/lib/mochiRuntime')).bootstrapDefaultDistro()
+    check(
+      'bootstrapDefaultDistro pins a runnable-less guest tree to its own distro',
+      JSON.stringify(state.bootstrapDistroCalls) === JSON.stringify(['debian-12']) &&
+        boot?.ok === true &&
+        boot?.existing === true,
+      `bootstraps=${JSON.stringify(state.bootstrapDistroCalls)} boot=${JSON.stringify(boot)}`,
     )
   }
 

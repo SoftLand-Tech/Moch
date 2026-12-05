@@ -45,6 +45,7 @@ pub extern "system" fn Java_com_hermes_pocket_hermes_MochNative_nativeInit<'loca
     files_dir: JString<'local>,
     native_lib_dir: JString<'local>,
     runtime_asset_tar: JString<'local>,
+    guest_bundle_tar: JString<'local>,
     host_pid: jint,
 ) -> jstring {
     if JAVA_VM.get().is_none() {
@@ -64,6 +65,7 @@ pub extern "system" fn Java_com_hermes_pocket_hermes_MochNative_nativeInit<'loca
     let files = PathBuf::from(jstr_to_string(&mut env, files_dir));
     let native_lib = PathBuf::from(jstr_to_string(&mut env, native_lib_dir));
     let asset_tar = PathBuf::from(jstr_to_string(&mut env, runtime_asset_tar));
+    let guest_bundle = PathBuf::from(jstr_to_string(&mut env, guest_bundle_tar));
     let hermes_home = files.join(".hermes");
     let log_dir = hermes_home.join("logs");
     let _ = std::fs::create_dir_all(&log_dir);
@@ -92,6 +94,7 @@ pub extern "system" fn Java_com_hermes_pocket_hermes_MochNative_nativeInit<'loca
         scratch_dir,
         native_lib_dir: native_lib,
         runtime_asset_tar: asset_tar,
+        guest_bundle_tar: guest_bundle,
         host_pid: host_pid as u32,
         control_port,
         control_token,

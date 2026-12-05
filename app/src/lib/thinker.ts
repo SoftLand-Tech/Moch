@@ -15,7 +15,8 @@
 import { atom } from 'nanostores'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { log } from './log'
-import { linuxBootstrap, linuxExec, linuxStatus } from './mochiRuntime'
+import { distroIsAlpine } from './linuxDistro'
+import { bootstrapDefaultDistro, linuxExec, linuxStatus } from './mochiRuntime'
 
 export type Thinker = 'moch' | 'opencode'
 
@@ -121,7 +122,8 @@ export async function opencodeInstalled(): Promise<boolean> {
  * app's own filesystem — Chaquopy HOME and Expo Paths.document are the same
  * app-internal dir), then untarred in the guest. A freshly bootstrapped
  * rootfs has NO curl/wget, so the guest can never fetch it itself — and the
- * OpenCode choice must not depend on apt.
+ * OpenCode choice must not depend on apt/apk. The Alpine guest (musl) gets
+ * the -musl build; the glibc build dies at loader resolution there.
  */
 export async function installOpencode(onProgress?: (pct: number) => void): Promise<GuestRunResult> {
   const hermesDir = new Directory(Paths.document, '.hermes')
@@ -133,11 +135,14 @@ export async function installOpencode(onProgress?: (pct: number) => void): Promi
   if (!tmpDir.exists) {
     return { ok: false, code: 1, stdout: '', stderr: 'The Linux guest looks broken (/tmp is missing) — reinstall it under Settings → Runtime & agent.' }
   }
+  const st = await linuxStatus().catch(() => null)
+  const alpine = distroIsAlpine(st?.distro)
+  const variant = alpine ? 'opencode-linux-arm64-musl.tar.gz' : 'opencode-linux-arm64.tar.gz'
   const dest = new File(tmpDir, 'opencode-arm64.tgz')
   try {
     if (dest.exists) dest.delete()
     const task = File.createDownloadTask(
-      'https://opencode.ai/update/api/latest/cli/opencode/opencode-linux-arm64.tar.gz',
+      `https://opencode.ai/update/api/latest/cli/opencode/${variant}`,
       dest,
       {
         onProgress: (p) => {
@@ -151,17 +156,22 @@ export async function installOpencode(onProgress?: (pct: number) => void): Promi
     return { ok: false, code: 1, stdout: '', stderr: `Downloading OpenCode failed: ${e instanceof Error ? e.message : String(e)}` }
   }
   // Untar in the guest, then verify — the only shell the guest must run.
-  const r = await guestRun(
-    [
-      'set -e',
-      'mkdir -p /usr/local/bin',
-      'tar xzf /tmp/opencode-arm64.tgz -C /usr/local/bin opencode',
-      'chmod +x /usr/local/bin/opencode',
-      'rm -f /tmp/opencode-arm64.tgz',
-      'opencode --version',
-    ].join(' && '),
-    240_000,
+  const guestSteps = ['set -e', 'mkdir -p /usr/local/bin']
+  if (alpine) {
+    // The musl build's NEEDED list includes libstdc++.so.6 (verified against
+    // the published tarball), and a stock Alpine minirootfs ships neither
+    // g++ nor its runtime — install it before the binary's first exec
+    // (--version). --wait matches the other apk writers; a failure here
+    // still surfaces at the version probe below.
+    guestSteps.push('apk --wait 1800 add --no-cache libstdc++')
+  }
+  guestSteps.push(
+    'tar xzf /tmp/opencode-arm64.tgz -C /usr/local/bin opencode',
+    'chmod +x /usr/local/bin/opencode',
+    'rm -f /tmp/opencode-arm64.tgz',
+    'opencode --version',
   )
+  const r = await guestRun(guestSteps.join(' && '), 240_000)
   try { if (dest.exists) dest.delete() } catch {}
   return r
 }
@@ -200,7 +210,9 @@ async function runEnsureOpencodeInstalled(
       }
     }
     onStage('guest')
-    const boot = await linuxBootstrap('ubuntu-24.04')
+    // bootstrapDefaultDistro: an OTA JS on a pre-Alpine native gets
+    // "unsupported distro" for 'alpine' and falls back to ubuntu-24.04.
+    const boot = await bootstrapDefaultDistro()
     if (!boot || !boot.ok) {
       const stepDetail = boot?.steps && boot.steps !== '[]' ? boot.steps : ''
       return { ok: false, code: 1, stdout: '', stderr: stepDetail || 'Failed to install the Linux guest.' }

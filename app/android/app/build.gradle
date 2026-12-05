@@ -234,7 +234,14 @@ tasks.register("packageHermesGuestRuntime", Exec) {
     commandLine "bash", "scripts/package-hermes-runtime.sh"
 }
 
-preBuild.dependsOn("buildRustRuntime", "packageHermesGuestRuntime")
+// Pack the ready-to-run Alpine guest (proot + libs + Alpine 3.22.8 rootfs)
+// into assets — the "alpine" distro bootstraps offline from this bundle.
+tasks.register("packageAlpineGuest", Exec) {
+    workingDir = file("../../..")
+    commandLine "bash", "scripts/package-alpine-guest.sh"
+}
+
+preBuild.dependsOn("buildRustRuntime", "packageHermesGuestRuntime", "packageAlpineGuest")
 
 // Apply static values from `gradle.properties` to the `android.packagingOptions`
 // Accepts values in comma delimited lists, example:

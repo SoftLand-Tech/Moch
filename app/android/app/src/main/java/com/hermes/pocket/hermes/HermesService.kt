@@ -141,8 +141,21 @@ class HermesService : Service() {
       Thread {
         try {
           MochNative.ensureInitialized(applicationContext)
-          val report = MochNative.nativeLinuxBootstrap("ubuntu-24.04")
-          Log.i(TAG, "linux bootstrap: $report")
+          // Probe what is on the device. Bootstrapping a hardcoded distro id
+          // here used to be harmless (ubuntu-24.04 was the only default); now
+          // it stops and DELETES an installed guest and replaces it with a
+          // different distro, with no confirmation. Only bootstrap when there
+          // is no guest at all, and then the bundled default (installs
+          // offline) — never over an existing tree.
+          val status = MochNative.nativeLinuxStatus(false)
+          val hasGuest = org.json.JSONObject(status).optBoolean("bootstrapped", false) ||
+            org.json.JSONObject(status).optBoolean("guest_tree", false)
+          if (hasGuest) {
+            Log.i(TAG, "linux bootstrap: skipped, a guest is already installed")
+          } else {
+            val report = MochNative.nativeLinuxBootstrap("alpine")
+            Log.i(TAG, "linux bootstrap: $report")
+          }
           val result = MochNative.nativeLinuxExec("uname -a && head -2 /etc/os-release", 30)
           Log.i(TAG, "linux exec: $result")
         } catch (e: Exception) {

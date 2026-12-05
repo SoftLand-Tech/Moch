@@ -18,6 +18,8 @@ __pycache__/
 app/rust-runtime/target/
 app/android/app/src/main/jniLibs/arm64-v8a/libmoch_runtime.so
 app/android/app/src/main/assets/moch-hermes-runtime.tgz
+app/android/app/src/main/assets/moch-alpine-guest.tgz
+/.alpine-guest-cache/
 /.cargo-home/
 /.npm-cache/
 /.pin-cache/
