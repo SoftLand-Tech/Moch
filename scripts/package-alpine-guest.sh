@@ -28,7 +28,7 @@ set -euo pipefail
 # links nothing against them and modifies none of them):
 #   • proot 5.1.107.104 — GPL-2.0-or-later (STMicroelectronics / Termux).
 #     License: embedded/licenses/proot-COPYING.
-#     Source: https://github.com/termux/proot/tree/v5.1.107.96
+#     Source: https://github.com/termux/proot/tree/v5.1.107.104
 #   • libtalloc 2.5.0 — LGPL-3.0-or-later (Samba team).
 #     License: embedded/licenses/LGPL-3.0.txt.
 #     Source: https://www.samba.org/ftp/talloc/talloc-2.5.0.tar.gz
