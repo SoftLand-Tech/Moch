@@ -9,7 +9,6 @@ import * as Clipboard from 'expo-clipboard'
 import * as Haptics from 'expo-haptics'
 import { router } from 'expo-router'
 import { Icon } from '../../src/components/Icon'
-import { BrandLogo, type BrandId } from '../../src/components/BrandLogo'
 import { MochiMark } from '../../src/components/MochiMark'
 import { ScreenShell } from '../../src/components/ScreenShell'
 import { showAlert } from '../../src/components/AlertDialog'
@@ -35,7 +34,7 @@ import {
   Txt,
   ValueChip,
 } from '../../src/components/ui'
-import { C, useStyles, setTheme, THEME_OPTIONS, themeId, type ThemeId } from '../../src/lib/theme'
+import { C, useStyles, setTheme, THEME_OPTIONS, themeId } from '../../src/lib/theme'
 import { LOCALE_OPTIONS, localeAtom, setLocale, useDir, useT, tr } from '../../src/lib/strings'
 import {
   connConfig,
@@ -46,7 +45,6 @@ import {
 } from '../../src/lib/gateway'
 import { activeSession, messages } from '../../src/lib/chat'
 import { diagLog, logText } from '../../src/lib/log'
-import { liveModel, liveProvider, modelOptions } from '../../src/lib/modelState'
 import {
   notificationsEnabled,
   notificationPermission,
@@ -78,58 +76,9 @@ import {
 import { parseAbout, readAbout, saveAbout, type AboutFields } from '../../src/lib/aboutMe'
 import { checkForMochUpdate, otaSupported, reloadIntoUpdate } from '../../src/lib/updates'
 
-/** Appearance cards: human captions owned by i18n, not by theme.ts. */
-const THEME_CAPTION_KEY: Record<ThemeId, string> = {
-  mocheme: 'settings.theme.mocheme.caption',
-  relay: 'settings.theme.relay.caption',
-}
-
 /** Where the footer links go — the app's own site and the project's issues. */
 const SETUP_GUIDE_URL = 'https://moch.softland.tech/setup.html'
 const ISSUES_URL = 'https://github.com/SoftLand-Tech/Moch/issues'
-
-/** Provider slug → the committed maker logo (mirrors the Models screen map). */
-const PROVIDER_BRANDS: Record<string, BrandId> = {
-  anthropic: 'anthropic',
-  openai: 'openai',
-  google: 'googlegemini',
-  gemini: 'googlegemini',
-  googlegemini: 'googlegemini',
-  deepseek: 'deepseek',
-  mistral: 'mistralai',
-  mistralai: 'mistralai',
-  meta: 'meta',
-  llama: 'meta',
-  qwen: 'qwen',
-  alibaba: 'qwen',
-  dashscope: 'qwen',
-  kimi: 'kimi',
-  moonshot: 'kimi',
-  zai: 'glm',
-  zhipu: 'glm',
-  glm: 'glm',
-  ollama: 'ollama',
-  openrouter: 'openrouter',
-  opencode: 'opencode',
-  nvidia: 'nvidia',
-  context7: 'context7',
-  local: 'ollama',
-}
-
-function brandForProvider(provider: string): BrandId {
-  const key = provider.trim().toLowerCase()
-  const direct = PROVIDER_BRANDS[key]
-  if (direct) return direct
-  if (key.includes('anthropic') || key.includes('claude')) return 'anthropic'
-  if (key.includes('gemini') || key.includes('google')) return 'googlegemini'
-  if (key.includes('deepseek')) return 'deepseek'
-  if (key.includes('mistral')) return 'mistralai'
-  if (key.includes('qwen')) return 'qwen'
-  if (key.includes('kimi') || key.includes('moonshot')) return 'kimi'
-  if (key.includes('glm') || key.includes('zai') || key.includes('zhipu')) return 'glm'
-  if (key.includes('openai')) return 'openai'
-  return 'openrouter'
-}
 
 export default function Settings() {
   const s = useStyles(makeS)
@@ -302,9 +251,6 @@ function SettingsInner() {
   const thinker = useStore(thinkerAtom)
   const ocOneShot = useStore(ocOneShotAtom)
   const activeTheme = useStore(themeId)
-  const model = useStore(liveModel)
-  const provider = useStore(liveProvider)
-  const options = useStore(modelOptions)
   const [aboutBusy, setAboutBusy] = React.useState(false)
   const [langOpen, setLangOpen] = React.useState(false)
   const [thinkerOpen, setThinkerOpen] = React.useState(false)
@@ -342,31 +288,15 @@ function SettingsInner() {
     ? t('settings.runtime.running')
     : runtime.gw ? t('settings.runtime.starting') : t('settings.runtime.unavailable')
   const runtimeKind = runtime.gw?.ready ? 'green' as const : runtime.gw ? 'amber' as const : 'gray' as const
-  const embeddedSub = runtime.gw?.port
-    ? `Mochi ${runtime.gw.hermesVersion ?? '—'} · 127.0.0.1:${runtime.gw.port}`
-    : t('settings.runtime.embedded.sub')
   const linuxValue = linux.installed
     ? `${linux.st?.distro ?? 'guest'} · ${linux.st?.sizeMb ?? 0} MB`
     : linux.st?.sizeMb ? t('settings.linux.settingUp') : t('settings.linux.notInstalled')
-  const linuxColor = linux.installed ? C.greenSoft : C.textFaint
-  const linuxSub = linux.installed ? t('settings.linux.subInstalled') : t('settings.linux.subNone')
 
   // ── Thinker / models rows ───────────────────────────────────────────────
   const thinkerValue =
     thinker === 'moch' ? t('settings.thinker.moch')
     : ocOneShot ? t('settings.thinker.oneshot')
     : t('settings.thinker.server')
-  const thinkerSub =
-    thinker === 'moch' ? t('settings.thinker.moch.sub')
-    : ocOneShot ? t('settings.thinker.oneshot.sub')
-    : t('settings.thinker.server.sub')
-  const providerLabel = provider
-    ? (options?.providers.find((p) => p.slug === provider)?.name ?? provider)
-    : ''
-  const modelsSub = model
-    ? [model, providerLabel].filter(Boolean).join(' · ')
-    : t('settings.agent.models.sub')
-  const maker = brandForProvider(provider)
 
   // ── Language picker ─────────────────────────────────────────────────────
   const currentNative = LOCALE_OPTIONS.find((l) => l.id === locale)?.native ?? locale
@@ -696,15 +626,13 @@ function SettingsInner() {
                   <View style={[s.themeSwatch, { backgroundColor: opt.swatches[1] }]} />
                   <Txt size={12} weight="700">{opt.name}</Txt>
                 </View>
-                <Txt size={10} color={C.textDim} numberOfLines={2} style={s.themeCaption}>
-                  {t(THEME_CAPTION_KEY[opt.id])}
-                </Txt>
               </Card>
             )
           })}
         </View>
         <ListGroup>
           <Row
+            style={s.rowTall}
             lead={<IconTile name="languages" size="md" />}
             title={t('settings.language.label')}
             end={<ValueChip icon="globe">{currentNative}</ValueChip>}
@@ -718,9 +646,9 @@ function SettingsInner() {
         <SectionLabel icon="cpu">{t('settings.section.agent')}</SectionLabel>
         <ListGroup>
           <Row
-            lead={<BrandLogo id="opencode" size={20} />}
+            style={s.rowTall}
+            lead={<IconTile name="bot" size="md" />}
             title={t('settings.row.thinker')}
-            subtitle={thinkerSub}
             end={<DataChip>{thinkerValue}</DataChip>}
             chevron
             onPress={openThinkerSheet}
@@ -728,52 +656,52 @@ function SettingsInner() {
           />
           {thinker === 'opencode' && ocOneShot ? (
             <Row
+              style={s.rowTall}
               lead={<IconTile name="refresh-cw" size="md" />}
               title={t('settings.thinker.retryServer')}
-              subtitle={t('settings.thinker.retryServer.sub')}
               end={retryingServer ? <Spinner size="small" color={C.accent} /> : undefined}
               chevron={!retryingServer}
               onPress={retryingServer || thinkerBusy || linux.busy ? undefined : retryServerMode}
             />
           ) : null}
           <Row
-            lead={<BrandLogo id={maker} size={20} />}
+            style={s.rowTall}
+            lead={<IconTile name="sparkles" size="md" />}
             title={t('settings.row.models')}
-            subtitle={modelsSub}
             chevron
             onPress={() => router.push('/(tabs)/agent')}
           />
           <Row
+            style={s.rowTall}
             lead={<IconTile name="key" size="md" />}
             title={t('settings.thinker.providers')}
-            subtitle={t('settings.thinker.providers.sub')}
             chevron
             onPress={() => router.push('/onboarding/providers')}
           />
           <Row
-            lead={<IconTile name="sparkles" size="md" />}
+            style={s.rowTall}
+            lead={<IconTile name="terminal" size="md" />}
             title={t('settings.agent.skills')}
-            subtitle={t('settings.agent.skills.sub')}
             chevron
             onPress={() => router.push('/(tabs)/skills')}
           />
           <Row
+            style={s.rowTall}
             lead={<IconTile name="plug" size="md" />}
             title={t('settings.row.connectors')}
-            subtitle={t('settings.row.connectors.sub')}
             chevron
             onPress={() => router.push('/(tabs)/connectors')}
           />
           <Row
-            lead={<BrandLogo id="ubuntu" size={20} />}
+            style={s.rowTall}
+            lead={<IconTile name="hard-drive" size="md" />}
             title={t('settings.row.linux')}
-            subtitle={linuxSub}
             end={<DataChip>{linuxValue}</DataChip>}
           />
           <Row
+            style={s.rowTall}
             lead={<IconTile name="download" size="md" />}
             title={linux.installed ? t('settings.linux.reinstall') : t('settings.linux.install')}
-            subtitle={t('settings.linux.install.sub')}
             end={linux.busy ? <Spinner size="small" color={C.accent} /> : undefined}
             onPress={
               linux.busy || thinkerBusy || retryingServer
@@ -791,28 +719,28 @@ function SettingsInner() {
           />
           {linux.installed ? (
             <Row
+              style={s.rowTall}
               lead={<IconTile name="trash-2" size="md" />}
               title={t('settings.linux.reset')}
-              subtitle={t('settings.linux.reset.sub')}
               onPress={linux.busy || thinkerBusy || retryingServer ? undefined : confirmLinuxReset}
             />
           ) : null}
           <Row
+            style={s.rowTall}
             lead={<IconTile name="cpu" size="md" />}
             title={t('settings.runtime.embedded')}
-            subtitle={embeddedSub}
             end={<Tag kind={runtimeKind}>{runtimeValue}</Tag>}
           />
           <Row
+            style={s.rowTall}
             lead={<IconTile name="refresh-cw" size="md" />}
             title={t('settings.runtime.restart')}
-            subtitle={t('settings.runtime.restart.sub')}
             onPress={() => { void restartEmbeddedRuntime().catch(() => {}) }}
           />
           <Row
+            style={s.rowTall}
             lead={<IconTile name="power" size="md" />}
             title={t('settings.runtime.stop')}
-            subtitle={t('settings.runtime.stop.sub')}
             onPress={() => { void stopEmbeddedRuntime().then(() => { /* process exits shortly */ }).catch(() => {}) }}
           />
         </ListGroup>
@@ -821,30 +749,30 @@ function SettingsInner() {
         <SectionLabel icon="users">{t('settings.section.automation')}</SectionLabel>
         <ListGroup>
           <Row
+            style={s.rowTall}
             lead={<IconTile name="bot" size="md" />}
             title={t('fleet.title')}
-            subtitle={t('settings.row.fleet.sub')}
             external
             onPress={() => router.push('/(tabs)/fleet')}
           />
           <Row
+            style={s.rowTall}
             lead={<IconTile name="users" size="md" />}
             title={t('crew.title')}
-            subtitle={t('settings.row.crew.sub')}
             external
             onPress={() => router.push('/(tabs)/crew')}
           />
           <Row
+            style={s.rowTall}
             lead={<IconTile name="timer" size="md" />}
             title={t('automations.title')}
-            subtitle={t('settings.row.automations.sub')}
             external
             onPress={() => router.push('/(tabs)/automations')}
           />
           <Row
+            style={s.rowTall}
             lead={<IconTile name="bell" size="md" />}
             title={t('settings.notifications.title')}
-            subtitle={t('settings.notifications.sub')}
             end={
               <Toggle
                 value={notifOn}
@@ -857,6 +785,7 @@ function SettingsInner() {
               updates right after ensureNotificationPermission() resolves. */}
           {notifPerm !== 'granted' ? (
             <Row
+              style={s.rowTall}
               lead={<IconTile name="bell" size="md" />}
               title={t('settings.notifications.enable')}
               chevron
@@ -869,27 +798,27 @@ function SettingsInner() {
         <SectionLabel icon="user">{t('settings.section.memory')}</SectionLabel>
         <ListGroup>
           <Row
+            style={s.rowTall}
             lead={<IconTile name="user" size="md" />}
             title={t('settings.memory.about')}
-            subtitle={t('settings.memory.about.sub')}
             external
             onPress={openAbout}
           />
           <Row
+            style={s.rowTall}
             lead={<IconTile name="shield-check" size="md" />}
             title={t('settings.phone.local')}
-            subtitle={t('settings.phone.local.sub')}
             end={<Tag kind="green">{t('settings.row.onDevice')}</Tag>}
           />
           <Row
+            style={s.rowTall}
             lead={<IconTile name="circle-check" size="md" />}
             title={t('settings.phone.approvals')}
-            subtitle={t('settings.phone.approvals.sub')}
           />
           <Row
+            style={s.rowTall}
             lead={<IconTile name="battery-medium" size="md" />}
             title={t('settings.row.battery')}
-            subtitle={t('settings.runtime.battery.sub')}
             end={runtime.battery === 'already' ? <Tag kind="green">{t('settings.runtime.battery.exempted')}</Tag> : undefined}
             onPress={runtime.battery === 'already' ? undefined : runtime.requestExemption}
           />
@@ -900,6 +829,7 @@ function SettingsInner() {
         <ListGroup>
           {otaSupported() ? (
             <Row
+              style={s.rowTall}
               lead={<IconTile name="download" size="md" />}
               title={updateLabel}
               end={
@@ -917,17 +847,20 @@ function SettingsInner() {
             />
           ) : null}
           <Row
+            style={s.rowTall}
             lead={<IconTile name="copy" size="md" />}
             title={t('settings.about.copyDiagnostics')}
             onPress={() => { void copyDiagnostics() }}
           />
           <Row
+            style={s.rowTall}
             lead={<IconTile name="file-text" size="md" />}
             title={t('settings.about.export')}
             external
             onPress={() => { void exportTranscript() }}
           />
           <Row
+            style={s.rowTall}
             lead={<IconTile name="info" size="md" />}
             title={t('settings.row.version')}
             end={<Txt size={11} mono color={C.textFaint}>{`${appVersion()} · ${appBuild()}`}</Txt>}
@@ -1171,6 +1104,9 @@ const makeS = () => StyleSheet.create({
   content: { paddingBottom: 32 },
   pressed: { opacity: 0.7 },
   rowDisabled: { opacity: 0.6 },
+  // Rows here are icon + label only (no subtitles), so they run taller than
+  // the kit's 42dp default and carry more inner room.
+  rowTall: { minHeight: 54, paddingVertical: 12, paddingHorizontal: 12, gap: 12 },
 
   // Connection card
   hero: { padding: 12, marginBottom: 4 },
@@ -1188,9 +1124,8 @@ const makeS = () => StyleSheet.create({
   themeRow: { gap: 8, marginBottom: 10 },
   themeCard: { flex: 1, marginBottom: 0, padding: 10 },
   themeCardOn: { borderColor: C.accent },
-  themeHead: { alignItems: 'center', gap: 6, marginBottom: 4 },
+  themeHead: { alignItems: 'center', gap: 6 },
   themeSwatch: { width: 12, height: 12, borderRadius: 6 },
-  themeCaption: { lineHeight: 14 },
 
   aboutCounts: { marginTop: 8, marginHorizontal: 6 },
 

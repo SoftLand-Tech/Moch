@@ -662,6 +662,8 @@ type RowProps = {
   onLongPress?: () => void
   accessibilityLabel?: string
   testID?: string
+  /** Appended last, so it overrides the default metrics (height, padding, gap). */
+  style?: StyleProp<ViewStyle>
 }
 
 /** Grouped list row — 42 min height, 10 gap, one-line subtitle. */
@@ -678,6 +680,7 @@ export function Row({
   onLongPress,
   accessibilityLabel,
   testID,
+  style,
 }: RowProps) {
   const s = useStyles(makeS)
   const dir = useDir()
@@ -706,7 +709,7 @@ export function Row({
       {external ? <Icon name="external-link" size={18} color={C.textDim} /> : null}
     </>
   )
-  const rowStyle = [s.row, { flexDirection: dir.row }, selected && s.rowOn]
+  const rowStyle = [s.row, { flexDirection: dir.row }, selected && s.rowOn, style]
   if (onPress || onLongPress) {
     return (
       <PressableSurface
@@ -1204,7 +1207,11 @@ export function SheetHeader({
   )
 }
 
-/** Horizontally scrolling tab strip, 30-high tabs. */
+/**
+ * Horizontally scrolling tab strip, 32-high tabs. Each tab is a ROW (icon
+ * beside label, both vertically centred, RTL-aware) — never a column: a
+ * stacked icon + label cannot fit the fixed height and spills past the border.
+ */
 export function SheetTabs<K extends string>({
   tabs,
   value,
@@ -1231,7 +1238,7 @@ export function SheetTabs<K extends string>({
               onPress={() => onChange(t.key)}
               accessibilityState={{ selected: active }}
               accessibilityLabel={t.accessibilityLabel}
-              style={[s.tab, active && s.tabOn]}
+              style={[s.tab, { flexDirection: dir.row }, active && s.tabOn]}
             >
               {t.icon ? <Icon name={t.icon} size={15} color={active ? C.accentText : C.accent} /> : null}
               <Txt size={12} weight="500" color={active ? C.accentText : C.text}>{t.label}</Txt>
@@ -1747,9 +1754,10 @@ const makeS = () =>
     tabs: { gap: 6, paddingTop: 10, paddingBottom: 8 },
     tab: {
       alignItems: 'center',
+      justifyContent: 'center',
       gap: 6,
-      height: 30,
-      paddingHorizontal: 10,
+      height: 32,
+      paddingHorizontal: 12,
       borderWidth: 1,
       borderColor: C.border,
       borderRadius: 8,

@@ -242,7 +242,7 @@ the app already has (`useReduceMotion`).
 - **Boot** (`app/app/index.tsx`): a returning user lands on `/(tabs)/projects`. First run still goes
   to `/onboarding/environment`. Notification deep links still open the chat directly.
 - **Sidebar** is a workspace panel (showcase `#sidebar/main`): header (logo, "Workspace", collapse),
-  project card (current project, terminal button, Chats and Settings buttons, a "chat as" chip that
+  project card (current project only — a "chat as" chip that
   opens the existing bot picker so the Sessions | Bots identity switch keeps working), Chats (count,
   round plus, rows with status and rename / archive actions, long-press menu preserved), a
   collapsible Tools list (Projects, Inbox, Fleet, Crew, Automations) with a Terminal pill, and a
@@ -252,6 +252,8 @@ the app already has (`useReduceMotion`).
   phone (About me, Local agent only, Agent approvals, Battery exemption) · About (updates,
   diagnostics, export, version) · footer card with Setup guide and Report an issue.
   Everything configurable lives here. Each row opens the screen or dialog it already uses.
+  Rows are **icon tile + label only** — no subtitles, no brand logos on this screen (Lucide icons
+  only) — and run taller than the kit default (54 min height) for breathing room.
 - **Composer**: placeholder on top, then add, the model chip (opens the existing model picker) and
   send. While the agent works send becomes stop. Attach and voice stay reachable from the add menu.
 - **Actions**: a primary action sits directly under short content as its last element, and sticks to
