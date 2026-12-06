@@ -21,7 +21,6 @@ import { MochiMark } from './MochiMark'
 import {
   Card,
   Field,
-  GhostBtn,
   HeaderButton,
   IconBtn,
   IconTile,
@@ -319,7 +318,8 @@ export function settleTo(anim: Animated.Value, toValue: 0 | 1, duration: number)
  * kit:
  *
  *   header (bare MochiMark + "Workspace" + collapse)
- *   project card (current project + a terminal button + Chats / Settings)
+ *   project card (current project only — no duplicate Chats / Settings /
+ *     Terminal buttons)
  *   "chat as" row (opens the bots roster — the Sessions | Bots switch)
  *   Chats (count + round plus, search, rows with the long-press menu) —
  *     or the Bots roster in the Bots identity
@@ -543,8 +543,8 @@ export function Sidebar({
     return def?.title ?? DEFAULT_BOT_LABEL
   }, [activeBot, profiles])
 
-  // Tools = the drawer's destinations minus Chats (the project card's button)
-  // and Terminal (the section header's pill).
+  // Tools = the drawer's destinations minus Chats (its own section above) and
+  // Terminal (the section header's pill).
   const toolsNav = useMemo(
     () => shownNav.filter((n) => n.key !== 'chat' && n.key !== 'terminal'),
     [shownNav],
@@ -1020,9 +1020,10 @@ export function Sidebar({
     setPickerOpen(false)
   }
 
-  // The current-project card (showcase .dcard): tile + name, a round terminal
-  // button, then the Chats / Settings buttons. The tile+name is pressable to
-  // reveal the inline project switcher (select / new / per-project actions).
+  // The current-project card (showcase .dcard): tile + name only. The tile+name
+  // is pressable to reveal the inline project switcher (select / new /
+  // per-project actions). Chats live in their own section below, Settings in
+  // the bottom bar and Terminal in the Tools header — no duplicates here.
   const projectCard = (
     <Card style={s.projCard}>
       <View style={[s.projRow, { flexDirection: dir.row }]}>
@@ -1039,12 +1040,6 @@ export function Sidebar({
           </Txt>
           <Icon name={pickerOpen ? 'chevron-up' : 'chevron-down'} size={14} color={C.textFaint} />
         </Pressable>
-        <RoundBtn
-          icon="square-terminal"
-          size={28}
-          onPress={() => go('terminal')}
-          accessibilityLabel={tr('sidebar.terminal')}
-        />
       </View>
 
       {pickerOpen ? (
@@ -1075,25 +1070,6 @@ export function Sidebar({
           />
         </View>
       ) : null}
-
-      <View style={[s.projBtns, { flexDirection: dir.row }]}>
-        <GhostBtn
-          style={s.projBtn}
-          onPress={() => go('chat')}
-          accessibilityLabel={tr('sidebar.chatsSection')}
-        >
-          <Icon name="message-square" size={15} color={C.text} />
-          <Txt size={12.5} weight="500">{tr('sidebar.chatsSection')}</Txt>
-        </GhostBtn>
-        <GhostBtn
-          style={s.projBtn}
-          onPress={() => go('settings')}
-          accessibilityLabel={tr('sidebar.settings')}
-        >
-          <Icon name="sliders-horizontal" size={15} color={C.text} />
-          <Txt size={12.5} weight="500">{tr('sidebar.settings')}</Txt>
-        </GhostBtn>
-      </View>
     </Card>
   )
 
@@ -1801,8 +1777,6 @@ const makeS = () => StyleSheet.create({
   projRow: { alignItems: 'center', gap: 10 },
   projNameHit: { alignItems: 'center', gap: 10, flex: 1, minWidth: 0, borderRadius: 8 },
   projNamePressed: { opacity: 0.7 },
-  projBtns: { gap: 8, marginTop: 10 },
-  projBtn: { flex: 1 },
   // Inline project switcher under the card header.
   picker: {
     marginTop: 8,
