@@ -138,21 +138,21 @@
           <section class="setup-step" id="environment" aria-labelledby="environment-title">
             <header class="step-heading">
               <span class="step-num mono">02</span>
-              <div><h2 id="environment-title">Choose the environment</h2><p>A Linux guest is a little Ubuntu computer inside Moch. It is optional for Hermes and required for OpenCode.</p></div>
+              <div><h2 id="environment-title">Choose the environment</h2><p>A Linux guest is a little computer inside Moch. Alpine 3.22 is the default — it ships inside the APK and installs offline. Both thinkers run inside the guest.</p></div>
             </header>
             <div class="option-grid">
               <article class="option">
-                <span class="option-label mono">Hermes route</span>
-                <h3>Skip Linux</h3>
-                <p>Choose <strong>Skip</strong> when you only need Hermes. The embedded Hermes runtime does not need the Ubuntu guest. Terminal and Linux tools will not be available without it.</p>
+                <span class="option-label mono">Default · offline</span>
+                <h3>Alpine 3.22</h3>
+                <p>Keep the default guest selection. Alpine's whole tree ships in the APK and installs with no downloads. OpenCode runs inside this guest, alongside terminal tabs and project working directories.</p>
               </article>
               <article class="option">
-                <span class="option-label mono">OpenCode + Linux tools</span>
-                <h3>Install Ubuntu 24.04</h3>
-                <p>Keep the default guest selection and let Moch download and prepare it. OpenCode runs inside this guest, alongside terminal tabs and project working directories.</p>
+                <span class="option-label mono">Optional · download</span>
+                <h3>Ubuntu 24.04 or Debian 12</h3>
+                <p>Prefer apt? Pick Ubuntu 24.04 or Debian 12 and let Moch download and prepare it. OpenCode runs inside whichever guest is installed.</p>
               </article>
             </div>
-            <p class="note"><strong>This step uses the internet.</strong> Linux, OpenCode and package downloads are part of the setup. A local model later can run on-device, but Moch does not bundle local model weights.</p>
+            <p class="note"><strong>The default guest installs offline.</strong> Alpine ships in the APK, so the guest itself needs no network. Moch (Hermes) then downloads its Python environment into that guest on first start — optional Ubuntu/Debian guests, OpenCode and package downloads also use the internet. A local model later can run on-device, but Moch does not bundle local model weights.</p>
           </section>
 
           <section class="setup-step" id="thinker" aria-labelledby="thinker-title">
@@ -162,7 +162,7 @@
             </header>
             <div class="option-grid">
               <article class="option">
-                <span class="option-label mono">Default · no Linux required</span>
+                <span class="option-label mono">Default</span>
                 <h3>Moch (Hermes)</h3>
                 <p>Runs embedded. Choose it for the full Moch feature surface: Chat, Projects, Fleet, Crew, Automations, Skills, Connectors, Terminal, Browser and Inbox.</p>
               </article>

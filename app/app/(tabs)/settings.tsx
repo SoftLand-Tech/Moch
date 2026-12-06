@@ -62,8 +62,10 @@ import {
   linuxStatus,
   linuxReset,
   linuxBootstrap,
+  bootstrapDefaultDistro,
   type LinuxGuestStatus,
 } from '../../src/lib/mochiRuntime'
+import { distroIdFromName } from '../../src/lib/linuxDistro'
 import {
   thinkerAtom,
   ocOneShotAtom,
@@ -167,14 +169,40 @@ function useLinuxGuest() {
     if (busy) return
     setBusy(true)
     try {
-      const r = await linuxBootstrap('ubuntu-24.04')
+      // "Reinstall" must keep the guest the user already has: map the status
+      // distro (a PRETTY_NAME, not an id) back to its DistroId and pin the
+      // bootstrap to it. DEFAULT_DISTRO is only for a fresh install — passing
+      // it for an existing guest would let a DEFAULT_DISTRO change silently
+      // wipe that guest — and the fresh install goes through
+      // bootstrapDefaultDistro so an OTA JS on a pre-Alpine native (which
+      // rejects 'alpine' with "unsupported distro") falls back to ubuntu.
+      //
+      // `st` is null until the first poll lands, and "Install" is tappable in
+      // that window — so re-read the real status. The poll is also up to 60 s
+      // stale, so a Reset in that window leaves st saying "installed" for a
+      // directory that is already gone. Never fall back to the cached value:
+      // if this read fails, the outer catch reports it instead of guessing at
+      // a distro and re-provisioning (deleting) a guest.
+      // bootstrapDefaultDistro also pins to an installed guest, so this is
+      // belt-and-braces.
+      const fresh = await linuxStatus()
+      if (fresh) setSt(fresh)
+      const known = fresh
+      const r = await (known?.bootstrapped
+        ? linuxBootstrap(distroIdFromName(known.distro))
+        : bootstrapDefaultDistro())
       if (!r || r.ok === false) {
         showAlert(
-          tr('linux.install.failed', { why: r?.steps || tr('settings.linux.noResult') }),
+          tr('linux.install.failed', { why: r?.error || r?.steps || tr('settings.linux.noResult') }),
           undefined,
           [{ text: tr('chrome.alert.ok') }],
         )
         return
+      }
+      await refresh()
+      // An old native rejects Alpine and installs Ubuntu instead; say so.
+      if ((r as { fallback?: boolean }).fallback) {
+        showAlert(tr('setup.env.fallback.ubuntu'), undefined, [{ text: tr('chrome.alert.ok') }])
       }
     } catch (e) {
       showAlert(
@@ -199,6 +227,9 @@ function useLinuxGuest() {
         )
         return
       }
+      // The poll is 60 s: without this the row keeps claiming the guest is
+      // installed and the next Install would target the distro it just lost.
+      await refresh()
     } catch (e) {
       showAlert(
         tr('linux.reset.failed', { why: e instanceof Error ? e.message : String(e) }),
@@ -388,9 +419,22 @@ function SettingsInner() {
   }
 
   const confirmLinuxReinstall = () => {
-    showAlert(t('settings.linux.reinstall.title'), t('settings.linux.reinstall.body'), [
+    // A stale stamp (a bundle bump) or a different distro makes bootstrap
+    // rebuild the tree: every package and the venv inside is lost. Say that
+    // instead of promising the contents are kept. reinstall_replaces comes
+    // from the same rootfs_action bootstrap() runs, so it is accurate for an
+    // incomplete tree too (proot missing + live rootfs = repaired in place).
+    const replaces = !!linux.st?.reinstallReplaces
+    const body = replaces
+      ? t('settings.linux.reinstall.replaceBody')
+      : t('settings.linux.reinstall.body')
+    showAlert(t('settings.linux.reinstall.title'), body, [
       { text: t('common.cancel'), style: 'cancel' },
-      { text: t('settings.linux.reinstall.confirm'), onPress: () => { void linux.runInstall() } },
+      {
+        text: t('settings.linux.reinstall.confirm'),
+        style: replaces ? 'destructive' : 'default',
+        onPress: () => { void linux.runInstall() },
+      },
     ])
   }
 
@@ -734,7 +778,15 @@ function SettingsInner() {
             onPress={
               linux.busy || thinkerBusy || retryingServer
                 ? undefined
-                : () => { if (linux.installed) confirmLinuxReinstall(); else void linux.runInstall() }
+                : () => {
+                    // Any tree on disk gets a confirmation — but which one comes
+                    // from reinstall_replaces, which native computes with the same
+                    // rootfs_action bootstrap() uses. An interrupted reset that
+                    // only lost bin/proot is repaired in place (packages kept, no
+                    // replacement), so forcing the destructive copy would be a lie.
+                    if (linux.installed || linux.st?.guestTree) confirmLinuxReinstall()
+                    else void linux.runInstall()
+                  }
             }
           />
           {linux.installed ? (

@@ -15,7 +15,7 @@
 # License (GPLv2): proot is STMicroelectronics' GPLv2 work; Moch
 # redistributes this unmodified, separately-built binary. License text:
 # embedded/licenses/proot-COPYING. Corresponding source offer:
-# https://github.com/termux/proot @ v5.1.107.96 (the tag this .deb was
+# https://github.com/termux/proot @ v5.1.107.104 (the tag this .deb was
 # built from). Aggregation only — Moch links nothing against proot.
 #
 # Output: app/android/app/src/main/jniLibs/arm64-v8a/libproot-loader.so

@@ -1,4 +1,4 @@
-use crate::linux_env::build_guest_launch;
+use crate::linux_env::{build_guest_launch, guest_shell_path};
 use crate::state::get_config;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::json;
@@ -344,7 +344,18 @@ pub fn start_session_internal(
     }
     let mut extra = HashMap::new();
     extra.insert("TERM".to_string(), "xterm-256color".to_string());
-    let (argv, env) = match build_guest_launch(&cfg, &["/bin/bash", "-i"], cwd, Some(&extra)) {
+    // Legacy sessions host the typed OpenCode launch (_type_hidden_launch).
+    // ash has no HISTCONTROL, so the hidden "export OPENCODE_PASSWORD=…" line
+    // would land in /root/.ash_history there; both ash and bash honour
+    // $HISTFILE, so point the legacy shell's history at /dev/null. User tabs
+    // are public sessions — their history is untouched.
+    if allow_legacy {
+        extra.insert("HISTFILE".to_string(), "/dev/null".to_string());
+    }
+    // The guest's own shell: /bin/bash on Ubuntu/Debian, /bin/sh (busybox ash)
+    // on Alpine — never hardcode either (an Alpine terminal died at execve).
+    let shell = guest_shell_path(&cfg.linux_dir.join("rootfs"));
+    let (argv, env) = match build_guest_launch(&cfg, &[shell, "-i"], cwd, Some(&extra)) {
         Ok(v) => v,
         Err(e) => return json!({ "ok": false, "error": e }),
     };
@@ -553,7 +564,8 @@ pub fn probe() -> serde_json::Value {
     }
     let mut extra = HashMap::new();
     extra.insert("TERM".to_string(), "xterm-256color".to_string());
-    let (argv, env) = match build_guest_launch(&cfg, &["/bin/bash", "-i"], None, Some(&extra)) {
+    let shell = guest_shell_path(&cfg.linux_dir.join("rootfs"));
+    let (argv, env) = match build_guest_launch(&cfg, &[shell, "-i"], None, Some(&extra)) {
         Ok(v) => v,
         Err(e) => return json!({ "pty": true, "guest": true, "shell": false, "error": e }),
     };
