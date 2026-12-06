@@ -11,7 +11,7 @@ import {
 } from 'react-native'
 import type { GestureResponderEvent, PanResponderGestureState } from 'react-native'
 import { Icon } from './Icon'
-import { HeaderButton } from './ui'
+import { HeaderButton, SubBar, TopBar, Txt } from './ui'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useStore } from '@nanostores/react'
@@ -28,7 +28,7 @@ import {
   type NavItem,
   type RecentChat,
 } from './Sidebar'
-import { C, S, useStyles, useShape } from '../lib/theme'
+import { C, useStyles } from '../lib/theme'
 import { runningAutomationCount, refreshRunningAutomations } from '../lib/automationsState'
 import { attentionById, rowStatus } from '../lib/attention'
 import { isConnected as isConnectedAtom, connectionState, retryNow, rpc } from '../lib/gateway'
@@ -71,27 +71,52 @@ import { openBotChat } from '../lib/botChat'
 import { fleetProfiles, refreshFleet } from '../lib/fleet'
 import { showAlert } from './AlertDialog'
 
+export type ScreenShellMode = 'bar' | 'top' | 'flat'
+
 /**
- * ChatGPT-style shell: a compact top bar with a hamburger, the screen title,
- * and a status affordance on the right, plus the slide-in sidebar.
+ * The screen shell: the kit chrome for every screen, plus the slide-in
+ * sidebar and the swipe-anywhere gesture that opens it.
  *
- * Replaces the bottom tab bar entirely — navigation now happens through the
- * drawer, so the conversation gets the full height of the screen.
+ * Three chrome modes (`mode`, SPEC-NEXT §5):
+ *   - `bar` (default): the kit `SubBar` — back arrow (when the router can go
+ *     back or `onBack` is supplied), centred title, and the caller's right
+ *     cluster. Inbox, Fleet, Crew, Automations, Models, Skills, Connectors,
+ *     Settings and Bot detail.
+ *   - `top`: the kit `TopBar` — logo, wordmark and the caller's right
+ *     cluster, no title. The Projects home.
+ *   - `flat`: no bar; the child draws its own floating controls. Chat,
+ *     Terminal and Browser.
+ *
+ * The sidebar, its edge swipe, the connection dot, the search entry point and
+ * every drawer affordance are unchanged across modes; only the bar differs.
  */
+/**
+ * The shell's drawer opener, for screens that render their own floating
+ * controls instead of the header's menu button (`mode="flat"`).
+ * Returns null outside a shell.
+ */
+export const ScreenShellContext = React.createContext<{ openDrawer: () => void } | null>(null)
+export function useScreenShell() {
+  return React.useContext(ScreenShellContext)
+}
+
 export function ScreenShell({
   title,
   children,
   right,
-  showBrand,
   onSearch,
+  mode = 'bar',
+  onBack,
 }: {
-  title: string
+  title?: string
   children: React.ReactNode
   right?: React.ReactNode
+  /** Retained for call-site compatibility; the wordmark lives in `TopBar`. */
   showBrand?: boolean
   onSearch?: () => void
+  mode?: ScreenShellMode
+  onBack?: () => void
 }) {
-  const S = useShape()
   const s = useStyles(makeS)
   const dir = useDir()
   const [open, setOpen] = useState(false)
@@ -123,7 +148,7 @@ export function ScreenShell({
 
   // Shell subscriptions are flush-stable by construction (see the summary-key
   // computeds in lib/chat): during a streaming turn this component must NOT
-  // re-render per 33ms message flush — the hamburger tap, the edge swipe, and
+  // re-render per 33ms message flush — the drawer open, the edge swipe, and
   // new-chat all wait on this same JS thread. Numbers and strings bail on
   // Object.is; the session map itself is ref-read (below), not subscribed.
   const pendingN = useStore(pendingCount)
@@ -176,7 +201,7 @@ export function ScreenShell({
   const openPan = useMemo(() => {
     const settle = (_e: GestureResponderEvent, g: PanResponderGestureState) => {
       // Fixed-duration legs on both outcomes: the release glide is the SAME
-      // animation as the hamburger open (and its close counterpart), just
+      // animation as the drawer open (and its close counterpart), just
       // starting from wherever the drag stopped — one consistent motion.
       if ((dir.rtl ? g.vx < -FLICK : g.vx > FLICK) || dragProgress.current > 0.5) openDrawer()
       else settleTo(drawerAnim, 0, CANCEL_MS)
@@ -593,44 +618,65 @@ export function ScreenShell({
   const connColor = online ? C.greenSoft : connecting ? C.amber : C.amber
   const connLabel = online ? tr('shell.connected') : connecting ? tr('shell.connecting') : tr('shell.offline')
 
+  // The back arrow only appears when there is somewhere to go back to: a
+  // pushed screen passes `onBack` or the router already has history. Root-tab
+  // screens (reached by switching a tab) keep the arrow hidden.
+  const showBack = onBack != null || router.canGoBack()
+  const handleBack = useCallback(() => {
+    if (onBack) {
+      onBack()
+      return
+    }
+    if (router.canGoBack()) router.back()
+  }, [onBack, router])
+
+  // Connection dot + search + the caller's cluster. They sit in the bar's end
+  // cluster in every mode so the dot's tap-to-reconnect and the search entry
+  // point stay available across chrome modes.
+  const rightCluster = (
+    <View style={[s.rightCluster, { flexDirection: dir.row }]}>
+      <Pressable
+        onPress={online ? undefined : () => { void retryNow().catch(() => {}) }}
+        hitSlop={8}
+        accessibilityRole={online ? undefined : 'button'}
+        accessibilityLabel={connLabel}
+        style={s.connDotHit}
+      >
+        <View style={[s.connDot, { backgroundColor: connColor, shadowColor: connColor }]} />
+      </Pressable>
+      {onSearch ? (
+        <HeaderButton onPress={onSearch} accessibilityLabel={tr('shell.allChats')}>
+          <Icon name="search" size={18} color={C.text} />
+        </HeaderButton>
+      ) : null}
+      {right}
+    </View>
+  )
+
   return (
     <View style={s.root} {...openPan.panHandlers}>
-      <View style={[s.headerWrap, { paddingTop: insets.top + 4 }]}>
-        <View style={[s.header, { flexDirection: dir.row }, S.trayHeader ? s.headerTray : s.headerBar]}>
-          <HeaderButton onPress={openDrawer} accessibilityLabel={tr('shell.menu')}>
-            <Icon name="menu" size={20} color={C.text} />
-          </HeaderButton>
-
-          <View style={s.titleBlock}>
-            <View style={[s.titleRow, { flexDirection: dir.row }]}>
-              <Pressable
-                onPress={online ? undefined : () => { void retryNow().catch(() => {}) }}
-                hitSlop={8}
-                accessibilityRole={online ? undefined : 'button'}
-                accessibilityLabel={connLabel}
-                style={s.connDotHit}
-              >
-                <View style={[s.connDot, { backgroundColor: connColor, shadowColor: connColor }]} />
-              </Pressable>
-              <Text style={s.title} numberOfLines={1}>
-                {title}
-              </Text>
+      {mode === 'flat' ? null : (
+        <View style={[s.headerWrap, { paddingTop: insets.top + 4 }]}>
+          {mode === 'top' ? (
+            <TopBar right={rightCluster} />
+          ) : showBack ? (
+            <SubBar title={title ?? ''} onBack={handleBack} right={rightCluster} />
+          ) : (
+            <View style={s.bar}>
+              <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.barTitleWrap]}>
+                <Txt size={15} weight="600" numberOfLines={1}>{title}</Txt>
+              </View>
+              <View style={[s.barAct, { flexDirection: dir.row, [dir.rtl ? 'left' : 'right']: 2 }]}>
+                {rightCluster}
+              </View>
             </View>
-            {showBrand ? <Text style={s.brand}>MOCH</Text> : null}
-          </View>
-
-          <View style={[s.rightCluster, { flexDirection: dir.row }]}>
-            {onSearch ? (
-              <HeaderButton onPress={onSearch} accessibilityLabel={tr('shell.allChats')}>
-                <Icon name="search" size={18} color={C.text} />
-              </HeaderButton>
-            ) : null}
-            {right}
-          </View>
+          )}
         </View>
-      </View>
+      )}
 
-      <View style={s.body}>{children}</View>
+      <ScreenShellContext.Provider value={{ openDrawer }}>
+        <View style={s.body}>{children}</View>
+      </ScreenShellContext.Provider>
 
       <Sidebar
         open={open}
@@ -695,38 +741,11 @@ export function ScreenShell({
 const makeS = () => StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg },
   headerWrap: { paddingHorizontal: 12, paddingBottom: 6, zIndex: 20 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    minHeight: 44,
-    paddingVertical: 5,
-    paddingHorizontal: 8,
-  },
-  // Mocheme: floating rounded tray (mockup §7 .shell-header under mocheme).
-  headerTray: {
-    backgroundColor: C.bgCard,
-    borderWidth: 1,
-    borderColor: C.border,
-    borderRadius: 16,
-    shadowColor: '#000',
-    shadowOpacity: 0.28,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
-  },
-  // Relay: plain bar with a hairline under it.
-  headerBar: {
-    backgroundColor: 'transparent',
-    borderBottomWidth: 1,
-    borderBottomColor: C.border,
-    borderRadius: 0,
-    paddingHorizontal: 4,
-    paddingBottom: 8,
-  },
-  titleBlock: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center' },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%' },
+  // Root-tab bar (no back target) — mirrors the kit SubBar's geometry so the
+  // centred title and end cluster sit identically with or without the arrow.
+  bar: { height: 46, justifyContent: 'center' },
+  barTitleWrap: { alignItems: 'center', justifyContent: 'center' },
+  barAct: { position: 'absolute', top: 1, alignItems: 'center', gap: 2 },
   connDotHit: { padding: 3 },
   connDot: {
     width: 7,
@@ -736,15 +755,6 @@ const makeS = () => StyleSheet.create({
     shadowOpacity: 0.9,
     shadowRadius: 4,
     shadowOffset: { width: 0, height: 0 },
-  },
-  title: { color: C.text, fontSize: 14.5, fontWeight: '700', flexShrink: 1 },
-  brand: {
-    color: C.textFaint,
-    fontSize: 9.5,
-    fontWeight: '700',
-    letterSpacing: 0.76,
-    textTransform: 'uppercase',
-    marginTop: 1,
   },
   rightCluster: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   body: { flex: 1 },

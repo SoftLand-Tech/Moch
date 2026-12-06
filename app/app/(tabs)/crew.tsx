@@ -1,21 +1,30 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native'
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
-import Animated, { useAnimatedStyle } from 'react-native-reanimated'
+import { Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native'
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { useStore } from '@nanostores/react'
 import { ScreenShell } from '../../src/components/ScreenShell'
 import {
-  Card,
-  Divider,
-  Elev,
+  Accordion,
   Field,
+  FilterChip,
   GhostBtn,
+  IconTile,
   Kicker,
-  Pill,
+  ListGroup,
+  NestedCard,
   PrimaryBtn,
+  Row,
+  ScreenScroll,
+  SectionLabel,
+  SheetBackdrop,
+  SheetCard,
+  SheetGrabber,
+  SheetHeader,
   Spinner,
+  Tag,
   Txt,
+  type IconName,
 } from '../../src/components/ui'
 import { Icon } from '../../src/components/Icon'
 import { C, useStyles } from '../../src/lib/theme'
@@ -26,16 +35,17 @@ import { fleetProfiles, fleetStatusAtom } from '../../src/lib/fleet'
 
 /**
  * Crew board (M9.4 + BUG-138 write slice): kanban tasks grouped by status +
- * the merged run ledger (moch.runs.timeline). The bottom box puts work on
+ * the merged run ledger (moch.runs.timeline). The create sheet puts work on
  * the board (moch.kanban.create — assignee required, validated server-side,
  * frozen bots refused); a tapped task expands to Complete / Reassign. The
  * server pokes dispatch after each write and a 60 s heal ticker reclaims
  * stale work, so a created task runs within ~a minute worst case.
  *
- * Redesign (mockup screen 8): four colored column kickers (Ready / Working /
- * Blocked / Done) + mono counts, expandable task cards (accent border when
- * open) with Complete + assignee pills, the run-timeline ledger footer, and a
- * docked new-task card with the real create flow.
+ * Redesign (showcase `#crew/board` · `#crew/create`): the four columns are
+ * four accordion groups — Ready, Working, Blocked, Done — each with its count,
+ * tasks inside as nested cards; an open task shows Complete and the reassign
+ * chips. The run timeline follows as a grouped list, and the new-task form is
+ * the reference sheet (title, body, assignee chips).
  */
 
 interface Task {
@@ -65,21 +75,15 @@ const COLUMNS = [
   { key: 'done', labelKey: 'crew.col.done' },
 ] as const
 
-/** Column kicker ink (mockup: dim / accent / amber / green). */
-function columnColor(key: string): string {
-  return key === 'running'
-    ? C.accent
-    : key === 'blocked'
-      ? C.amber
-      : key === 'done'
-        ? C.greenSoft
-        : C.textDim
-}
-
-/** Run-ledger source glyph (the ledger rows are the only place the source is
- *  shown; a11y label keeps the raw source name). */
-function runGlyph(source: string): string {
-  return source === 'cron' ? '⚡' : source === 'kanban' ? '📋' : source === 'delegate' ? '🔀' : '•'
+/** Run-ledger source glyph (the ledger rows only; a11y keeps the raw source). */
+function runIcon(source: string): IconName {
+  return source === 'cron'
+    ? 'timer'
+    : source === 'kanban'
+      ? 'list'
+      : source === 'delegate'
+        ? 'git-branch'
+        : 'activity'
 }
 
 /** Retry-safe create over a flaky phone WS (server dedupes on the key). */
@@ -102,7 +106,7 @@ export default function Crew() {
   const [refreshing, setRefreshing] = useState(false)
   const [err, setErr] = useState('')
   const [actionErr, setActionErr] = useState('')
-  // create box
+  // create sheet
   const [creating, setCreating] = useState(false)
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
@@ -111,6 +115,13 @@ export default function Crew() {
   // expanded task actions
   const [expanded, setExpanded] = useState<string | null>(null)
   const [busyTask, setBusyTask] = useState<string | null>(null)
+  // Which column groups are open (Ready + Working start expanded).
+  const [openCols, setOpenCols] = useState<Record<string, boolean>>({
+    ready: true,
+    running: true,
+    blocked: false,
+    done: false,
+  })
 
   const refresh = useCallback(async () => {
     if (!online) {
@@ -245,211 +256,205 @@ export default function Crew() {
     }
   }
 
-  const runStatusColor = (status: string) =>
+  const runStatusKind = (status: string): 'green' | 'amber' | 'red' | 'gray' =>
     status === 'failed' || status === 'blocked'
-      ? C.red
+      ? 'red'
       : status === 'running'
-        ? C.amber
+        ? 'amber'
         : status === 'done' || status === 'complete'
-          ? C.greenSoft
-          : C.textFaint
-
-  // BUG-133: the create box is a bottom-docked input surface — port of the
-  // fleet chat-pad pattern (kbPad lifts the list; createPad is the SINGLE
-  // bottom-inset owner). No SafeAreaView bottom edge on top of it.
-  const insets = useSafeAreaInsets()
-  const kb = useReanimatedKeyboardAnimation()
-  const kbPad = useAnimatedStyle(() => ({ paddingBottom: -kb.height.value }))
-  const createPad = useAnimatedStyle(() => ({
-    paddingBottom: Math.max(Math.max(insets.bottom, 10) + kb.height.value, 0),
-  }))
+          ? 'green'
+          : 'gray'
 
   return (
     <SafeAreaView style={s.safe} edges={[]}>
       <ScreenShell title={t('crew.title')} showBrand>
-        <Animated.View style={[s.body, kbPad]}>
-          {!online ? (
-            <Txt size={12} color={C.amber} style={s.banner}>{t('crew.offline')}</Txt>
-          ) : null}
-          {err ? (
-            <Txt size={12} color={C.red} style={s.banner}>
-              {t('crew.loadFailed', { why: err })}
-            </Txt>
-          ) : null}
-          {actionErr ? (
-            <Txt size={12} color={C.red} style={s.banner}>{actionErr}</Txt>
-          ) : null}
-          {loading && online ? (
-            <View style={s.spinWrap}>
-              <Spinner />
-            </View>
-          ) : (
-            <FlatList
-              data={COLUMNS}
-              keyExtractor={(c) => c.key}
-              contentContainerStyle={s.listContent}
-              keyboardShouldPersistTaps="handled"
-              refreshControl={
-                <RefreshControl
-                  refreshing={refreshing}
-                  onRefresh={() => { setRefreshing(true); void refresh() }}
-                  tintColor={C.textDim}
-                />
-              }
-              ListHeaderComponent={
-                <Txt size={10.5} color={C.textFaint} style={s.hint}>{t('crew.hint')}</Txt>
-              }
-              renderItem={({ item: col }) => {
-                const list = byStatus[col.key] ?? []
-                const color = columnColor(col.key)
-                return (
-                  <View style={s.column}>
-                    <View style={[s.colHead, { flexDirection: dir.row }]}>
-                      <Txt
-                        size={11}
-                        weight="800"
-                        color={color}
-                        style={[s.colTitle, !dir.rtl && s.colTitleUpper]}
-                      >
-                        {t(col.labelKey)}
-                      </Txt>
-                      <Txt size={11} color={C.textFaint} mono>{String(list.length)}</Txt>
-                    </View>
-                    {list.length === 0 ? (
-                      <Elev style={s.colEmpty}>
-                        <Txt size={11.5} color={C.textFaint} center>
-                          {col.key === 'done'
-                            ? t('crew.col.done.empty', { n: doneTotal })
-                            : t('crew.col.empty')}
-                        </Txt>
-                      </Elev>
-                    ) : (
-                      list.map((task) => {
-                        const open = expanded === task.id
-                        const done = task.status === 'done' || task.status === 'complete'
-                        return (
-                          <Card key={task.id} style={[s.taskCard, open && s.taskCardOpen]}>
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={task.title}
-                              accessibilityState={{ expanded: open }}
-                              onPress={() => setExpanded(open ? null : task.id)}
-                            >
-                              <View style={[s.taskTop, { flexDirection: dir.row }]}>
+        {!online ? (
+          <Txt size={12} color={C.amber} style={s.banner}>{t('crew.offline')}</Txt>
+        ) : null}
+        {err ? (
+          <Txt size={12} color={C.red} style={s.banner}>
+            {t('crew.loadFailed', { why: err })}
+          </Txt>
+        ) : null}
+        {actionErr ? (
+          <Txt size={12} color={C.red} style={s.banner}>{actionErr}</Txt>
+        ) : null}
+        {loading && online ? (
+          <View style={s.spinWrap}>
+            <Spinner />
+          </View>
+        ) : (
+          <ScreenScroll
+            contentContainerStyle={s.listContent}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => { setRefreshing(true); void refresh() }}
+                tintColor={C.textDim}
+              />
+            }
+          >
+            <Txt size={10.5} color={C.textFaint} style={s.hint}>{t('crew.hint')}</Txt>
+
+            {COLUMNS.map((col) => {
+              const list = byStatus[col.key] ?? []
+              const isOpen = !!openCols[col.key]
+              return (
+                <Accordion
+                  key={col.key}
+                  lead={<IconTile name="users" size="sm" />}
+                  title={t(col.labelKey)}
+                  count={list.length}
+                  open={isOpen}
+                  onToggle={() => setOpenCols((c) => ({ ...c, [col.key]: !c[col.key] }))}
+                >
+                  {list.length === 0 ? (
+                    <Txt size={11.5} color={C.textFaint} center style={s.colEmpty}>
+                      {col.key === 'done'
+                        ? t('crew.col.done.empty', { n: doneTotal })
+                        : t('crew.col.empty')}
+                    </Txt>
+                  ) : (
+                    list.map((task) => {
+                      const open = expanded === task.id
+                      const done = task.status === 'done' || task.status === 'complete'
+                      return (
+                        <View key={task.id}>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={task.title}
+                            accessibilityState={{ expanded: open }}
+                            onPress={() => setExpanded(open ? null : task.id)}
+                          >
+                            <NestedCard
+                              lead={<IconTile name={done ? 'circle-check' : 'activity'} size="sm" />}
+                              title={
                                 <Txt
                                   size={12.5}
-                                  weight="700"
+                                  weight="600"
                                   numberOfLines={open ? 6 : 2}
-                                  style={[s.taskTitle, done && s.taskTitleDone]}
+                                  style={done ? s.taskTitleDone : undefined}
                                 >
                                   {task.title}
                                 </Txt>
-                                <Txt size={10.5} color={C.accent} mono numberOfLines={1} style={s.taskAssignee}>
-                                  {chipText(task.assignee, assigneeLabel(task.assignee))}
-                                </Txt>
-                              </View>
-                            </Pressable>
-                            {open ? (
-                              <View style={s.taskOpen}>
-                                <Divider style={s.taskDivider} />
-                                <View style={[s.taskActions, { flexDirection: dir.row }]}>
-                                  <PrimaryBtn
-                                    small
-                                    label={done ? t('crew.completed') : t('crew.complete')}
-                                    onPress={() => complete(task)}
-                                    disabled={done || busyTask === task.id}
-                                    style={s.completeBtn}
-                                  >
-                                    {busyTask === task.id ? (
-                                      <Spinner size="small" color={C.onAccent} />
-                                    ) : (
-                                      <Txt size={11} weight="700" color={C.onAccent}>
+                              }
+                              subtitle={chipText(task.assignee, assigneeLabel(task.assignee))}
+                            />
+                          </Pressable>
+                          {open ? (
+                            <View style={s.taskOpen}>
+                              <View style={[s.taskActions, { flexDirection: dir.row }]}>
+                                <PrimaryBtn
+                                  small
+                                  onPress={() => complete(task)}
+                                  disabled={done || busyTask === task.id}
+                                  accessibilityLabel={done ? t('crew.completed') : t('crew.complete')}
+                                  style={s.completeBtn}
+                                >
+                                  {busyTask === task.id ? (
+                                    <Spinner size="small" color={C.onAccent} />
+                                  ) : (
+                                    <>
+                                      <Icon name="check" size={13} color={C.onAccent} />
+                                      <Txt size={11.5} weight="500" color={C.onAccent}>
                                         {done ? t('crew.completed') : t('crew.complete')}
                                       </Txt>
-                                    )}
-                                  </PrimaryBtn>
-                                  <View style={[s.assigneePills, { flexDirection: dir.row }]}>
-                                    {done ? (
-                                      <Pill kind="accent" textStyle={s.taskPillText}>
-                                        {chipText(task.assignee, assigneeLabel(task.assignee))}
-                                      </Pill>
-                                    ) : (
-                                      assignees.map((a) => {
-                                        const frozen = frozenSet.has(a.name)
-                                        const current = a.name === task.assignee
-                                        const label = chipText(a.name, a.label)
-                                        return (
-                                          <Pill
-                                            key={a.name}
-                                            kind={current ? 'accent' : 'neutral'}
-                                            onPress={frozen || current ? undefined : () => reassign(task, a.name)}
-                                            accessibilityLabel={`${t('crew.assign')}: ${label}`}
-                                            textStyle={s.taskPillText}
-                                            style={frozen ? s.pillFrozen : undefined}
-                                          >
-                                            {frozen ? t('crew.chip.frozen', { name: label }) : label}
-                                          </Pill>
-                                        )
-                                      })
-                                    )}
-                                  </View>
+                                    </>
+                                  )}
+                                </PrimaryBtn>
+                                <View style={[s.assigneePills, { flexDirection: dir.row }]}>
+                                  {done ? (
+                                    <Tag kind="accent">
+                                      {chipText(task.assignee, assigneeLabel(task.assignee))}
+                                    </Tag>
+                                  ) : (
+                                    assignees.map((a) => {
+                                      const current = a.name === task.assignee
+                                      const aFrozen = frozenSet.has(a.name)
+                                      const label = chipText(a.name, a.label)
+                                      return (
+                                        <FilterChip
+                                          key={a.name}
+                                          selected={current}
+                                          icon="bot"
+                                          accessibilityLabel={`${t('crew.assign')}: ${label}`}
+                                          onPress={
+                                            aFrozen || current
+                                              ? undefined
+                                              : () => reassign(task, a.name)
+                                          }
+                                        >
+                                          {aFrozen ? t('crew.chip.frozen', { name: label }) : label}
+                                        </FilterChip>
+                                      )
+                                    })
+                                  )}
                                 </View>
-                                <Txt size={10} color={C.textFaint} mono ltr style={s.taskId}>
-                                  {`#${task.id.slice(0, 8)}`}
-                                </Txt>
                               </View>
-                            ) : null}
-                          </Card>
-                        )
-                      })
-                    )}
-                  </View>
-                )
-              }}
-              ListFooterComponent={
-                <View style={s.timeline}>
-                  <Kicker>{t('crew.runTimeline')}</Kicker>
-                  {runs.length === 0 ? (
-                    <Elev>
-                      <Txt size={11.5} color={C.textFaint} center>{t('crew.timeline.empty')}</Txt>
-                    </Elev>
-                  ) : (
-                    <Elev style={s.ledger}>
-                      {runs.map((run, i) => (
-                        <View
-                          key={`${run.source}-${run.id}-${i}`}
-                          style={[s.tlRow, { flexDirection: dir.row }]}
-                        >
-                          <Txt size={12} color={C.text}>
-                            {runGlyph(run.source)}
-                          </Txt>
-                          <Txt size={11.5} color={C.text} numberOfLines={1} style={s.tlText}>
-                            {run.title || run.id}
-                            {run.profile ? (
-                              <Txt size={11.5} weight="700" color={C.accent}>
-                                {` · @${run.profile}`}
+                              <Txt size={10} color={C.textFaint} mono ltr style={s.taskId}>
+                                {`#${task.id.slice(0, 8)}`}
                               </Txt>
-                            ) : null}
-                          </Txt>
-                          <Txt size={11.5} color={runStatusColor(run.status)}>
-                            {runStatusLabel(run.status)}
-                          </Txt>
+                            </View>
+                          ) : null}
                         </View>
-                      ))}
-                    </Elev>
+                      )
+                    })
                   )}
-                </View>
-              }
-            />
-          )}
+                </Accordion>
+              )
+            })}
 
-          <Animated.View style={[s.createWrap, createPad]}>
-            {creating ? (
-              <Card style={s.createBox}>
-                <View style={[s.createHead, { flexDirection: dir.row }]}>
-                  <Txt size={13} weight="800" style={s.createTitle}>{t('crew.create.title')}</Txt>
-                  <GhostBtn small label={t('common.cancel')} onPress={() => setCreating(false)} />
-                </View>
+            <SectionLabel icon="list" count={runs.length}>
+              {t('crew.runTimeline')}
+            </SectionLabel>
+            {runs.length === 0 ? (
+              <Txt size={11.5} color={C.textFaint} center style={s.timelineEmpty}>
+                {t('crew.timeline.empty')}
+              </Txt>
+            ) : (
+              <ListGroup>
+                {runs.map((run, i) => (
+                  <Row
+                    key={`${run.source}-${run.id}-${i}`}
+                    lead={<IconTile name={runIcon(run.source)} />}
+                    title={
+                      <Txt size={12.5} weight="600" numberOfLines={1}>
+                        {run.title || run.id}
+                        {run.profile ? (
+                          <Txt size={12.5} weight="700" color={C.accent}>
+                            {` · @${run.profile}`}
+                          </Txt>
+                        ) : null}
+                      </Txt>
+                    }
+                    end={<Tag kind={runStatusKind(run.status)}>{runStatusLabel(run.status)}</Tag>}
+                  />
+                ))}
+              </ListGroup>
+            )}
+
+            <PrimaryBtn
+              onPress={() => { setActionErr(''); setCreating(true) }}
+              disabled={!online}
+              style={[s.newBtn, { flexDirection: dir.row }]}
+            >
+              <Icon name="plus" size={16} color={C.onAccent} />
+              <Txt size={13} weight="500" color={C.onAccent}>{t('crew.new')}</Txt>
+            </PrimaryBtn>
+          </ScreenScroll>
+        )}
+
+        <Modal visible={creating} transparent animationType="slide" onRequestClose={() => setCreating(false)}>
+          <KeyboardAvoidingView style={s.sheetRoot} behavior="padding">
+            <SheetBackdrop onPress={() => { if (!busy) setCreating(false) }} />
+            <SheetCard style={s.sheetCard}>
+              <SheetGrabber />
+              <SheetHeader title={t('crew.create.title')} />
+              <ScrollView
+                style={s.sheetBody}
+                contentContainerStyle={s.sheetContent}
+                keyboardShouldPersistTaps="handled"
+              >
                 <Field
                   value={title}
                   onChangeText={setTitle}
@@ -465,49 +470,50 @@ export default function Crew() {
                   wrapStyle={s.fieldGap}
                   style={s.bodyInput}
                 />
+                <Kicker style={s.assignLabel}>{t('crew.new.assignee')}</Kicker>
                 <View style={[s.chips, { flexDirection: dir.row }]}>
                   {assignees.map((a) => {
                     const frozen = frozenSet.has(a.name)
                     const label = chipText(a.name, a.label)
                     return (
-                      <Pill
+                      <FilterChip
                         key={a.name}
-                        kind={assignee === a.name ? 'accent' : 'neutral'}
+                        selected={assignee === a.name}
+                        icon="bot"
                         onPress={frozen ? undefined : () => setAssignee(a.name)}
-                        accessibilityLabel={`${t('crew.new.assignee')}: ${label}`}
-                        textStyle={s.chipText}
-                        style={frozen ? s.pillFrozen : undefined}
                       >
                         {frozen ? t('crew.chip.frozen', { name: label }) : label}
-                      </Pill>
+                      </FilterChip>
                     )
                   })}
                 </View>
+                {actionErr ? (
+                  <Txt size={11} color={C.red} style={s.createErr}>{actionErr}</Txt>
+                ) : null}
+              </ScrollView>
+
+              <View style={[s.sheetActions, { flexDirection: dir.row }]}>
+                <GhostBtn
+                  label={t('common.cancel')}
+                  onPress={() => setCreating(false)}
+                  disabled={busy}
+                  style={s.sheetBtn}
+                />
                 <PrimaryBtn
-                  label={t('crew.create.cta')}
-                  onPress={create}
+                  onPress={() => { void create() }}
                   disabled={!title.trim() || busy}
-                  style={s.createBtn}
+                  style={s.sheetBtn}
                 >
                   {busy ? (
                     <Spinner size="small" color={C.onAccent} />
                   ) : (
-                    <Txt size={13} weight="700" color={C.onAccent}>{t('crew.create.cta')}</Txt>
+                    <Txt size={13} weight="500" color={C.onAccent}>{t('crew.create.cta')}</Txt>
                   )}
                 </PrimaryBtn>
-              </Card>
-            ) : (
-              <PrimaryBtn
-                onPress={() => { setActionErr(''); setCreating(true) }}
-                disabled={!online}
-                style={[s.newBtn, { flexDirection: dir.row }]}
-              >
-                <Icon name="add" size={18} color={C.onAccent} />
-                <Txt size={13} weight="700" color={C.onAccent}>{t('crew.new')}</Txt>
-              </PrimaryBtn>
-            )}
-          </Animated.View>
-        </Animated.View>
+              </View>
+            </SheetCard>
+          </KeyboardAvoidingView>
+        </Modal>
       </ScreenShell>
     </SafeAreaView>
   )
@@ -516,61 +522,34 @@ export default function Crew() {
 const makeS = () =>
   StyleSheet.create({
     safe: { flex: 1, backgroundColor: C.bg },
-    body: { flex: 1 },
     banner: { paddingHorizontal: 14, paddingTop: 8 },
     spinWrap: { marginTop: 24, alignItems: 'center' },
-    listContent: { paddingTop: 10, paddingHorizontal: 14, paddingBottom: 18 },
-    hint: { lineHeight: 15, marginBottom: 8 },
-    column: { marginBottom: 10 },
-    colHead: {
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginTop: 4,
-      marginHorizontal: 2,
-      marginBottom: 5,
-    },
-    colTitle: { flexShrink: 1 },
-    // Mockup uses uppercase + 0.06em tracking, but letterSpacing breaks Arabic
-    // letter joining — apply both only when the layout is LTR.
-    colTitleUpper: { textTransform: 'uppercase', letterSpacing: 0.66 },
-    colEmpty: { marginBottom: 6 },
-    taskCard: { marginBottom: 6 },
-    taskCardOpen: { borderColor: C.accent },
-    taskTop: { alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-    taskTitle: { flex: 1, lineHeight: 17 },
+    listContent: { paddingTop: 10, paddingBottom: 24 },
+    hint: { lineHeight: 15, marginBottom: 2, marginHorizontal: 2 },
+    colEmpty: { paddingVertical: 10 },
     taskTitleDone: { textDecorationLine: 'line-through' },
-    taskAssignee: { flexShrink: 0 },
-    taskOpen: {},
-    taskDivider: { marginTop: 8 },
+    taskOpen: { paddingHorizontal: 2, paddingBottom: 2 },
     taskActions: {
       alignItems: 'center',
-      justifyContent: 'space-between',
       gap: 6,
       flexWrap: 'wrap',
       marginTop: 8,
     },
-    assigneePills: { alignItems: 'center', flexWrap: 'wrap', gap: 4 },
-    pillFrozen: { opacity: 0.45 },
-    completeBtn: { paddingVertical: 4, paddingHorizontal: 10, minHeight: 26 },
-    taskPillText: { fontSize: 10, maxWidth: 140 },
+    assigneePills: { alignItems: 'center', flexWrap: 'wrap', gap: 4, flexShrink: 1 },
+    completeBtn: { paddingVertical: 4, paddingHorizontal: 10, minHeight: 28 },
     taskId: { marginTop: 6 },
-    timeline: { paddingBottom: 32 },
-    ledger: { gap: 6 },
-    tlRow: { alignItems: 'center', gap: 6 },
-    tlText: { flex: 1 },
-    createWrap: { paddingHorizontal: 14, paddingTop: 8 },
-    createBox: { borderColor: C.accent, marginBottom: 0 },
-    createHead: {
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 6,
-      marginBottom: 6,
-    },
-    createTitle: { flexShrink: 1 },
-    fieldGap: { marginBottom: 6 },
-    bodyInput: { fontSize: 12, minHeight: 40 },
-    chips: { flexWrap: 'wrap', gap: 5, marginTop: 2, marginBottom: 8 },
-    chipText: { maxWidth: 140 },
-    createBtn: { width: '100%' },
-    newBtn: { width: '100%' },
+    timelineEmpty: { paddingVertical: 14 },
+    newBtn: { width: '100%', marginTop: 16, gap: 6 },
+    // Create sheet
+    sheetRoot: { flex: 1, justifyContent: 'flex-end' },
+    sheetCard: { flexShrink: 1, overflow: 'hidden' },
+    sheetBody: { flexShrink: 1, minHeight: 0, marginTop: 10 },
+    sheetContent: { paddingBottom: 4 },
+    fieldGap: { marginBottom: 8 },
+    bodyInput: { fontSize: 12, minHeight: 48 },
+    assignLabel: { marginTop: 4, marginBottom: 6, marginHorizontal: 0 },
+    chips: { flexWrap: 'wrap', gap: 5 },
+    createErr: { marginTop: 8 },
+    sheetActions: { gap: 6, marginTop: 10 },
+    sheetBtn: { flex: 1 },
   })

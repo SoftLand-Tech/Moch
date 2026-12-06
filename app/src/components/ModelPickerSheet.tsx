@@ -1,13 +1,15 @@
 /**
- * Interactive model picker — provider → model → scope, restyled to the
- * redesign mockup's `renderModelPickerSheet`:
+ * Interactive model picker — provider → model → scope, restyled onto the
+ * redesign kit (`docs/redesign/design-next.html` → `#models/picker`):
  *
  *   SheetCard + grabber
- *   ├─ title + "Provider → Model → Scope" subtitle + close
- *   ├─ provider chip strip (accent border/bg on the selected provider)
- *   ├─ model rows (mono id, ACTIVE pill, capability tag, mono price; the
- *   │  chosen row washes in accentSoft with an accent border)
- *   ├─ "Apply Scope" + three scope pills (selected = accent fill)
+ *   ├─ SheetHeader title + sub-line + close
+ *   ├─ provider tabs (kit `SheetTabs`)
+ *   ├─ provider list (kit `Row`, BrandLogo lead) or model list
+ *   ├─ info block (`InfoRow` with the info icon) for a provider warning
+ *   ├─ model rows (`RadioRow`: BrandLogo lead, mono id, capability `Tag`s,
+ *   │  price/unavailable subtitle, a radio)
+ *   ├─ scope tabs (kit `SheetTabs`) + hint
  *   └─ Done · Use <model>
  *
  * Backed entirely by the gateway's picker contract: `model.options` for the
@@ -28,9 +30,13 @@ import { Modal, View, Pressable, ScrollView, StyleSheet } from 'react-native'
 // root is the connectors-proven shape (exact lift, no frame math).
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
 import { Icon } from './Icon'
+import { BrandLogo, type BrandId } from './BrandLogo'
 import { ProviderKeyForm } from './ProviderKeyForm'
 import { showAlert } from './AlertDialog'
-import { Field, HeaderButton, Kicker, Pill, PrimaryBtn, SheetCard, SheetGrabber, Spinner, Txt } from './ui'
+import {
+  Field, HeaderButton, InfoRow, Kicker, PrimaryBtn, RadioRow, Row, SheetCard, SheetGrabber,
+  SheetHeader, SheetTabs, Spinner, Tag, Txt,
+} from './ui'
 import * as Haptics from 'expo-haptics'
 import { useStore } from '@nanostores/react'
 import {
@@ -74,6 +80,54 @@ const SCOPES: { key: ModelScope; labelKey: string; hintKey: string }[] = [
   { key: 'global', labelKey: 'chrome.model.scopeGlobal', hintKey: 'chrome.model.scopeGlobalHint' },
   { key: 'once', labelKey: 'chrome.model.scopeOnce', hintKey: 'chrome.model.scopeOnceHint' },
 ]
+
+/**
+ * Provider slug → the committed maker logo used as a row's lead. The gateway
+ * inventory is provider-based (no per-model maker id), so the provider's own
+ * mark stands in for the model maker. Mirrors the chat composer's map.
+ */
+const PROVIDER_BRANDS: Record<string, BrandId> = {
+  anthropic: 'anthropic',
+  openai: 'openai',
+  google: 'googlegemini',
+  gemini: 'googlegemini',
+  googlegemini: 'googlegemini',
+  deepseek: 'deepseek',
+  mistral: 'mistralai',
+  mistralai: 'mistralai',
+  meta: 'meta',
+  llama: 'meta',
+  qwen: 'qwen',
+  alibaba: 'qwen',
+  dashscope: 'qwen',
+  kimi: 'kimi',
+  moonshot: 'kimi',
+  zai: 'glm',
+  zhipu: 'glm',
+  glm: 'glm',
+  ollama: 'ollama',
+  openrouter: 'openrouter',
+  opencode: 'opencode',
+  nvidia: 'nvidia',
+  context7: 'context7',
+  local: 'ollama',
+}
+
+/** Best-effort maker mark for a provider slug. */
+function brandForProvider(provider: string): BrandId {
+  const key = provider.trim().toLowerCase()
+  const direct = PROVIDER_BRANDS[key]
+  if (direct) return direct
+  if (key.includes('anthropic') || key.includes('claude')) return 'anthropic'
+  if (key.includes('gemini') || key.includes('google')) return 'googlegemini'
+  if (key.includes('deepseek')) return 'deepseek'
+  if (key.includes('mistral')) return 'mistralai'
+  if (key.includes('qwen')) return 'qwen'
+  if (key.includes('kimi') || key.includes('moonshot')) return 'kimi'
+  if (key.includes('glm') || key.includes('zai') || key.includes('zhipu')) return 'glm'
+  if (key.includes('openai')) return 'openai'
+  return 'openrouter'
+}
 
 export function ModelPickerSheet({
   open, onClose, initialSlug, ocMode = false, ocOneShot = false, ocSessionId = null, ocCurrent = null, onPicked,
@@ -527,42 +581,15 @@ export function ModelPickerSheet({
     : tr('chrome.model.filterModels')
   const showSearch = !keyFor && (ocMode || (!loading || options != null))
 
-  const renderChips = () => (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-      style={s.chipsScroll}
-      contentContainerStyle={[s.chips, { flexDirection: dir.row }]}
-    >
-      {providers.map((p) => {
-        const active = provider?.slug === p.slug
-        return (
-          <Pressable
-            key={p.slug}
-            style={({ pressed }) => [
-              s.chip,
-              active && s.chipOn,
-              pressed && s.pressed,
-            ]}
-            onPress={() => pickProvider(p)}
-            accessibilityRole="button"
-            accessibilityState={{ selected: active }}
-            accessibilityLabel={tr('chrome.model.providerA11y', { name: p.name })}
-          >
-            <Txt
-              size={11}
-              weight="700"
-              color={active ? C.accent : p.authenticated ? C.textDim : C.textFaint}
-              numberOfLines={1}
-            >
-              {p.name}
-            </Txt>
-          </Pressable>
-        )
-      })}
-    </ScrollView>
+  // Provider tabs — the kit's scrollable tab strip replaces the old chip row.
+  const providerTabs = useMemo(
+    () => providers.map((p) => ({ key: p.slug, label: p.name })),
+    [providers],
   )
+  const onProviderTab = (slug: string) => {
+    const p = providers.find((x) => x.slug === slug)
+    if (p) pickProvider(p)
+  }
 
   const renderProviderRow = (p: ProviderOption) => {
     const count = p.total_models ?? p.models?.length ?? 0
@@ -575,28 +602,16 @@ export function ModelPickerSheet({
       !p.authenticated ? tr('chrome.model.notSetUp') : '',
     ].filter(Boolean)
     return (
-      <Pressable
+      <Row
         key={p.slug}
-        style={({ pressed }) => [s.providerRow, { flexDirection: dir.row }, pressed && s.rowPressed]}
+        lead={<BrandLogo id={brandForProvider(p.slug)} size={20} />}
+        title={p.name}
+        subtitle={subParts.join(' · ')}
+        end={p.is_current ? <Tag kind="accent">{tr('chrome.model.active')}</Tag> : undefined}
+        chevron
         onPress={() => pickProvider(p)}
-        accessibilityRole="button"
         accessibilityLabel={tr('chrome.model.providerA11y', { name: p.name })}
-      >
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <View style={[s.titleLine, { flexDirection: dir.row }]}>
-            <Txt size={13} weight="700" color={C.text} numberOfLines={1} style={s.titleFlex}>
-              {p.name}
-            </Txt>
-            {p.is_current ? (
-              <Pill kind="accent" style={s.activePill} textStyle={s.activePillText}>
-                {tr('chrome.model.active')}
-              </Pill>
-            ) : null}
-          </View>
-          <Txt size={10.5} color={C.textDim} numberOfLines={1}>{subParts.join(' · ')}</Txt>
-        </View>
-        <Icon name={dir.icon.forward} size={14} color={C.textFaint} />
-      </Pressable>
+      />
     )
   }
 
@@ -605,10 +620,6 @@ export function ModelPickerSheet({
     if (!p) return null
     const cap = p.capabilities?.[m]
     const price = p.pricing?.[m]
-    const tags = [
-      cap?.fast ? tr('chrome.model.tagFast') : '',
-      cap?.reasoning ? tr('chrome.model.tagReasoning') : '',
-    ].filter(Boolean)
     const priceText = price
       ? price.free
         ? tr('chrome.model.free')
@@ -617,82 +628,54 @@ export function ModelPickerSheet({
     const disabled = (p.unavailable_models ?? []).includes(m)
     const isCurrent = p.slug === curProvider && m === curModel
     const selected = m === model
+    // The kit row has no label/disabled slots, so the a11y signal is the row's
+    // own text (mono id + a tag) and the unavailable flag rides the subtitle;
+    // the press is guarded so an unavailable model can never be chosen.
+    const title = (
+      <View style={[s.titleLine, { flexDirection: dir.row }]}>
+        <Txt size={13} weight="600" mono color={selected ? C.accentText : C.text} numberOfLines={1} style={s.titleFlex}>
+          {m}
+        </Txt>
+        {isCurrent ? <Tag kind="accent">{tr('chrome.model.active')}</Tag> : null}
+        {cap?.fast ? <Tag kind="gray">{tr('chrome.model.tagFast')}</Tag> : null}
+        {cap?.reasoning ? <Tag kind="gray">{tr('chrome.model.tagReasoning')}</Tag> : null}
+      </View>
+    )
     return (
-      <Pressable
+      <RadioRow
         key={m}
-        style={({ pressed }) => [
-          s.modelRow,
-          { flexDirection: dir.row },
-          selected && s.modelRowOn,
-          pressed && s.rowPressed,
-          disabled && s.rowDisabled,
-        ]}
-        onPress={() => pickModel(m)}
-        disabled={disabled}
-        accessibilityRole="button"
-        accessibilityState={{ selected }}
-        accessibilityLabel={isCurrent
-          ? tr('chrome.model.modelA11yCurrent', { id: m })
-          : tr('chrome.model.modelA11y', { id: m })}
-      >
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <View style={[s.titleLine, { flexDirection: dir.row }]}>
-            <Txt size={12} weight="700" mono color={C.text} numberOfLines={1} style={s.titleFlex}>
-              {m}
-            </Txt>
-            {isCurrent ? (
-              <Pill kind="accent" style={s.activePill} textStyle={s.activePillText}>
-                {tr('chrome.model.active')}
-              </Pill>
-            ) : null}
-          </View>
-          <Txt size={10.5} color={C.textDim} numberOfLines={1} style={s.rowSub}>
-            {[tags.join(' · '), disabled ? tr('chrome.model.unavailable') : ''].filter(Boolean).join(' · ')}
-          </Txt>
-        </View>
-        {priceText ? (
-          <Txt size={10} color={C.textFaint} mono numberOfLines={1}>{priceText}</Txt>
-        ) : null}
-      </Pressable>
+        lead={<BrandLogo id={brandForProvider(p.slug)} size={18} />}
+        title={title}
+        subtitle={disabled ? tr('chrome.model.unavailable') : undefined}
+        meta={priceText || undefined}
+        selected={selected}
+        onPress={() => { if (!disabled) pickModel(m) }}
+        accessibilityLabel={tr(selected ? 'chrome.model.modelA11yCurrent' : 'chrome.model.modelA11y', { id: m })}
+      />
     )
   }
 
   const renderOcModelRow = (m: OcModel) => {
     const isCurrent = ocIsCurrent(m)
+    const title = (
+      <View style={[s.titleLine, { flexDirection: dir.row }]}>
+        <Txt size={13} weight="600" mono color={isCurrent ? C.accentText : C.text} numberOfLines={1} style={s.titleFlex}>
+          {m.modelID}
+        </Txt>
+        {isCurrent ? <Tag kind="accent">{tr('chrome.model.active')}</Tag> : null}
+      </View>
+    )
+    const subtitle = m.name && m.name !== m.modelID ? m.name : undefined
     return (
-      <Pressable
+      <RadioRow
         key={`${m.providerID}/${m.modelID}`}
-        style={({ pressed }) => [
-          s.modelRow,
-          { flexDirection: dir.row },
-          isCurrent && s.modelRowOn,
-          pressed && s.rowPressed,
-          applying && s.rowDisabled,
-        ]}
-        onPress={() => { void pickOcModel(m) }}
-        disabled={applying}
-        accessibilityRole="button"
-        accessibilityState={{ selected: isCurrent }}
-        accessibilityLabel={isCurrent
-          ? tr('chrome.model.modelA11yCurrent', { id: m.modelID })
-          : tr('chrome.model.modelA11y', { id: m.modelID })}
-      >
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <View style={[s.titleLine, { flexDirection: dir.row }]}>
-            <Txt size={12} weight="700" mono color={C.text} numberOfLines={1} style={s.titleFlex}>
-              {m.modelID}
-            </Txt>
-            {isCurrent ? (
-              <Pill kind="accent" style={s.activePill} textStyle={s.activePillText}>
-                {tr('chrome.model.active')}
-              </Pill>
-            ) : null}
-          </View>
-          {m.name && m.name !== m.modelID ? (
-            <Txt size={10.5} color={C.textDim} numberOfLines={1} style={s.rowSub}>{m.name}</Txt>
-          ) : null}
-        </View>
-      </Pressable>
+        lead={<BrandLogo id={brandForProvider(m.providerID)} size={18} />}
+        title={title}
+        subtitle={subtitle}
+        selected={isCurrent}
+        onPress={() => { if (!applying) void pickOcModel(m) }}
+        accessibilityLabel={tr(isCurrent ? 'chrome.model.modelA11yCurrent' : 'chrome.model.modelA11y', { id: m.modelID })}
+      />
     )
   }
 
@@ -708,12 +691,10 @@ export function ModelPickerSheet({
           <SheetGrabber />
           <View style={[s.head, { flexDirection: dir.row }]}>
             <View style={s.headText}>
-              <Txt size={14} weight="800" color={C.text} numberOfLines={1}>
-                {tr('chrome.model.title')}
-              </Txt>
-              <Txt size={11} color={C.textDim} numberOfLines={1}>
-                {ocMode ? tr('chrome.model.subtitleOc') : tr('chrome.model.subtitle')}
-              </Txt>
+              <SheetHeader
+                title={tr('chrome.model.title')}
+                sub={ocMode ? tr('chrome.model.subtitleOc') : tr('chrome.model.subtitle')}
+              />
             </View>
             <HeaderButton onPress={onClose} style={s.headBtn} accessibilityLabel={tr('common.close')}>
               <Icon name="close" size={14} color={C.textDim} />
@@ -785,28 +766,17 @@ export function ModelPickerSheet({
                   </View>
                 ) : null}
                 <Kicker style={s.scopeKicker}>{tr('chrome.model.applyScope')}</Kicker>
-                <View style={[s.scopeRow, { flexDirection: dir.row }]}>
-                  {(['chat', 'all'] as const).map((sc) => {
-                    const on = ocScope === sc
-                    return (
-                      <Pressable
-                        key={sc}
-                        style={({ pressed }) => [s.scopePill, on && s.scopePillOn, pressed && s.pressed]}
-                        onPress={() => {
-                          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-                          setOcScope(sc)
-                        }}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: on }}
-                        accessibilityLabel={tr(sc === 'chat' ? 'chrome.model.scopeSession' : 'chrome.model.scopeGlobal')}
-                      >
-                        <Txt size={10.5} weight="700" color={on ? C.onAccent : C.textDim} center numberOfLines={1}>
-                          {tr(sc === 'chat' ? 'chrome.model.scopeSession' : 'chrome.model.scopeGlobal')}
-                        </Txt>
-                      </Pressable>
-                    )
-                  })}
-                </View>
+                <SheetTabs
+                  tabs={[
+                    { key: 'chat', label: tr('chrome.model.scopeSession'), accessibilityLabel: tr('chrome.model.scopeSession') },
+                    { key: 'all', label: tr('chrome.model.scopeGlobal'), accessibilityLabel: tr('chrome.model.scopeGlobal') },
+                  ]}
+                  value={ocScope}
+                  onChange={(sc) => {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+                    setOcScope(sc)
+                  }}
+                />
                 <Txt size={11} color={C.textFaint} style={s.scopeHint}>
                   {tr(ocScope === 'all' ? 'chrome.model.ocScopeAllHint' : 'chrome.model.scopeSessionHint')}
                 </Txt>
@@ -828,7 +798,9 @@ export function ModelPickerSheet({
             <View style={s.center}><Spinner /></View>
           ) : (
             <>
-              {renderChips()}
+              {providerTabs.length ? (
+                <SheetTabs tabs={providerTabs.map((t) => ({ ...t, accessibilityLabel: tr('chrome.model.providerA11y', { name: t.label }) }))} value={provider?.slug ?? ''} onChange={onProviderTab} />
+              ) : null}
               <ScrollView style={s.body} contentContainerStyle={s.bodyContent} keyboardShouldPersistTaps="handled">
                 {step === 'provider' || !provider ? (
                   <View>
@@ -846,7 +818,9 @@ export function ModelPickerSheet({
                 ) : (
                   <View>
                     {provider.warning ? (
-                      <Txt size={11.5} color={C.amber} style={s.warning}>{provider.warning}</Txt>
+                      <View style={s.info}>
+                        <InfoRow icon="info">{provider.warning}</InfoRow>
+                      </View>
                     ) : null}
                     {shownModels.map(renderModelRow)}
                     {!shownModels.length ? (
@@ -858,25 +832,11 @@ export function ModelPickerSheet({
                 )}
 
                 <Kicker style={s.scopeKicker}>{tr('chrome.model.applyScope')}</Kicker>
-                <View style={[s.scopeRow, { flexDirection: dir.row }]}>
-                  {SCOPES.map((sc) => {
-                    const on = scope === sc.key
-                    return (
-                      <Pressable
-                        key={sc.key}
-                        style={({ pressed }) => [s.scopePill, on && s.scopePillOn, pressed && s.pressed]}
-                        onPress={() => pickScope(sc.key)}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: on }}
-                        accessibilityLabel={tr(sc.labelKey)}
-                      >
-                        <Txt size={10.5} weight="700" color={on ? C.onAccent : C.textDim} center numberOfLines={1}>
-                          {tr(sc.labelKey)}
-                        </Txt>
-                      </Pressable>
-                    )
-                  })}
-                </View>
+                <SheetTabs
+                  tabs={SCOPES.map((sc) => ({ key: sc.key, label: tr(sc.labelKey), accessibilityLabel: tr(sc.labelKey) }))}
+                  value={scope}
+                  onChange={pickScope}
+                />
                 <Txt size={11} color={C.textFaint} style={s.scopeHint}>{tr(scopeMeta.hintKey)}</Txt>
 
                 {applying ? (
@@ -916,68 +876,21 @@ const makeS = () => StyleSheet.create({
   searchInput: { fontSize: 12.5, paddingVertical: 7, minHeight: 32 },
   clear: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
   pressed: { opacity: 0.6 },
-  chipsScroll: { flexGrow: 0, flexShrink: 0, minHeight: 28 },
-  chips: { gap: 5, paddingBottom: 8, alignItems: 'center' },
-  chip: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: C.bgCard,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  chipOn: { backgroundColor: C.accentSoft, borderColor: C.accent },
   body: { flexShrink: 1, minHeight: 0 },
   bodyContent: { paddingBottom: 4 },
   center: { paddingVertical: 32, alignItems: 'center' },
-  providerRow: {
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    borderRadius: 11,
-    backgroundColor: C.bgCard,
+  info: {
+    marginTop: 8,
+    marginBottom: 4,
     borderWidth: 1,
     borderColor: C.border,
-    marginBottom: 5,
-    minHeight: 46,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: C.bgWell,
   },
-  rowPressed: { backgroundColor: C.bgHover },
-  rowDisabled: { opacity: 0.4 },
-  titleLine: { alignItems: 'center', gap: 6 },
+  titleLine: { alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   titleFlex: { flexShrink: 1 },
-  activePill: { paddingHorizontal: 6, paddingVertical: 1 },
-  activePillText: { fontSize: 9 },
-  rowSub: { marginTop: 2 },
-  modelRow: {
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 11,
-    backgroundColor: C.bgCard,
-    borderWidth: 1,
-    borderColor: C.border,
-    marginBottom: 5,
-    minHeight: 46,
-  },
-  modelRowOn: { backgroundColor: C.accentSoft, borderColor: C.accent },
   scopeKicker: { marginTop: 8, marginBottom: 6 },
-  scopeRow: { gap: 5, marginBottom: 8 },
-  scopePill: {
-    flex: 1,
-    minWidth: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-    paddingVertical: 6,
-    minHeight: 30,
-    borderRadius: 9,
-    backgroundColor: C.bgCard,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  scopePillOn: { backgroundColor: C.accent, borderColor: C.accent },
   scopeHint: { lineHeight: 15, marginBottom: 10 },
   applying: { alignItems: 'center', gap: 8, paddingVertical: 6 },
   done: { width: '100%' },

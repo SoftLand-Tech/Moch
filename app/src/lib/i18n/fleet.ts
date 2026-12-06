@@ -1,7 +1,7 @@
 import type { Catalog } from './types'
 
 /**
- * Catalog domain: fleet (mockup screen 7 — /(tabs)/fleet).
+ * Catalog domain: fleet (showcase #fleet/list — /(tabs)/fleet).
  *
  * Only the copy that changed with the redesign lives here; the screen keeps
  * reusing the legacy `fleet.*` keys (translated in all four locales) for the
@@ -10,6 +10,10 @@ import type { Catalog } from './types'
  */
 export const fleet: Catalog = {
   en: {
+    // Bots section row.
+    'fleet.section.bots': 'Bots',
+    'fleet.newBot': 'New bot',
+
     // Runtime queue strip (real moch.fleet.status data).
     'fleet.runtime.slots': '{active} / {slots} active queue slots',
     'fleet.runtime.waiting': '{n} waiting',
@@ -43,6 +47,9 @@ export const fleet: Catalog = {
       'Private journal/finance watcher over my own local files only — never sends anything anywhere.',
   },
   ar: {
+    'fleet.section.bots': 'البوتات',
+    'fleet.newBot': 'بوت جديد',
+
     'fleet.runtime.slots': '{active} / {slots} خانات انتظار نشطة',
     'fleet.runtime.waiting': '{n} في الانتظار',
 
@@ -72,6 +79,9 @@ export const fleet: Catalog = {
       'مراقب يوميّات/مالية خاص على ملفاتي المحلية فقط — لا يرسل أي شيء إلى أي مكان.',
   },
   zh: {
+    'fleet.section.bots': '机器人',
+    'fleet.newBot': '新建机器人',
+
     'fleet.runtime.slots': '{active} / {slots} 个活跃队列槽位',
     'fleet.runtime.waiting': '{n} 个等待中',
 
@@ -98,6 +108,9 @@ export const fleet: Catalog = {
       '仅基于我本地文件的私密日记/财务监控 — 绝不会把任何内容发送到任何地方。',
   },
   fr: {
+    'fleet.section.bots': 'Bots',
+    'fleet.newBot': 'Nouveau bot',
+
     'fleet.runtime.slots': '{active} / {slots} créneaux de file actifs',
     'fleet.runtime.waiting': '{n} en attente',
 

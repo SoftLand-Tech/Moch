@@ -37,19 +37,29 @@ export interface Palette {
   bg: string
   bgCard: string
   bgElev: string
+  /** Raised surface one step above a card — sheet rows, your chat messages. */
+  bgRaised: string
   bgHover: string
+  /** Sunken surface — inputs, keycaps, accordion bodies. */
+  bgWell: string
   inputBg: string
   scrim: string
 
   // Text
   text: string
   textDim: string
+  /** Section labels and the quietest chrome. */
+  textMuted: string
   textFaint: string
 
   // Accent — reserved for primary actions. `onAccent` is the ink that sits on it.
   accent: string
   accentDark: string
   onAccent: string
+  /** Accent ink on a tinted surface (accent text, mono action pills). */
+  accentText: string
+  /** Selection outline drawn over an accent-soft fill. */
+  accentLine: string
 
   // Status
   green: string
@@ -67,6 +77,8 @@ export interface Palette {
 
   border: string
   borderSoft: string
+  /** Stronger hairline — radio outlines, slider tracks. */
+  borderStrong: string
 
   // Messages — the assistant is unboxed (relay) or a soft blob card
   // (mocheme); the user sits in a bubble whose ink is `userText`.
@@ -78,11 +90,21 @@ export interface Palette {
   // outlines the dashed thinking pill (transparent = no outline, relay);
   // btnTint washes the composer's round buttons (transparent = plain, relay).
   blush: string
+  /** Category colours — lavender, blush, cyan. Decorative tints only. */
+  lav: string
+  cyan: string
   thinkBorder: string
   btnTint: string
 }
 
 export interface Shape {
+  /** Leading icon tile — sm/md/lg are 24/28/32 at radius 5. */
+  tileSize: number
+  tileRadius: number
+  /** Minimum height of a list row. */
+  rowMinHeight: number
+  /** Radius of a bottom sheet's top corners. */
+  sheetRadius: number
   radiusCard: number
   radiusBubble: number
   /** The user bubble's bottom-right corner — the speech-bubble tail. */
@@ -103,30 +125,35 @@ export interface Shape {
   drawerRoundedCap: boolean
   /** The header model chip washes with accentSoft. */
   modelChipTint: boolean
-  /** Core UI glyphs render from Mochi's hand-drawn set (mochi-icons/) instead
-   *  of Ionicons — Icon.tsx falls back per-name for unmapped glyphs. */
+  /** UI glyphs come from the Lucide set (assets/lucide/) when on; off falls
+   *  back to Ionicons. Both built-in themes keep it on. */
   mochiIcons: boolean
   askPlaceholder: string
 }
 
 const MOHEME_PALETTE: Palette = {
   // Surfaces — hue-matched to Mochi's visor navy, kept near-black.
-  bg: '#0A0813',
-  bgCard: '#151220',
-  bgElev: '#1A1727',
-  bgHover: '#272535',
-  inputBg: '#1A1727',
+  bg: '#0C0A18',
+  bgCard: '#181528',
+  bgElev: '#211D33',
+  bgRaised: '#211D33',
+  bgHover: '#2A2540',
+  bgWell: '#0F0D1C',
+  inputBg: '#0F0D1C',
   scrim: 'rgba(0,0,0,0.55)',
 
   // Text
-  text: '#FFFFFF',
+  text: '#F7F5FC',
   textDim: '#B4B1C4',
-  textFaint: '#86829B',
+  textMuted: '#726D8E',
+  textFaint: '#8E89A8',
 
   // Accent — Mochi's sprout orange.
   accent: '#F79236',
   accentDark: '#C56F1F',
   onAccent: '#2E1A08',
+  accentText: '#FFB770',
+  accentLine: 'rgba(247,146,54,.5)',
 
   // Status
   green: '#10A37F',
@@ -134,41 +161,49 @@ const MOHEME_PALETTE: Palette = {
   red: '#FF5A5A',
   amber: '#F5A524',
 
-  accentSoft: 'rgba(247,146,54,0.12)',
+  accentSoft: 'rgba(247,146,54,.12)',
   redSoft: 'rgba(255,90,90,0.12)',
   amberSoft: 'rgba(245,165,36,0.12)',
   greenTint: 'rgba(74,222,128,0.12)',
 
-  border: 'rgba(248,239,229,0.11)',
-  borderSoft: 'rgba(248,239,229,0.06)',
+  border: 'rgba(248,239,229,.08)',
+  borderSoft: 'rgba(248,239,229,.06)',
+  borderStrong: 'rgba(248,239,229,.15)',
 
-  userBubble: '#F6ECE1',
-  userText: '#2B283B',
+  userBubble: '#211D33',
+  userText: '#F7F5FC',
   assistantBubble: 'transparent',
 
   blush: '#FA9B6A',
+  lav: '#B4AEDE',
+  cyan: '#5CD6E6',
   thinkBorder: 'rgba(248,239,229,0.25)',
   btnTint: 'rgba(248,239,229,0.06)',
 }
 
 const RELAY_PALETTE: Palette = {
   // Surfaces — hue-matched to the logo cyan, kept near-black.
-  bg: '#060D0F',
-  bgCard: '#121B1D',
-  bgElev: '#162022',
-  bgHover: '#233134',
-  inputBg: '#162022',
+  bg: '#050C0F',
+  bgCard: '#101B20',
+  bgElev: '#18262C',
+  bgRaised: '#18262C',
+  bgHover: '#22353B',
+  bgWell: '#070E11',
+  inputBg: '#070E11',
   scrim: 'rgba(0,0,0,0.55)',
 
   // Text
-  text: '#FFFFFF',
-  textDim: '#AEBDBF',
-  textFaint: '#829396',
+  text: '#F4FAFB',
+  textDim: '#B9C9CC',
+  textMuted: '#6C8084',
+  textFaint: '#86999D',
 
   // Accent — the Relay logo cyan.
   accent: '#39CADB',
   accentDark: '#2795A3',
   onAccent: '#052529',
+  accentText: '#8FE9F4',
+  accentLine: 'rgba(57,202,219,.5)',
 
   // Status
   green: '#10A37F',
@@ -176,57 +211,68 @@ const RELAY_PALETTE: Palette = {
   red: '#FF5A5A',
   amber: '#F5A524',
 
-  accentSoft: 'rgba(57,202,219,0.12)',
+  accentSoft: 'rgba(57,202,219,.12)',
   redSoft: 'rgba(255,90,90,0.12)',
   amberSoft: 'rgba(245,165,36,0.12)',
   greenTint: 'rgba(74,222,128,0.12)',
 
-  border: '#26383A',
-  borderSoft: '#1A2628',
+  border: 'rgba(230,250,252,.08)',
+  borderSoft: 'rgba(230,250,252,.06)',
+  borderStrong: 'rgba(230,250,252,.15)',
 
-  userBubble: '#1F2C2F',
-  userText: '#FFFFFF',
+  userBubble: '#18262C',
+  userText: '#F4FAFB',
   assistantBubble: 'transparent',
 
-  blush: '#829396',
+  blush: '#F0A88A',
+  lav: '#9FB8C6',
+  cyan: '#39CADB',
   thinkBorder: 'transparent',
   btnTint: 'transparent',
 }
 
 const MOHEME_SHAPE: Shape = {
-  radiusCard: 16,
-  radiusBubble: 24,
-  radiusBubbleTail: 8,
-  radiusComposer: 32,
-  radiusChip: 999,
-  composerBorder: 1.5,
-  sendSize: 38,
-  assistantCard: true,
-  assistantAvatar: true,
-  trayHeader: true,
-  dashedThinking: true,
-  drawerRoundedCap: true,
-  modelChipTint: true,
-  mochiIcons: true,
-  askPlaceholder: 'Ask Mochi…',
-}
-
-const RELAY_SHAPE: Shape = {
+  tileSize: 28,
+  tileRadius: 5,
+  rowMinHeight: 42,
+  sheetRadius: 18,
   radiusCard: 12,
-  radiusBubble: 20,
-  radiusBubbleTail: 20,
-  radiusComposer: 26,
-  radiusChip: 13,
-  composerBorder: 1,
-  sendSize: 34,
+  radiusBubble: 12,
+  radiusBubbleTail: 4,
+  radiusComposer: 18,
+  radiusChip: 7,
+  composerBorder: 1.5,
+  sendSize: 28,
   assistantCard: false,
-  assistantAvatar: false,
+  assistantAvatar: true,
   trayHeader: false,
   dashedThinking: false,
   drawerRoundedCap: false,
-  modelChipTint: false,
-  mochiIcons: false,
-  askPlaceholder: 'Ask Mochi',
+  modelChipTint: true,
+  mochiIcons: true,
+  askPlaceholder: 'Ask Mochi or enter a command…',
+}
+
+const RELAY_SHAPE: Shape = {
+  tileSize: 28,
+  tileRadius: 5,
+  rowMinHeight: 42,
+  sheetRadius: 18,
+  radiusCard: 12,
+  radiusBubble: 12,
+  radiusBubbleTail: 4,
+  radiusComposer: 18,
+  radiusChip: 7,
+  composerBorder: 1,
+  sendSize: 28,
+  assistantCard: false,
+  assistantAvatar: true,
+  trayHeader: false,
+  dashedThinking: false,
+  drawerRoundedCap: false,
+  modelChipTint: true,
+  mochiIcons: true,
+  askPlaceholder: 'Ask Mochi or enter a command…',
 }
 
 const PALETTES: Record<ThemeId, Palette> = { mocheme: MOHEME_PALETTE, relay: RELAY_PALETTE }
@@ -309,6 +355,40 @@ export const THEME_OPTIONS: { id: ThemeId; name: string; desc: string; swatches:
 ]
 
 export const FONT = { regular: '400', medium: '500', bold: '700' } as const
+
+/**
+ * Named static font families (loaded in app/_layout.tsx). Set `fontFamily`
+ * only — with static fonts also setting `fontWeight` makes Android synthesise
+ * a second bold.
+ */
+export const FF = {
+  regular: 'Inter_400Regular',
+  medium: 'Inter_500Medium',
+  semibold: 'Inter_600SemiBold',
+  bold: 'Inter_700Bold',
+  mono: 'JetBrainsMono_400Regular',
+  monoMedium: 'JetBrainsMono_500Medium',
+} as const
+
+/** Motion durations (ms). Press is `fast`; menus/sheets enter in `menu`–`enter`. */
+export const MOTION = { fast: 160, menu: 220, enter: 320 } as const
+
+/** The one easing curve for entering surfaces and press returns. */
+/**
+ * The one easing curve, created on first use. `Easing.bezier` is evaluated
+ * lazily so this module — imported by every route — does not depend on
+ * `react-native` exposing `Easing` at import time (the route-import harness
+ * stubs the module, and a device with a partial RN surface must still boot).
+ */
+let easeCache: ((t: number) => number) | null = null
+export function ease(): (t: number) => number {
+  if (!easeCache) {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { Easing } = require('react-native') as typeof import('react-native')
+    easeCache = Easing.bezier(0.22, 1, 0.36, 1)
+  }
+  return easeCache
+}
 
 /** ChatGPT-style pill. `size` is the pill height; radius is always half of it. */
 export function pill(height: number) {

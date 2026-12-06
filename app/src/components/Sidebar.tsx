@@ -11,7 +11,6 @@ import {
   PanResponder,
   Platform,
   ScrollView,
-  SectionList,
   TextInput,
   useWindowDimensions,
 } from 'react-native'
@@ -19,7 +18,21 @@ import type { GestureResponderEvent, PanResponderGestureState, TextStyle, ViewSt
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
 import { Icon } from './Icon'
 import { MochiMark } from './MochiMark'
-import { Field, HeaderButton, Kicker, Txt } from './ui'
+import {
+  Card,
+  Field,
+  GhostBtn,
+  HeaderButton,
+  IconBtn,
+  IconTile,
+  Kicker,
+  PillBtn,
+  PrimaryBtn,
+  RoundBtn,
+  Row,
+  SectionLabel,
+  Txt,
+} from './ui'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   useKeyboardState,
@@ -29,7 +42,7 @@ import RAnimated, { useAnimatedStyle } from 'react-native-reanimated'
 import { router, usePathname } from 'expo-router'
 import { useStore } from '@nanostores/react'
 import { isConnected as isConnectedAtom } from '../lib/gateway'
-import { archivedIds, groupChats, pinnedIds } from '../lib/chatListState'
+import { archivedIds, pinnedIds } from '../lib/chatListState'
 import type { RowStatus } from '../lib/attention'
 import { thinkerAtom } from '../lib/thinker'
 import { ocListSessions, ocSessionDir, describeOcError, type OcSession } from '../lib/opencodeClient'
@@ -45,7 +58,9 @@ import {
 } from '../lib/sidebarKeyboard'
 import { C, useStyles } from '../lib/theme'
 import { useReduceMotion } from './useReduceMotion'
+import { activeBotAtom } from '../lib/fleet'
 import { detachedSessionIdsAtom, Identity } from '../lib/workspace'
+import { DEFAULT_BOT_LABEL } from '../lib/botRosterMeta'
 import { ProjectDialogs, type ProjectDialogRequest } from './ProjectList'
 import { BotsRoster } from './BotsRoster'
 import { tr, localeAtom, useDir } from '../lib/strings'
@@ -91,16 +106,6 @@ export function ageLabel(ms?: number): string {
 /** Drawer rows that are hermes-only surfaces — dropped in OpenCode mode. */
 const OC_HIDDEN_NAV_KEYS = new Set(['inbox', 'automations', 'library'])
 
-/** Section labels come from `groupChats` in English; translate by group key. */
-const SECTION_LABEL_KEYS: Record<string, string> = {
-  pinned: 'chrome.drawer.chatsPinned',
-  today: 'common.today',
-  yesterday: 'common.yesterday',
-  week: 'chrome.drawer.chatsWeek',
-  older: 'chrome.drawer.chatsOlder',
-  archived: 'chrome.drawer.chatsArchived',
-}
-
 export interface NavItem {
   key: string
   label: string
@@ -119,7 +124,7 @@ export interface NavItem {
 export interface RecentChat {
   id: string
   title: string
-  /** Wall-clock ms of the chat's latest activity — drives the section grouping. */
+  /** Wall-clock ms of the chat's latest activity — drives the row's age. */
   ts?: number
   /**
    * Live status of the conversation: `input` (yellow — the agent asked
@@ -175,14 +180,14 @@ interface Props {
   /**
    * Per-project recent chats (session id → its most recent rows), supplied by
    * ScreenShell from the same `session.list` rows the drawer list already
-   * renders. Drives the expandable project rows: tapping a project also opens
-   * an inline mini-list of up to five of its conversations. No project key =
-   * no conversations yet (the row stays a plain row, no dead expansion).
+   * renders. Retained in the props contract for `ScreenShell`; the rebuilt
+   * workspace sidebar renders one flat chat list instead of per-project
+   * mini-lists, so it is not read here.
    */
   projectChats?: Record<string, RecentChat[]>
   /**
-   * "More" under a project's mini-list: the owner activates the project and
-   * navigates to the Chats screen (which filters on the active project).
+   * "More" under a project's mini-list: retained in the props contract for
+   * `ScreenShell` (see `projectChats`); unused by the rebuilt panel.
    */
   onProjectChatsMore?: (id: string) => void
   /** Bots mode roster source (`profiles.list` via `fleetProfiles`). */
@@ -203,15 +208,6 @@ interface Props {
   onRename?: (id: string, title: string) => Promise<string | null>
   onDelete?: ChatAction
   footer?: React.ReactNode
-}
-
-interface Section {
-  key: string
-  label: string
-  data: RecentChat[]
-  collapsible?: boolean
-  /** Real item count — a collapsed section reports data=[] but still shows its header. */
-  count?: number
 }
 
 /**
@@ -256,7 +252,7 @@ function usePopFade(visible: boolean, inMs = 150, outMs = 130) {
 // EDGE_W: width of the edge catch strip while closed (left edge in LTR, right
 // edge in RTL). Kept at 28 with no hitSlop — taps starting inside the strip
 // are swallowed (RN has no touch re-dispatch), so the strip stays narrow AND
-// starts below the top bar (EDGE_TOP_GAP) so it never covers the hamburger.
+// starts below the top bar (EDGE_TOP_GAP) so it never covers its controls.
 const EDGE_W = 28
 // The top bar's bottom edge sits at insets.top + 52 (paddingTop 6 + 38dp
 // circle + paddingBottom 8); 56 leaves a little slack under it.
@@ -277,27 +273,10 @@ const SNAP_MS = 180
 export const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
 
 /**
- * Compact 1-2 character monogram for a project's rail badge (Concept #3).
- * Multi-word names take initials ("Moch App" → "MA"); single words take the
- * first two characters ("Recipe" → "RE").
- */
-function projectMonogram(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean)
-  if (!parts.length) return 'P'
-  if (parts.length >= 2) {
-    return `${Array.from(parts[0])[0] ?? ''}${Array.from(parts[1])[0] ?? ''}`.toUpperCase()
-  }
-  return Array.from(parts[0]).slice(0, 2).join('').toUpperCase()
-}
-
-/**
  * Concept #3 drawer width: 56dp project rail + focused right pane, capped at
  * 304dp so it leaves the conversation peeking cleanly on phones and tablets.
  */
 export const drawerPanelWidth = (windowWidth: number) => Math.min(windowWidth * 0.86, 304)
-
-/** SectionList keyExtractor hoisted to module scope for identity stability. */
-const chatKey = (c: RecentChat) => c.id
 
 /** The real Mochi design (mochi-svgs/mochi.svg) rasterized static, one per
     running-automation slot, in the app's three signal colors. */
@@ -336,28 +315,17 @@ export function settleTo(anim: Animated.Value, toValue: 0 | 1, duration: number)
 }
 
 /**
- * ChatGPT-style slide-in sidebar. Layout (UX pass — one scan, top to bottom):
+ * Workspace sidebar (SPEC-NEXT §5, showcase `#sidebar/main`), rebuilt on the
+ * kit:
  *
- *   panel (292dp, bgCard, hairline side border, 12dp gutters)
- *   ├─ MochiMark + "Moch" + search affordance + close
- *   ├─ Sessions | Bots Segmented (identity state stays in lib/workspace) —
- *   │  the ONLY place the two surfaces meet; their contents never mix
- *   ├─ Sessions body, in priority order:
- *   │  1. "+ New chat" — a full-width accent action, always in the same spot
- *   │  2. Projects (expandable, with per-project recent chats)
- *   │  3. Workspace — the six destinations as full-width labelled rows
- *   │  4. Recent Chats — grouped, ≥48dp rows, bot sessions NEVER appear
- *   │  (OpenCode mode swaps the chat list for the server's sessions)
- *   ├─ Bots body: BotsRoster cards + dashed "+ New bot"
- *   ├─ amber pending-questions card (owner-provided footer)
- *   └─ bottom bar: Settings as a labelled row (icon + text), pinned to the
- *      panel's bottom edge — no floating icon-only button
- *
- * The old layout competed with itself: the workspace grid sat ABOVE the
- * projects it scopes, "New chat" was an 11px text link trailing the Recent
- * Chats heading, and Settings was a floating centred gear with no label.
- * Everything here is now one column of ≥48dp targets in a fixed order, so
- * the eye learns one path: act → scope → navigate → resume.
+ *   header (bare MochiMark + "Workspace" + collapse)
+ *   project card (current project + a terminal button + Chats / Settings)
+ *   "chat as" row (opens the bots roster — the Sessions | Bots switch)
+ *   Chats (count + round plus, search, rows with the long-press menu) —
+ *     or the Bots roster in the Bots identity
+ *   collapsible Tools (the drawer's nav rows, a Terminal pill in the header)
+ *   pending-questions footer
+ *   bottom bar (Projects · Settings · Inbox)
  *
  * Implemented as an overlay rather than a Drawer navigator: the app already
  * routes through expo-router tabs, and an overlay keeps that intact while
@@ -365,14 +333,12 @@ export function settleTo(anim: Animated.Value, toValue: 0 | 1, duration: number)
  * (RTL) the panel docks to the RIGHT edge and both the open/close animation
  * and its drag gestures mirror — the shared 0→1 progress value is unchanged.
  *
- * All sessions live here. The list is grouped into sections (Pinned / Today /
- * Yesterday / Previous 7 days / Older / Archived) and every row exposes its
- * actions through long-press or the trailing ⋯ button: pin, rename, archive,
- * delete. Like ChatGPT, the menu is a small popover anchored AT the row you
- * pressed — not a bottom sheet — with icon rows and no Cancel (tapping
- * outside closes it), and every overlay fades/scales in and out instead of
- * popping solid. Dialogs are in-app overlays rather than Alert.alert because
- * react-native-web's Alert is a silent no-op.
+ * Every chat row exposes its actions through long-press or the trailing ⋯
+ * button: pin, rename, archive, delete. Like ChatGPT, the menu is a small
+ * popover anchored AT the row you pressed — not a bottom sheet — with icon
+ * rows and no Cancel (tapping outside closes it), and every overlay fades and
+ * scales in and out instead of popping solid. Dialogs are in-app overlays
+ * rather than Alert.alert because react-native-web's Alert is a silent no-op.
  */
 export function Sidebar({
   open,
@@ -390,8 +356,6 @@ export function Sidebar({
   onProject,
   onNewProject,
   onProjectMenu,
-  projectChats: _projectChats,
-  onProjectChatsMore: _onProjectChatsMore,
   profiles,
   onOpenBot,
   onNewBot,
@@ -525,23 +489,19 @@ export function Sidebar({
   // exported helper so both map finger pixels to the same 0→1 progress.
   const panelWidth = drawerPanelWidth(width)
   const [query, setQuery] = useState('')
-  // Concept #3 right-pane mode: 'sessions' (default — scoped to the active
-  // project on the rail), 'bots' (Hermes mode only), or 'tools' (Workspace).
-  const [pane, setPane] = useState<'sessions' | 'bots' | 'tools'>(() =>
-    !ocMode && identity === 'bots' ? 'bots' : 'sessions',
-  )
+  // Tools is a collapsible section in the panel body (showcase `#sidebar/main`).
+  const [toolsOpen, setToolsOpen] = useState(true)
+  // Archived chats stay hidden behind their own collapsible section, as before.
+  const [archOpen, setArchOpen] = useState(false)
+  // Project switcher: tapping the project card header reveals this inline list
+  // (its mutations reuse ProjectDialogs, exactly as the old project rail did).
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [projectDialogReq, setProjectDialogReq] = useState<ProjectDialogRequest>(null)
   const projectDialogSeq = useRef(0)
   const nextProjectSeq = useCallback(() => {
     projectDialogSeq.current += 1
     return projectDialogSeq.current
   }, [])
-  useEffect(() => {
-    if (ocMode && pane === 'bots') setPane('sessions')
-  }, [ocMode, pane])
-  useEffect(() => {
-    if (!open) setProjectDialogReq(null)
-  }, [open])
 
   const namedProjects = useMemo(
     () => projects.filter((p) => !p.isNoProject),
@@ -551,6 +511,7 @@ export function Sidebar({
     () => (activeProjectId == null ? null : namedProjects.find((p) => p.id === activeProjectId) ?? null),
     [activeProjectId, namedProjects],
   )
+  const activeProjectName = activeProject?.name ?? tr('sidebar.personal')
 
   // OpenCode sessions filtered to the active project (Concept #3: choosing a
   // project shows ONLY that project's sessions; Personal shows unassigned ones).
@@ -570,12 +531,36 @@ export function Sidebar({
       return (c.title ?? '').toLowerCase().includes(q)
     }).slice(0, 30)
   }, [ocSessions, ocStoredIds, projects, activeProject, query, detachedSessionIds])
-  const [archOpen, setArchOpen] = useState(false)
 
-  // Number of named bots, for the mockup's "Bots (n)" segment label.
-  const botsN = useMemo(
-    () => (profiles ?? []).filter((p) => p.name !== 'default').length,
-    [profiles],
+  // The current "chat as" identity: the active bot's display name, else the
+  // default agent's, else the launch profile's bare label.
+  const activeBot = useStore(activeBotAtom)
+  const botName = useMemo(() => {
+    const list = profiles ?? []
+    const cur = activeBot ? list.find((p) => p.name === activeBot) : undefined
+    if (cur) return cur.title
+    const def = list.find((p) => p.isDefault)
+    return def?.title ?? DEFAULT_BOT_LABEL
+  }, [activeBot, profiles])
+
+  // Tools = the drawer's destinations minus Chats (the project card's button)
+  // and Terminal (the section header's pill).
+  const toolsNav = useMemo(
+    () => shownNav.filter((n) => n.key !== 'chat' && n.key !== 'terminal'),
+    [shownNav],
+  )
+
+  // Bottom bar: derive presence/badges from the shell's arrays so a route the
+  // thinker mode hides (Inbox in OpenCode) never renders a dead button.
+  const settingsItem = useMemo(
+    () => (shownBottomNav ?? []).find((n) => n.key === 'settings')
+      ?? { key: 'settings', label: tr('sidebar.settings'), icon: 'settings-outline' as const },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shownBottomNav, locale],
+  )
+  const inboxItem = useMemo(
+    () => shownNav.find((n) => n.key === 'inbox'),
+    [shownNav],
   )
 
   // Per-chat action state. The three overlays are mutually exclusive.
@@ -614,7 +599,7 @@ export function Sidebar({
   const renameKbPad = useAnimatedStyle(() => ({
     paddingBottom: Math.max(24 - kb.height.value, 24),
   }))
-  // The panel body (results + footer + bottom nav) is the SINGLE bottom-inset
+  // The panel body (results + footer + bottom bar) is the SINGLE bottom-inset
   // owner: at rest it keeps the panel's gutter above the nav bar, and while
   // the IME is up the (negative) height wins so the footer/bottom bar land
   // flush on the keys — no stacked safe-area inset, no dead band. Clamping
@@ -675,100 +660,6 @@ export function Sidebar({
   const moveSeenRef = useRef(false)
   const firstRun = useRef(true)
 
-  // Rail & Tools pane helpers (Concept #3)
-  const toolsNav = useMemo(
-    () => shownNav.filter((n) => n.key !== 'chat'),
-    [shownNav],
-  )
-  const toolsBadgeCount = useMemo(
-    () => toolsNav.reduce((sum, n) => sum + (n.badge && n.badge > 0 ? n.badge : 0), 0),
-    [toolsNav],
-  )
-  const toolsHasRunning = useMemo(
-    () => toolsNav.some((n) => (n.mochis ?? 0) > 0),
-    [toolsNav],
-  )
-  const settingsItem = useMemo(
-    () => (shownBottomNav ?? []).find((n) => n.key === 'settings') ?? { key: 'settings', label: tr('sidebar.settings'), icon: 'settings-outline' as const },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [shownBottomNav, locale],
-  )
-
-  // ── Navigation rows ("Workspace") ────────────────────────────────────────
-  // UX pass: the old 2-column tile grid rendered label-ONLY tiles at 32dp —
-  // no icon to scan by, targets under the 48dp floor, and a grid that read
-  // as a tag cloud competing with Projects above the chats. The destinations
-  // are now full-width rows in ONE column: leading icon (the scannable
-  // signal), label, then the same trailing indicators as before (running
-  // automations keep their mini-Mochis, inbox keeps its amber count pill).
-  const renderNavRow = (item: NavItem) => {
-    const on = item.key === activeKey
-    return (
-      <Pressable
-        key={item.key}
-        style={({ pressed }) => [
-          s.navRow,
-          { flexDirection: dir.row },
-          on && s.navRowOn,
-          pressed && s.rowPressed,
-        ]}
-        onPress={() => {
-          onNav(item.key)
-          onClose()
-        }}
-        accessibilityRole="button"
-        accessibilityState={{ selected: on }}
-        accessibilityLabel={item.label}
-      >
-        <Icon name={item.icon} size={19} color={on ? C.accent : C.textDim} />
-        <Txt
-          size={13.5}
-          weight="600"
-          color={on ? C.text : C.textDim}
-          numberOfLines={1}
-          style={s.navRowLabel}
-        >
-          {item.label}
-        </Txt>
-        {item.mochis ? (
-          <View
-            style={[s.mochiRunRow, { flexDirection: dir.row }]}
-            accessibilityLabel={
-              item.mochis === 1
-                ? tr('sidebar.running.one')
-                : tr('sidebar.running.many', { n: item.mochis })
-            }
-          >
-            {Array.from({ length: Math.min(item.mochis, 3) }).map((_, i) => (
-              <Image
-                key={i}
-                source={MOCHI_RUN[i]}
-                style={[s.mochiMini, i > 0 && (dir.rtl ? s.mochiMiniOverlapRtl : s.mochiMiniOverlap)]}
-              />
-            ))}
-            {item.mochis > 3 ? (
-              <Txt size={9.5} weight="700" color={C.textFaint} style={s.mochiMore}>
-                +{item.mochis - 3}
-              </Txt>
-            ) : null}
-          </View>
-        ) : null}
-        {item.badge ? (
-          <View style={[s.navBadge, item.key === 'inbox' ? s.navBadgeAmber : s.navBadgeTint]}>
-            <Txt size={10} weight="700" color={item.key === 'inbox' ? C.amber : C.textDim}>
-              {item.badge > 9 ? '9+' : item.badge}
-            </Txt>
-          </View>
-        ) : null}
-      </Pressable>
-    )
-  }
-
-  const renderNavList = (items: NavItem[]) => {
-    if (!items.length) return null
-    return <View style={s.navList}>{items.map((item) => renderNavRow(item))}</View>
-  }
-
   // Open/close slide. A layout effect on the `open` prop flip, so no extra
   // render sits between the tap/gesture-release and the first animated frame;
   // the tree is already mounted (from the first open on). First run is a no-op:
@@ -782,7 +673,7 @@ export function Sidebar({
     if (open) {
       setDormant(false)
       setQuery('')
-      // Fixed-duration leg, identical to the hamburger-open animation,
+      // Fixed-duration leg, identical to the drawer-open animation,
       // starting wherever the drag released: one consistent glide the user
       // already knows. (Scaling the duration by remaining distance made the
       // release speed depend on the release point — a fast whip from mid-drag
@@ -800,6 +691,8 @@ export function Sidebar({
     setRenaming(null)
     setConfirming(null)
     setDialogError(null)
+    setPickerOpen(false)
+    setProjectDialogReq(null)
     searchInputRef.current?.blur()
     const a = Animated.timing(anim, { toValue: 0, duration: CLOSE_MS, easing: Easing.in(Easing.cubic), useNativeDriver: true })
     a.start(({ finished }) => {
@@ -818,33 +711,6 @@ export function Sidebar({
     return () => sub.remove()
   }, [open])
 
-  // One oc row — rendered inside the active project's OpenCode sessions list.
-  const renderOcRow = (c: OcSession) => (
-    <Pressable
-      key={c.id}
-      style={({ pressed }) => [s.recentRow, { flexDirection: dir.row }, pressed && s.recentRowPressed]}
-      onPress={() => {
-        onClose()
-        // Navigate FIRST, same contract as the hermes recent-chat rows and
-        // every other deep-link hand-off. This row used to only call
-        // openOcChat, so tapping an OC session while the Browser/Terminal
-        // tab was focused silently swapped the chat underneath without
-        // bringing it on screen.
-        router.navigate('/(tabs)/chat')
-        void openOcChat(c.id, c.title).catch(() => {})
-      }}
-      accessibilityRole="button"
-      accessibilityLabel={tr('chrome.drawer.openOc', { title: c.title || tr('sidebar.untitled') })}
-    >
-      <Txt size={12} weight="600" color={C.textDim} numberOfLines={1} style={s.recentTitle}>
-        {c.title || tr('sidebar.untitled')}
-      </Txt>
-      {c.time?.updated ? (
-        <Txt size={10} color={C.textFaint} mono numberOfLines={1}>{formatOcTime(c.time.updated)}</Txt>
-      ) : null}
-    </Pressable>
-  )
-
   const searching = query.trim().length > 0
 
   const filtered = useMemo(() => {
@@ -854,18 +720,20 @@ export function Sidebar({
     return recent.filter((c) => c.title.toLowerCase().includes(q))
   }, [recent, query])
 
-  const sections = useMemo<Section[]>(() => {
-    if (searching) return [{ key: 'results', label: '', data: filtered }]
-    const groups = groupChats(recent, pinned, archived)
-    return groups.map((g) => ({
-      key: g.key,
-      label: g.label,
-      // Collapsed archive keeps its header but hides its rows.
-      data: g.key === 'archived' && !archOpen ? [] : g.items,
-      collapsible: g.key === 'archived',
-      count: g.items.length,
-    }))
-  }, [recent, pinned, archived, searching, filtered, archOpen])
+  // Non-archived rows, pinned first (the old drawer bubbled pinned chats to
+  // the top); archived chats live behind their own collapsible section.
+  const visibleChats = useMemo(() => {
+    if (searching) return filtered
+    const active = filtered.filter((c) => !archived.includes(c.id))
+    return [
+      ...active.filter((c) => pinned.includes(c.id)),
+      ...active.filter((c) => !pinned.includes(c.id)),
+    ]
+  }, [filtered, searching, archived, pinned])
+  const archivedChats = useMemo(
+    () => (searching ? [] : recent.filter((c) => archived.includes(c.id))),
+    [recent, searching, archived],
+  )
 
   // A2-22: memoized so the interpolation node (and its native-driver
   // attachment) isn't rebuilt on every render during search typing or churn.
@@ -885,9 +753,10 @@ export function Sidebar({
   }
 
   /**
-   * ChatGPT-style: the menu pops open AT the row that was pressed.
-   * Stable identity (reads width through widthRef) so RecentRow and the
-   * SectionList callbacks never churn (A2-18).
+   * ChatGPT-style: the menu pops open AT the row that was pressed. The kit
+   * `Row` does not forward the press event, so the trailing ⋯ button (which
+   * can) supplies the anchor; a long-press on the row itself falls back to a
+   * best-effort position. Stable identity (width read through widthRef).
    */
   const handleRowMenu = useCallback((c: RecentChat, e?: GestureResponderEvent) => {
     const n = e?.nativeEvent
@@ -934,12 +803,11 @@ export function Sidebar({
   }
 
   // ── A2-21: edge swipe to open (mirrored in RTL) ──────────────────────────
-  // Lives on a 28dp strip on the leading edge that only exists while closed
-  // (see the root JSX). Positive-dx-only claim in LTR (negative in RTL) so
-  // opposite drags never grab; onStart is false so taps stay inert (accepted
-  // dead zone). The gesture finger-tracks via JS setValue on the native-driven
-  // `anim`; releases that open route through onRequestOpen so the layout
-  // effect owns the final leg.
+  // Lives on a 28dp strip on the leading edge that only exists while closed.
+  // Positive-dx-only claim in LTR (negative in RTL) so opposite drags never
+  // grab; onStart is false so taps stay inert (accepted dead zone). Releases
+  // that open route through onRequestOpen so the layout effect owns the final
+  // leg.
   const edgePan = useMemo(() => {
     const settle = (_e: GestureResponderEvent, g: PanResponderGestureState) => {
       const opening = dir.rtl ? g.vx < -FLICK : g.vx > FLICK
@@ -977,18 +845,12 @@ export function Sidebar({
   }, [anim, dir.rtl])
 
   // ── A2-21: drag toward the leading edge to close (mirrored in RTL) ────────
-  // Capture-phase so it beats the row Pressables, the 350ms long-press, the
-  // scrim tap and SectionList scrolling — but only on horizontal-dominant
-  // drags while open, with no dialog up and the search field not focused
-  // (text-selection drags must keep selecting). Dialogs render as later
-  // siblings above the panel, so they never even reach these handlers.
-  //
-  // While the IME is up, a horizontal panel drag is a ONE-GESTURE dismissal:
-  // the panel claims it, hides the keyboard on grant, freezes progress at 1
-  // for that gesture and settles back open on release. The same gesture can
-  // never also close the drawer. Search-focused drags stay unclaimed (native
-  // selection), and a search-opened keyboard is therefore never dismissed by
-  // a panel drag either.
+  // Capture-phase so it beats the row Pressables, the long-press, the scrim
+  // tap and scrolling — but only on horizontal-dominant drags while open,
+  // with no dialog up and the search field not focused (text-selection drags
+  // must keep selecting). While the IME is up, a horizontal panel drag is a
+  // ONE-GESTURE dismissal that settles back open; the same gesture can never
+  // also close the drawer.
   const panelPan = useMemo(() => {
     const dragState = (): PanelDragState => ({
       open: openRef.current,
@@ -1065,91 +927,9 @@ export function Sidebar({
     })
   }, [anim, dir.rtl])
 
-  // ── A2-18: stable identities for everything the SectionList re-renders ────
+  // A2-18: stable identities for everything the list re-renders.
   const handleCloseDrawer = useCallback(() => onCloseRef.current?.(), [])
   const handleOpenChat = useCallback((id: string) => onOpenChatRef.current(id), [])
-  const activeProjectName = activeProject?.name ?? tr('sidebar.personal')
-
-  const renderItem = useCallback(
-    ({ item: c }: { item: RecentChat }) => (
-      <RecentRow
-        c={c}
-        locale={locale}
-        isPinned={pinned.includes(c.id)}
-        onOpenChat={handleOpenChat}
-        onCloseDrawer={handleCloseDrawer}
-        onMenu={handleRowMenu}
-      />
-    ),
-    [pinned, handleOpenChat, handleCloseDrawer, handleRowMenu, locale],
-  )
-
-  const renderSectionHeader = useCallback(
-    ({ section }: { section: Section }) => {
-      // `locale` is read through tr() below, not as a value — keep it in the
-      // deps so a language switch re-renders the section headers.
-      void locale
-      if (!section.label) return null
-      const labelKey = SECTION_LABEL_KEYS[section.key]
-      const label = labelKey ? tr(labelKey) : section.label
-      if (section.collapsible) {
-        return (
-          <Pressable
-            style={[s.sectionLabelRow, { flexDirection: dir.row }]}
-            onPress={() => setArchOpen((v) => !v)}
-            accessibilityLabel={`${tr(archOpen ? 'sidebar.collapse' : 'sidebar.expand')} ${tr('sidebar.archivedChats')}`}
-          >
-            <Kicker style={s.sectionKicker}>
-              {label} ({section.count ?? 0})
-            </Kicker>
-            <Icon name={archOpen ? 'chevron-up' : 'chevron-down'} size={12} color={C.textFaint} />
-          </Pressable>
-        )
-      }
-      return (
-        <View style={[s.sectionLabelRow, { flexDirection: dir.row }]}>
-          <Kicker style={s.sectionKicker}>{label}</Kicker>
-        </View>
-      )
-    },
-    [archOpen, dir.row, locale, s.sectionKicker, s.sectionLabelRow],
-  )
-
-  const renderSectionFooter = useCallback(() => <View style={s.sectionGap} />, [s.sectionGap])
-
-  const listEmpty = useCallback(() => {
-    // `locale` keeps the empty-state copy in the deps (tr() reads the atom).
-    void locale
-    if (searching) {
-      return (
-        <Txt size={13} color={C.textFaint} style={s.noMatch}>
-          {tr('sidebar.noMatch', { query: query.trim() })}
-        </Txt>
-      )
-    }
-    return (
-      <View style={s.emptyProj}>
-        <MochiMark size={38} mood="sleepy" />
-        <Txt size={13} color={C.textFaint} center style={s.emptyProjText}>
-          {tr('chrome.drawer.noProjectChats', { name: activeProjectName })}
-        </Txt>
-        <Pressable
-          style={({ pressed }) => [s.emptyNewBtn, { flexDirection: dir.row }, pressed && s.newChatBtnPressed]}
-          onPress={() => {
-            onNewChat()
-            onClose()
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={tr('sidebar.newChat')}
-        >
-          <Icon name="add" size={16} color={C.onAccent} />
-          <Txt size={12.5} weight="700" color={C.onAccent}>
-            {tr('sidebar.newChat')}
-          </Txt>
-        </Pressable>
-      </View>
-    )
-  }, [searching, query, locale, activeProjectName, dir.row, onNewChat, onClose, s.noMatch, s.emptyProj, s.emptyProjText, s.emptyNewBtn, s.newChatBtnPressed])
 
   // A2-22: memoized dialog scales — stable interpolation nodes.
   const menuScale = useMemo(() => menuAnim.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] }), [menuAnim])
@@ -1213,20 +993,363 @@ export function Sidebar({
       }
     : { left: 0, borderRightWidth: 1, borderRightColor: C.border }
 
-  const showFooter = !ocMode && pane === 'sessions' && footer != null
-  const railEdge: ViewStyle = dir.rtl
-    ? { borderLeftWidth: 1, borderLeftColor: C.borderSoft }
-    : { borderRightWidth: 1, borderRightColor: C.borderSoft }
-  const activeBarEdge: ViewStyle = dir.rtl
-    ? { right: 0, borderTopLeftRadius: 3, borderBottomLeftRadius: 3 }
-    : { left: 0, borderTopRightRadius: 3, borderBottomRightRadius: 3 }
+  const botsView = !ocMode && identity === 'bots'
+  const showFooter = !ocMode && !botsView && footer != null
+
+  const go = (key: string) => {
+    onNav(key)
+    onClose()
+  }
+
+  const toggleIdentity = () => {
+    if (ocMode) return
+    onIdentity(identity === 'bots' ? 'sessions' : 'bots')
+  }
+
+  const openProjectMenu = (p: ProjectRow) => {
+    nextProjectSeq()
+    onProjectMenu?.(p)
+    setProjectDialogReq({ kind: 'menu', project: p, seq: projectDialogSeq.current })
+  }
+  const openNewProject = () => {
+    nextProjectSeq()
+    setProjectDialogReq({ kind: 'new', seq: projectDialogSeq.current })
+  }
+  const selectProject = (id: string | null) => {
+    onProject(id)
+    setPickerOpen(false)
+  }
+
+  // The current-project card (showcase .dcard): tile + name, a round terminal
+  // button, then the Chats / Settings buttons. The tile+name is pressable to
+  // reveal the inline project switcher (select / new / per-project actions).
+  const projectCard = (
+    <Card style={s.projCard}>
+      <View style={[s.projRow, { flexDirection: dir.row }]}>
+        <Pressable
+          onPress={() => setPickerOpen((v) => !v)}
+          style={({ pressed }) => [s.projNameHit, { flexDirection: dir.row }, pressed && s.projNamePressed]}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: pickerOpen }}
+          accessibilityLabel={tr('chrome.drawer.switchProject', { name: activeProjectName })}
+        >
+          <IconTile name="folder" />
+          <Txt size={14.5} weight="700" numberOfLines={1} style={s.grow}>
+            {activeProjectName}
+          </Txt>
+          <Icon name={pickerOpen ? 'chevron-up' : 'chevron-down'} size={14} color={C.textFaint} />
+        </Pressable>
+        <RoundBtn
+          icon="square-terminal"
+          size={28}
+          onPress={() => go('terminal')}
+          accessibilityLabel={tr('sidebar.terminal')}
+        />
+      </View>
+
+      {pickerOpen ? (
+        <View style={s.picker}>
+          <Row
+            lead={<View style={[s.pickerDot, { backgroundColor: activeProjectId == null ? C.accent : C.textFaint }]} />}
+            title={tr('sidebar.personal')}
+            selected={activeProjectId == null}
+            onPress={() => selectProject(null)}
+            accessibilityLabel={tr('chrome.drawer.switchProject', { name: tr('sidebar.personal') })}
+          />
+          {namedProjects.map((p) => (
+            <Row
+              key={p.id}
+              lead={<View style={[s.pickerDot, { backgroundColor: p.color || C.accent }]} />}
+              title={p.name}
+              selected={activeProjectId === p.id}
+              onPress={() => selectProject(p.id)}
+              onLongPress={() => openProjectMenu(p)}
+              accessibilityLabel={tr('chrome.drawer.switchProject', { name: p.name })}
+            />
+          ))}
+          <Row
+            lead={<Icon name="plus" size={16} color={C.accent} />}
+            title={tr('sidebar.newProject')}
+            onPress={openNewProject}
+            accessibilityLabel={tr('sidebar.newProject')}
+          />
+        </View>
+      ) : null}
+
+      <View style={[s.projBtns, { flexDirection: dir.row }]}>
+        <GhostBtn
+          style={s.projBtn}
+          onPress={() => go('chat')}
+          accessibilityLabel={tr('sidebar.chatsSection')}
+        >
+          <Icon name="message-square" size={15} color={C.text} />
+          <Txt size={12.5} weight="500">{tr('sidebar.chatsSection')}</Txt>
+        </GhostBtn>
+        <GhostBtn
+          style={s.projBtn}
+          onPress={() => go('settings')}
+          accessibilityLabel={tr('sidebar.settings')}
+        >
+          <Icon name="sliders-horizontal" size={15} color={C.text} />
+          <Txt size={12.5} weight="500">{tr('sidebar.settings')}</Txt>
+        </GhostBtn>
+      </View>
+    </Card>
+  )
+
+  // "Chat as" row — opens the bots roster (today's Sessions | Bots switch).
+  const chatAsRow = (
+    <Row
+      lead={<IconTile name="bot" />}
+      title={
+        <View>
+          <Txt size={9.5} weight="600" color={C.textMuted} style={{ letterSpacing: dir.rtl ? 0 : 1 }}>
+            {tr('sidebar.chatAs')}
+          </Txt>
+          <Txt size={13.5} weight="600" numberOfLines={1}>{botName}</Txt>
+        </View>
+      }
+      chevron
+      selected={botsView}
+      onPress={toggleIdentity}
+      accessibilityLabel={tr('sidebar.chatAs')}
+    />
+  )
+
+  const searchRow = (
+    <View style={[s.searchRow, { flexDirection: dir.row }]}>
+      <Field
+        ref={searchInputRef}
+        value={query}
+        onChangeText={setQuery}
+        placeholder={ocMode ? tr('chrome.drawer.searchOc') : tr('sidebar.searchChats')}
+        autoCorrect={false}
+        autoCapitalize="none"
+        editable={open}
+        returnKeyType="search"
+        accessibilityLabel={ocMode ? tr('chrome.drawer.searchOc') : tr('sidebar.searchChats')}
+        onFocus={() => {
+          searchFocusRef.current = true
+        }}
+        onBlur={() => {
+          searchFocusRef.current = false
+        }}
+        wrapStyle={s.searchField}
+      />
+      {query ? (
+        <Pressable
+          onPress={() => setQuery('')}
+          hitSlop={8}
+          style={({ pressed }) => [s.clearBtn, pressed && s.iconBtnPressed]}
+          accessibilityLabel={tr('sidebar.clearSearch')}
+        >
+          <Icon name="close" size={14} color={C.textFaint} />
+        </Pressable>
+      ) : null}
+    </View>
+  )
+
+  const emptyChats = (
+    <View style={s.emptyProj}>
+      <MochiMark size={38} mood="sleepy" />
+      <Txt size={13} color={C.textFaint} center style={s.emptyProjText}>
+        {tr('chrome.drawer.noProjectChats', { name: activeProjectName })}
+      </Txt>
+      <PrimaryBtn
+        onPress={() => {
+          onNewChat()
+          onClose()
+        }}
+        style={s.emptyNewBtn}
+        accessibilityLabel={tr('sidebar.newChat')}
+      >
+        <Icon name="plus" size={14} color={C.onAccent} />
+        <Txt size={12.5} weight="500" color={C.onAccent}>{tr('sidebar.newChat')}</Txt>
+      </PrimaryBtn>
+    </View>
+  )
+
+  const renderChatRow = (c: RecentChat) => {
+    const isPinned = pinned.includes(c.id)
+    const age = ageLabel(c.ts)
+    return (
+      <Row
+        key={c.id}
+        lead={<StatusDot status={c.status} />}
+        title={c.title}
+        selected={c.active}
+        onPress={() => {
+          handleCloseDrawer()
+          handleOpenChat(c.id)
+        }}
+        onLongPress={() => handleRowMenu(c)}
+        accessibilityLabel={age ? `${tr('sidebar.openChat', { title: c.title })}, ${age}` : tr('sidebar.openChat', { title: c.title })}
+        end={
+          <>
+            {isPinned ? <Icon name="pin" size={11} color={C.textFaint} /> : null}
+            {age ? <Txt size={10.5} color={C.textFaint}>{age}</Txt> : null}
+            <Pressable
+              style={s.rowMenu}
+              hitSlop={6}
+              onPress={(e) => handleRowMenu(c, e)}
+              accessibilityLabel={tr('sidebar.chatOptions', { title: c.title })}
+            >
+              <Icon name="ellipsis-vertical" size={15} color={C.textFaint} />
+            </Pressable>
+          </>
+        }
+      />
+    )
+  }
+
+  const renderOcRow = (c: OcSession) => (
+    <Row
+      key={c.id}
+      title={c.title || tr('sidebar.untitled')}
+      end={
+        c.time?.updated
+          ? <Txt size={10} color={C.textFaint} mono numberOfLines={1}>{formatOcTime(c.time.updated)}</Txt>
+          : null
+      }
+      onPress={() => {
+        onClose()
+        // Navigate FIRST, same contract as the hermes recent-chat rows and
+        // every other deep-link hand-off.
+        router.navigate('/(tabs)/chat')
+        void openOcChat(c.id, c.title).catch(() => {})
+      }}
+      accessibilityLabel={tr('chrome.drawer.openOc', { title: c.title || tr('sidebar.untitled') })}
+    />
+  )
+
+  const renderToolRow = (item: NavItem) => {
+    const on = item.key === activeKey
+    return (
+      <Row
+        key={item.key}
+        lead={<Icon name={item.icon} size={18} color={on ? C.accentText : C.accent} />}
+        title={item.label}
+        selected={on}
+        onPress={() => go(item.key)}
+        accessibilityLabel={item.label}
+        end={
+          <>
+            {item.mochis ? (
+              <View
+                style={[s.mochiRunRow, { flexDirection: dir.row }]}
+                accessibilityLabel={
+                  item.mochis === 1
+                    ? tr('sidebar.running.one')
+                    : tr('sidebar.running.many', { n: item.mochis })
+                }
+              >
+                {Array.from({ length: Math.min(item.mochis, 3) }).map((_, i) => (
+                  <Image
+                    key={i}
+                    source={MOCHI_RUN[i]}
+                    style={[s.mochiMini, i > 0 && (dir.rtl ? s.mochiMiniOverlapRtl : s.mochiMiniOverlap)]}
+                  />
+                ))}
+                {item.mochis > 3 ? (
+                  <Txt size={9.5} weight="700" color={C.textFaint} style={s.mochiMore}>
+                    +{item.mochis - 3}
+                  </Txt>
+                ) : null}
+              </View>
+            ) : null}
+            {item.badge ? (
+              <View style={[s.navBadge, item.key === 'inbox' ? s.navBadgeAmber : s.navBadgeTint]}>
+                <Txt size={10} weight="700" color={item.key === 'inbox' ? C.amber : C.textDim}>
+                  {item.badge > 9 ? '9+' : item.badge}
+                </Txt>
+              </View>
+            ) : null}
+          </>
+        }
+      />
+    )
+  }
+
+  const chatsHead = (
+    <SectionLabel
+      icon="message-square"
+      count={ocMode ? ocFiltered.length : visibleChats.length}
+      action={
+        <RoundBtn
+          icon="plus"
+          size={28}
+          onPress={() => {
+            onNewChat()
+            onClose()
+          }}
+          accessibilityLabel={tr('sidebar.newChat')}
+        />
+      }
+    >
+      {tr('sidebar.chatsSection')}
+    </SectionLabel>
+  )
+
+  const chatsBody = ocMode ? (
+    ocLoading ? (
+      <View accessibilityLabel={tr('chrome.drawer.ocLoading')}>
+        {[0, 1, 2].map((i) => (
+          <View key={i} style={[s.skeletonRow, { opacity: 0.55 - i * 0.15 }]}>
+            <View style={[s.skeletonLine, { width: `${74 - i * 16}%` }]} />
+            <View style={[s.skeletonLine, s.skeletonLineSub]} />
+          </View>
+        ))}
+      </View>
+    ) : ocError ? (
+      <Txt size={13} color={C.textFaint} style={s.ocStateText}>{ocError}</Txt>
+    ) : ocFiltered.length ? (
+      ocFiltered.map(renderOcRow)
+    ) : searching ? (
+      <Txt size={13} color={C.textFaint} style={s.noMatch}>
+        {tr('sidebar.noMatch', { query: query.trim() })}
+      </Txt>
+    ) : (
+      emptyChats
+    )
+  ) : visibleChats.length ? (
+    visibleChats.map(renderChatRow)
+  ) : searching ? (
+    <Txt size={13} color={C.textFaint} style={s.noMatch}>
+      {tr('sidebar.noMatch', { query: query.trim() })}
+    </Txt>
+  ) : archivedChats.length ? null : (
+    // All chats archived: the archive section below still renders, so the
+    // "no chats yet" hero would be a lie.
+    emptyChats
+  )
+
+  // Archived chats: a collapsible section at the bottom of the list, hidden by
+  // default (the old drawer kept them out of the main list too).
+  const archivedSection = !ocMode && !searching && archivedChats.length > 0 ? (
+    <View>
+      <Pressable
+        onPress={() => setArchOpen((v) => !v)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: archOpen }}
+        accessibilityLabel={`${tr(archOpen ? 'sidebar.collapse' : 'sidebar.expand')} ${tr('sidebar.archivedChats')}`}
+      >
+        <SectionLabel
+          icon={archOpen ? 'chevron-down' : dir.rtl ? 'chevron-left' : 'chevron-right'}
+          count={archivedChats.length}
+        >
+          {tr('sidebar.archivedChats')}
+        </SectionLabel>
+      </Pressable>
+      {archOpen ? archivedChats.map(renderChatRow) : null}
+    </View>
+  ) : null
 
   return (
     // box-none: the overlay itself never blocks the screen underneath — only
     // the edge strip (while closed) and the scrim/panel (while open) catch.
     <View style={[StyleSheet.absoluteFill, s.layerZ]} pointerEvents="box-none">
       {/* Leading-edge catch strip (A2-21). Starts below the top bar so it never
-          covers the hamburger; 28dp wide, no hitSlop (accepted dead zone). */}
+          covers its controls; 28dp wide, no hitSlop (accepted dead zone). */}
       <View
         style={[
           s.edgeStrip,
@@ -1250,8 +1373,6 @@ export function Sidebar({
           panelEdge,
           {
             width: panelWidth,
-            // The rail and body wrappers own top/bottom insets so the rail's
-            // background extends cleanly into the status-bar & nav-bar edges.
             transform: [{ translateX }],
           },
           dormantStyle,
@@ -1261,449 +1382,121 @@ export function Sidebar({
         importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
         {...panelPan.panHandlers}
       >
-        {/* ── Concept #3: Project Rail (56dp) + Focused Right Pane ────────── */}
-        <View style={[s.dual, { flexDirection: dir.row }]}>
-          {/* Left Icon Rail: Personal + Projects + New Project at top;
-              Bots, Workspace Tools, Settings pinned at bottom. */}
-          <View
-            style={[
-              s.rail,
-              railEdge,
-              {
-                paddingTop: insets.top + 10,
-                paddingBottom: Math.max(insets.bottom, 10) + 10,
-              },
-            ]}
-          >
-            <Pressable
-              onPress={() => {
-                setPane('sessions')
-                if (!ocMode && identity === 'bots') onIdentity('sessions')
-              }}
-              style={({ pressed }) => [s.railLogoBtn, pressed && s.iconBtnPressed]}
-              accessibilityRole="button"
-              accessibilityLabel="Moch"
-            >
-              <MochiMark size={26} />
-            </Pressable>
+        {/* ── Header: bare MochiMark + "Workspace" + collapse ─────────────── */}
+        <View style={[s.head, { paddingTop: insets.top + 8, flexDirection: dir.row }]}>
+          <MochiMark size={26} />
+          <Kicker style={s.workspaceLabel}>{tr('chrome.drawer.workspace')}</Kicker>
+          <View style={s.grow} />
+          <HeaderButton onPress={onClose} accessibilityLabel={tr('sidebar.collapseSidebar')}>
+            <Icon name={dir.rtl ? 'chevrons-right' : 'chevrons-left'} size={18} color={C.textDim} />
+          </HeaderButton>
+        </View>
 
-            <View style={s.railDivider} />
-
+        {/* Body owns the bottom inset + IME lift (one owner, footer + bar too). */}
+        <RAnimated.View style={[s.bodyWrap, drawerBodyKbPad]}>
+          {botsView ? (
+            <View style={s.botsWrap}>
+              <View style={s.botsTop}>
+                {projectCard}
+                {chatAsRow}
+              </View>
+              <View style={s.rosterWrap}>
+                <BotsRoster
+                  profiles={profiles ?? []}
+                  onOpenBot={(key) => {
+                    onClose()
+                    onOpenBot?.(key)
+                  }}
+                  onNewBot={() => {
+                    onClose()
+                    onNewBot?.()
+                  }}
+                  onCloseDrawer={onClose}
+                  active={open}
+                />
+              </View>
+            </View>
+          ) : (
             <ScrollView
-              style={s.railProjectsScroll}
-              contentContainerStyle={s.railProjectsBody}
+              style={s.scroll}
+              contentContainerStyle={s.scrollBody}
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
             >
-              {/* Personal / default bucket (activeProjectId === null) */}
-              {(() => {
-                const personalActive = pane === 'sessions' && activeProject == null
-                return (
-                  <View style={s.railItemWrap}>
-                    {personalActive ? (
-                      <View style={[s.railActiveBar, activeBarEdge, { backgroundColor: C.accent }]} />
-                    ) : null}
-                    <Pressable
-                      style={({ pressed }) => [
-                        s.railBadge,
-                        personalActive && { backgroundColor: C.accentSoft, borderColor: C.accent },
-                        pressed && s.rowPressed,
-                      ]}
-                      onPress={() => {
-                        onProject(null)
-                        setPane('sessions')
-                        if (!ocMode && identity === 'bots') onIdentity('sessions')
-                      }}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: personalActive }}
-                      accessibilityLabel={tr('chrome.drawer.switchProject', { name: tr('sidebar.personal') })}
-                    >
-                      <Icon
-                        name="home-outline"
-                        size={18}
-                        color={personalActive ? C.accent : C.textDim}
-                      />
-                    </Pressable>
-                  </View>
-                )
-              })()}
+              {projectCard}
+              {chatAsRow}
+              {chatsHead}
+              {searchRow}
+              {chatsBody}
+              {archivedSection}
 
-              {/* Named projects */}
-              {namedProjects.map((p) => {
-                const isSelected = pane === 'sessions' && activeProject?.id === p.id
-                const tint = p.color || C.accent
-                return (
-                  <View key={p.id} style={s.railItemWrap}>
-                    {isSelected ? (
-                      <View style={[s.railActiveBar, activeBarEdge, { backgroundColor: tint }]} />
-                    ) : null}
-                    <Pressable
-                      style={({ pressed }) => [
-                        s.railBadge,
-                        isSelected && { backgroundColor: C.accentSoft, borderColor: tint },
-                        pressed && s.rowPressed,
-                      ]}
-                      onPress={() => {
-                        onProject(p.id)
-                        setPane('sessions')
-                        if (!ocMode && identity === 'bots') onIdentity('sessions')
-                      }}
-                      onLongPress={() => {
-                        onProjectMenu?.(p)
-                        setProjectDialogReq({ kind: 'menu', project: p, seq: nextProjectSeq() })
-                      }}
-                      delayLongPress={350}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: isSelected }}
-                      accessibilityLabel={tr('chrome.drawer.switchProject', { name: p.name })}
-                      accessibilityHint={tr('sidebar.projectActionsHint')}
-                    >
-                      <Txt
-                        size={12.5}
-                        weight="800"
-                        color={isSelected ? C.text : tint}
-                        numberOfLines={1}
-                        center
-                      >
-                        {projectMonogram(p.name)}
-                      </Txt>
-                      <View style={[s.railColorDot, { backgroundColor: tint }]} />
-                    </Pressable>
-                  </View>
-                )
-              })}
-
-              {/* + New project */}
-              <View style={s.railItemWrap}>
-                <Pressable
-                  style={({ pressed }) => [s.railAddBadge, pressed && s.rowPressed]}
-                  onPress={() => setProjectDialogReq({ kind: 'new', seq: nextProjectSeq() })}
-                  accessibilityRole="button"
-                  accessibilityLabel={tr('sidebar.newProject')}
+              {/* ── Tools: collapsible list with the Terminal pill ─────────── */}
+              <Pressable
+                onPress={() => setToolsOpen((v) => !v)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: toolsOpen }}
+                accessibilityLabel={tr('sidebar.toolsSection')}
+              >
+                <SectionLabel
+                  icon={toolsOpen ? 'chevron-down' : dir.rtl ? 'chevron-left' : 'chevron-right'}
+                  count={toolsNav.length}
+                  action={
+                    <PillBtn
+                      label={tr('sidebar.terminal')}
+                      icon="square-terminal"
+                      onPress={() => go('terminal')}
+                    />
+                  }
                 >
-                  <Icon name="add" size={18} color={C.textDim} />
-                </Pressable>
-              </View>
+                  {tr('sidebar.toolsSection')}
+                </SectionLabel>
+              </Pressable>
+              {toolsOpen ? toolsNav.map(renderToolRow) : null}
             </ScrollView>
+          )}
 
-            <View style={s.railDivider} />
+          {showFooter ? (
+            <Pressable
+              style={({ pressed }) => [s.pendingCard, { flexDirection: dir.row }, pressed && s.rowPressed]}
+              onPress={() => go('inbox')}
+              accessibilityRole="button"
+              accessibilityLabel={tr('chrome.drawer.pendingView')}
+            >
+              <View style={s.pendingBody}>{footer}</View>
+              <Txt size={11} color={C.amber}>
+                {tr('chrome.drawer.view')} {dir.rtl ? '←' : '→'}
+              </Txt>
+            </Pressable>
+          ) : null}
 
-            {/* Bottom utility icons: Bots (Hermes only) + Workspace Tools + Settings */}
-            <View style={s.railBottom}>
-              {!ocMode ? (
-                <Pressable
-                  style={({ pressed }) => [
-                    s.railToolBtn,
-                    pane === 'bots' && s.railToolBtnOn,
-                    pressed && s.rowPressed,
-                  ]}
-                  onPress={() => {
-                    setPane('bots')
-                    onIdentity('bots')
-                  }}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: pane === 'bots' }}
-                  accessibilityLabel={tr('chrome.drawer.botsTab')}
-                >
-                  <Icon
-                    name="people-outline"
-                    size={19}
-                    color={pane === 'bots' ? C.accent : C.textDim}
-                  />
-                  {botsN > 0 ? (
-                    <View style={s.railMiniCount}>
-                      <Txt size={8.5} weight="800" color={C.text}>
-                        {botsN > 9 ? '9+' : botsN}
-                      </Txt>
-                    </View>
-                  ) : null}
-                </Pressable>
-              ) : null}
-
-              <Pressable
-                style={({ pressed }) => [
-                  s.railToolBtn,
-                  pane === 'tools' && s.railToolBtnOn,
-                  pressed && s.rowPressed,
-                ]}
-                onPress={() => setPane('tools')}
-                accessibilityRole="button"
-                accessibilityState={{ selected: pane === 'tools' }}
-                accessibilityLabel={tr('chrome.drawer.toolsTab')}
-              >
-                <Icon
-                  name="grid-outline"
-                  size={19}
-                  color={pane === 'tools' ? C.accent : C.textDim}
-                />
-                {toolsBadgeCount > 0 ? (
-                  <View style={[s.railAlertDot, { backgroundColor: C.amber }]} />
-                ) : toolsHasRunning ? (
-                  <View style={[s.railAlertDot, { backgroundColor: C.greenSoft }]} />
-                ) : null}
-              </Pressable>
-
-              <Pressable
-                style={({ pressed }) => [
-                  s.railToolBtn,
-                  activeKey === 'settings' && s.railToolBtnOn,
-                  pressed && s.rowPressed,
-                ]}
-                onPress={() => {
-                  onNav(settingsItem.key)
-                  onClose()
-                }}
-                accessibilityRole="button"
-                accessibilityState={{ selected: activeKey === 'settings' }}
-                accessibilityLabel={settingsItem.label}
-              >
-                <Icon
-                  name={settingsItem.icon}
-                  size={19}
-                  color={activeKey === 'settings' ? C.accent : C.textDim}
-                />
-              </Pressable>
-            </View>
+          {/* ── Bottom bar: Projects · Settings · Inbox ───────────────────── */}
+          <View style={[s.bottomBar, { flexDirection: dir.row }]}>
+            <IconBtn
+              name="folder"
+              label={tr('sidebar.projects')}
+              onPress={() => {
+                onClose()
+                router.navigate('/(tabs)/projects' as never)
+              }}
+            />
+            <IconBtn
+              name="settings"
+              label={settingsItem.label}
+              onPress={() => go(settingsItem.key)}
+            />
+            {inboxItem ? (
+              <IconBtn
+                name="inbox"
+                label={inboxItem.label}
+                badge={(inboxItem.badge ?? 0) > 0}
+                onPress={() => go('inbox')}
+              />
+            ) : null}
           </View>
-
-          {/* Right Focused Pane */}
-          <View style={[s.pane, { paddingTop: insets.top + 8 }]}>
-            {/* Pane Header */}
-            <View style={[s.paneHeader, { flexDirection: dir.row }]}>
-              {pane === 'sessions' ? (
-                <>
-                  <View style={[s.paneTitleRow, { flexDirection: dir.row }]}>
-                    <View
-                      style={[
-                        s.paneProjDot,
-                        { backgroundColor: activeProject?.color || C.accent },
-                      ]}
-                    />
-                    <Txt size={15} weight="800" numberOfLines={1} style={s.paneTitleText}>
-                      {activeProjectName}
-                    </Txt>
-                    {activeProject ? (
-                      <HeaderButton
-                        onPress={() => {
-                          onProjectMenu?.(activeProject)
-                          setProjectDialogReq({
-                            kind: 'menu',
-                            project: activeProject,
-                            seq: nextProjectSeq(),
-                          })
-                        }}
-                        style={s.paneHeaderIconBtn}
-                        accessibilityLabel={tr('chrome.drawer.projectOptions', {
-                          name: activeProject.name,
-                        })}
-                      >
-                        <Icon name="ellipsis-horizontal" size={14} color={C.textDim} />
-                      </HeaderButton>
-                    ) : null}
-                  </View>
-                  <View style={[s.headerActions, { flexDirection: dir.row }]}>
-                    <Pressable
-                      style={({ pressed }) => [s.paneNewBtn, pressed && s.newChatBtnPressed]}
-                      onPress={() => {
-                        onNewChat()
-                        onClose()
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={tr('sidebar.newChat')}
-                    >
-                      <Icon name="add" size={17} color={C.onAccent} />
-                    </Pressable>
-                    <HeaderButton
-                      onPress={onClose}
-                      style={s.paneHeaderIconBtn}
-                      accessibilityLabel={tr('sidebar.closeMenu')}
-                    >
-                      <Icon name="close" size={14} color={C.textDim} />
-                    </HeaderButton>
-                  </View>
-                </>
-              ) : (
-                <>
-                  <Txt size={15} weight="800" numberOfLines={1} style={s.paneTitleText}>
-                    {pane === 'bots'
-                      ? botsN > 0
-                        ? tr('chrome.drawer.botsCount', { n: botsN })
-                        : tr('sidebar.bots')
-                      : tr('chrome.drawer.workspace')}
-                  </Txt>
-                  <HeaderButton
-                    onPress={onClose}
-                    style={s.paneHeaderIconBtn}
-                    accessibilityLabel={tr('sidebar.closeMenu')}
-                  >
-                    <Icon name="close" size={14} color={C.textDim} />
-                  </HeaderButton>
-                </>
-              )}
-            </View>
-
-            {/* BUG-133: the pane body owns bottom inset + IME lift. */}
-            <RAnimated.View style={[s.panelBody, drawerBodyKbPad]}>
-              {pane === 'sessions' ? (
-                <>
-                  <View style={[s.searchRow, { flexDirection: dir.row }]}>
-                    <Field
-                      ref={searchInputRef}
-                      value={query}
-                      onChangeText={setQuery}
-                      placeholder={ocMode ? tr('chrome.drawer.searchOc') : tr('sidebar.searchChats')}
-                      autoCorrect={false}
-                      autoCapitalize="none"
-                      editable={open}
-                      returnKeyType="search"
-                      accessibilityLabel={ocMode ? tr('chrome.drawer.searchOc') : tr('sidebar.searchChats')}
-                      onFocus={() => {
-                        searchFocusRef.current = true
-                      }}
-                      onBlur={() => {
-                        searchFocusRef.current = false
-                      }}
-                      wrapStyle={s.searchField}
-                    />
-                    {query ? (
-                      <Pressable
-                        onPress={() => setQuery('')}
-                        hitSlop={8}
-                        style={({ pressed }) => [s.clearBtn, pressed && s.iconBtnPressed]}
-                        accessibilityLabel={tr('sidebar.clearSearch')}
-                      >
-                        <Icon name="close" size={14} color={C.textFaint} />
-                      </Pressable>
-                    ) : null}
-                  </View>
-
-                  {ocMode ? (
-                    <ScrollView
-                      style={{ flex: 1 }}
-                      contentContainerStyle={{ paddingBottom: 8 }}
-                      showsVerticalScrollIndicator={false}
-                      keyboardShouldPersistTaps="handled"
-                    >
-                      {ocLoading ? (
-                        <View accessibilityLabel={tr('chrome.drawer.ocLoading')}>
-                          {[0, 1, 2].map((i) => (
-                            <View
-                              key={i}
-                              style={[s.recentRow, { flexDirection: dir.row }, { opacity: 0.55 - i * 0.15 }]}
-                            >
-                              <View style={{ flex: 1, gap: 7 }}>
-                                <View style={{ height: 12, width: `${74 - i * 16}%`, borderRadius: 6, backgroundColor: C.border }} />
-                                <View style={{ height: 9, width: '38%', borderRadius: 5, backgroundColor: C.border, opacity: 0.6 }} />
-                              </View>
-                            </View>
-                          ))}
-                        </View>
-                      ) : ocError ? (
-                        <Txt size={13} color={C.textFaint} style={s.ocStateText}>{ocError}</Txt>
-                      ) : ocFiltered.length ? (
-                        ocFiltered.map(renderOcRow)
-                      ) : searching ? (
-                        <Txt size={13} color={C.textFaint} style={s.noMatch}>
-                          {tr('sidebar.noMatch', { query: query.trim() })}
-                        </Txt>
-                      ) : (
-                        <View style={s.emptyProj}>
-                          <MochiMark size={38} mood="sleepy" />
-                          <Txt size={13} color={C.textFaint} center style={s.emptyProjText}>
-                            {tr('chrome.drawer.noProjectChats', { name: activeProjectName })}
-                          </Txt>
-                          <Pressable
-                            style={({ pressed }) => [s.emptyNewBtn, { flexDirection: dir.row }, pressed && s.newChatBtnPressed]}
-                            onPress={() => {
-                              onNewChat()
-                              onClose()
-                            }}
-                            accessibilityRole="button"
-                            accessibilityLabel={tr('sidebar.newChat')}
-                          >
-                            <Icon name="add" size={16} color={C.onAccent} />
-                            <Txt size={12.5} weight="700" color={C.onAccent}>
-                              {tr('sidebar.newChat')}
-                            </Txt>
-                          </Pressable>
-                        </View>
-                      )}
-                    </ScrollView>
-                  ) : (
-                    <SectionList<RecentChat, Section>
-                      sections={sections}
-                      keyExtractor={chatKey}
-                      style={{ flex: 1 }}
-                      contentContainerStyle={{ paddingBottom: 8 }}
-                      showsVerticalScrollIndicator={false}
-                      keyboardShouldPersistTaps="handled"
-                      windowSize={5}
-                      maxToRenderPerBatch={8}
-                      updateCellsBatchingPeriod={50}
-                      initialNumToRender={12}
-                      renderItem={renderItem}
-                      renderSectionHeader={renderSectionHeader}
-                      renderSectionFooter={renderSectionFooter}
-                      ListEmptyComponent={listEmpty}
-                    />
-                  )}
-
-                  {showFooter ? (
-                    <Pressable
-                      style={({ pressed }) => [
-                        s.pendingCard,
-                        { flexDirection: dir.row },
-                        pressed && s.rowPressed,
-                      ]}
-                      onPress={() => {
-                        onNav('inbox')
-                        onClose()
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={tr('chrome.drawer.pendingView')}
-                    >
-                      <View style={s.pendingBody}>{footer}</View>
-                      <Txt size={11} color={C.amber}>
-                        {tr('chrome.drawer.view')} {dir.rtl ? '←' : '→'}
-                      </Txt>
-                    </Pressable>
-                  ) : null}
-                </>
-              ) : null}
-
-              {pane === 'bots' && !ocMode ? (
-                <View style={s.botsBody}>
-                  <BotsRoster
-                    profiles={profiles ?? []}
-                    onOpenBot={(key) => {
-                      onClose()
-                      onOpenBot?.(key)
-                    }}
-                    onNewBot={() => {
-                      onClose()
-                      onNewBot?.()
-                    }}
-                    onCloseDrawer={onClose}
-                    active={open}
-                  />
-                </View>
-              ) : null}
-
-              {pane === 'tools' ? (
-                <ScrollView
-                  style={{ flex: 1 }}
-                  contentContainerStyle={{ paddingBottom: 8 }}
-                  showsVerticalScrollIndicator={false}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  {renderNavList(toolsNav)}
-                </ScrollView>
-              ) : null}
-            </RAnimated.View>
-          </View>
-        </View>
+        </RAnimated.View>
       </Animated.View>
 
+      {/* Project actions / create — the old project rail's dialogs, verbatim. */}
       <ProjectDialogs
         request={projectDialogReq}
         onSelect={onProject}
@@ -1878,73 +1671,6 @@ function MenuRow({
 }
 
 /**
- * One recent-chat row (A2-18): memoized and handed stable callbacks, so search
- * keystrokes, dialog state and store ticks only re-render rows whose props
- * actually changed. The row calls back with primitives (ids) instead of
- * receiving fresh closures per render. `locale` is passed purely so a
- * language switch re-renders the age / a11y copy.
- */
-const RecentRow = React.memo(function RecentRow({
-  c,
-  locale,
-  isPinned,
-  onOpenChat,
-  onCloseDrawer,
-  onMenu,
-}: {
-  c: RecentChat
-  locale: string
-  isPinned: boolean
-  onOpenChat: (id: string) => void
-  onCloseDrawer: () => void
-  onMenu: (c: RecentChat, e?: GestureResponderEvent) => void
-}) {
-  const s = useStyles(makeS)
-  const dir = useDir()
-  void locale
-  const age = ageLabel(c.ts)
-  return (
-    <Pressable
-      onPress={() => {
-        onCloseDrawer()
-        onOpenChat(c.id)
-      }}
-      onLongPress={(e) => onMenu(c, e)}
-      delayLongPress={350}
-      style={({ pressed }) => [
-        s.recentRow,
-        { flexDirection: dir.row },
-        c.active && s.recentRowActive,
-        pressed && s.recentRowPressed,
-      ]}
-      accessibilityRole="button"
-      accessibilityLabel={age ? `${tr('sidebar.openChat', { title: c.title })}, ${age}` : tr('sidebar.openChat', { title: c.title })}
-    >
-      <StatusDot status={c.status} />
-      <Txt
-        size={13}
-        weight="600"
-        color={c.active ? C.text : C.textDim}
-        numberOfLines={1}
-        style={s.recentTitle}
-      >
-        {c.title}
-      </Txt>
-      {isPinned ? <Icon name="pin" size={11} color={C.textFaint} /> : null}
-      {age ? <Txt size={10.5} color={C.textFaint}>{age}</Txt> : null}
-      <Pressable
-        style={s.rowMenu}
-        hitSlop={6}
-        onPress={(e) => onMenu(c, e)}
-        accessibilityLabel={tr('sidebar.chatOptions', { title: c.title })}
-      >
-        <Icon name="ellipsis-horizontal" size={15} color={C.textFaint} />
-      </Pressable>
-    </Pressable>
-  )
-})
-
-/**
  * The drawer's dialog card language (title / input / body / buttons), shared
  * by the chat dialogs and the project dialogs (ProjectList). One definition,
  * so a second dialog style can never drift in. Values mirror the mockup's
@@ -2047,188 +1773,90 @@ const makeS = () => StyleSheet.create({
     shadowOffset: { width: 12, height: 0 },
     elevation: 16,
   },
-  // Concept #3: 56dp project icon rail + focused right pane
-  dual: { flex: 1 },
-  rail: {
-    width: 56,
-    backgroundColor: C.bgElev,
-    alignItems: 'center',
-  },
-  railLogoBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  railDivider: {
-    width: 24,
-    height: 1,
-    backgroundColor: C.borderSoft,
-    marginVertical: 8,
-  },
-  railProjectsScroll: { flex: 1, width: '100%' },
-  railProjectsBody: {
+  // Header: bare MochiMark, uppercase "Workspace", collapse.
+  head: {
     alignItems: 'center',
     gap: 8,
-    paddingVertical: 2,
+    paddingHorizontal: 12,
+    paddingBottom: 8,
+    minHeight: 60,
   },
-  railItemWrap: {
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  railActiveBar: {
-    position: 'absolute',
-    width: 3,
-    height: 20,
-  },
-  railBadge: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: C.bgCard,
-    borderWidth: 1.5,
-    borderColor: C.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  railColorDot: {
-    position: 'absolute',
-    bottom: 4,
-    right: 4,
-    width: 5,
-    height: 5,
-    borderRadius: 3,
-  },
-  railAddBadge: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: C.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  railBottom: {
-    alignItems: 'center',
-    gap: 6,
-  },
-  railToolBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  railToolBtnOn: {
-    backgroundColor: C.accentSoft,
-  },
-  railAlertDot: {
-    position: 'absolute',
-    top: 7,
-    right: 7,
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    borderWidth: 1.5,
-    borderColor: C.bgElev,
-  },
-  railMiniCount: {
-    position: 'absolute',
-    top: 3,
-    right: 3,
-    minWidth: 14,
-    height: 14,
-    paddingHorizontal: 3,
-    borderRadius: 7,
-    backgroundColor: C.bgCard,
-    borderWidth: 1,
-    borderColor: C.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pane: {
-    flex: 1,
-    minWidth: 0,
-    paddingHorizontal: 10,
-  },
-  paneHeader: {
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-    minHeight: 40,
-    marginBottom: 8,
-  },
-  paneTitleRow: {
-    flex: 1,
-    minWidth: 0,
-    alignItems: 'center',
-    gap: 7,
-  },
-  paneProjDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    flexShrink: 0,
-  },
-  paneTitleText: {
+  workspaceLabel: {
+    marginTop: 0,
+    marginBottom: 0,
     flexShrink: 1,
   },
-  paneHeaderIconBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
+  grow: { flex: 1, minWidth: 0 },
+
+  // Body column: card / chat-as / chats / tools + footer + bottom bar.
+  bodyWrap: { flex: 1, minHeight: 0 },
+  botsWrap: { flex: 1, minHeight: 0 },
+  botsTop: { paddingHorizontal: 12, paddingTop: 2 },
+  rosterWrap: { flex: 1, minHeight: 0, paddingHorizontal: 12 },
+  scroll: { flex: 1 },
+  scrollBody: { paddingHorizontal: 12, paddingTop: 2, paddingBottom: 16 },
+
+  // Current-project card (showcase .dcard).
+  projCard: { padding: 10, marginBottom: 10 },
+  projRow: { alignItems: 'center', gap: 10 },
+  projNameHit: { alignItems: 'center', gap: 10, flex: 1, minWidth: 0, borderRadius: 8 },
+  projNamePressed: { opacity: 0.7 },
+  projBtns: { gap: 8, marginTop: 10 },
+  projBtn: { flex: 1 },
+  // Inline project switcher under the card header.
+  picker: {
+    marginTop: 8,
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: C.borderSoft,
   },
-  paneNewBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 9,
-    backgroundColor: C.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerActions: { alignItems: 'center', gap: 4 },
-  searchRow: { alignItems: 'center', gap: 6, marginBottom: 8 },
+  pickerDot: { width: 8, height: 8, borderRadius: 4, flexShrink: 0 },
+
+  // Search row under the Chats header.
+  searchRow: { alignItems: 'center', gap: 6, marginTop: 4, marginBottom: 6 },
   searchField: { flex: 1 },
   clearBtn: { width: 26, height: 26, alignItems: 'center', justifyContent: 'center' },
   iconBtnPressed: { opacity: 0.5 },
-  newChatBtnPressed: { opacity: 0.85 },
+
+  // Empty / no-match states.
   emptyProj: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 36,
+    paddingVertical: 28,
     paddingHorizontal: 16,
     gap: 10,
   },
   emptyProjText: { lineHeight: 18 },
-  emptyNewBtn: {
+  emptyNewBtn: { marginTop: 4 },
+  noMatch: { paddingHorizontal: 8, paddingVertical: 12 },
+  ocStateText: { paddingHorizontal: 8, paddingVertical: 12 },
+
+  // OpenCode loading skeleton.
+  skeletonRow: {
+    gap: 7,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  skeletonLine: { height: 12, borderRadius: 6, backgroundColor: C.border },
+  skeletonLineSub: { height: 9, borderRadius: 5, opacity: 0.6, width: '38%' },
+
+  // Chat-row trailing menu (age + ⋯).
+  rowMenu: {
+    width: 28,
+    height: 28,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    minHeight: 38,
-    borderRadius: 11,
-    backgroundColor: C.accent,
-    marginTop: 4,
   },
-  // "Workspace" destination rows: one column, icon + label, ≥48dp targets.
-  navList: { gap: 2, marginBottom: 10 },
-  navRow: {
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 10,
-    minHeight: 48,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'transparent',
-  },
-  navRowOn: { backgroundColor: C.accentSoft, borderColor: C.borderSoft },
-  navRowLabel: { flex: 1, flexShrink: 1 },
+  rowPressed: { backgroundColor: C.bgHover },
+
+  // Running-automation mini-Mochis on a Tools row.
+  mochiRunRow: { alignItems: 'center' },
+  mochiMini: { width: 16, height: 16, resizeMode: 'contain' },
+  mochiMiniOverlap: { marginLeft: -5 },
+  mochiMiniOverlapRtl: { marginRight: -5 },
+  mochiMore: { marginHorizontal: 2 },
+
+  // Count badges on the Tools rows.
   navBadge: {
     minWidth: 18,
     paddingHorizontal: 5,
@@ -2239,59 +1867,13 @@ const makeS = () => StyleSheet.create({
   },
   navBadgeTint: { backgroundColor: C.btnTint },
   navBadgeAmber: { backgroundColor: C.amberSoft },
-  // Mini Mochi run-counter on the Automations tile: up to three overlapping
-  // faces at tile scale, then a +N suffix.
-  mochiRunRow: { alignItems: 'center' },
-  mochiMini: { width: 16, height: 16, resizeMode: 'contain' },
-  mochiMiniOverlap: { marginLeft: -5 },
-  mochiMiniOverlapRtl: { marginRight: -5 },
-  mochiMore: { marginHorizontal: 2 },
-  firstKicker: { marginTop: 2 },
-  chatsHead: { alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 12, marginBottom: 6 },
-  chatsKicker: { flex: 1, marginTop: 0, marginBottom: 0 },
-  botsBody: { flex: 1 },
-  // Body + docked footer/bottom bar: one keyboard-avoidance owner (see
-  // drawerBodyKbPad). Stays flex:1 so the scrollable results absorb the
-  // height the IME pad takes away.
-  panelBody: { flex: 1 },
-  sectionLabelRow: {
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 10,
-    // Section headers are also the archive toggle's tap target — give the
-    // row real height instead of relying on the kicker's text height.
-    minHeight: 28,
-  },
-  sectionKicker: { flex: 1, marginHorizontal: 0, marginBottom: 2 },
-  sectionGap: { height: 4 },
-  recentRow: {
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    // ≥48dp touch target (was 38): rows are the drawer's main content and
-    // the ⋯ menu inside them needs room to miss by.
-    minHeight: 48,
-    borderRadius: 10,
-  },
-  recentRowPressed: { backgroundColor: C.bgHover },
-  recentRowActive: { backgroundColor: C.bgHover },
-  recentTitle: { flex: 1 },
-  rowMenu: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rowPressed: { backgroundColor: C.bgHover },
-  noMatch: { paddingHorizontal: 8, paddingVertical: 12 },
-  // OpenCode sessions list — honest loading/error/empty states.
-  ocStateText: { paddingHorizontal: 8, paddingVertical: 12 },
-  // Amber pending-questions card at the panel's bottom edge (mockup footer).
+
+  // Amber pending-questions card above the bottom bar.
   pendingCard: {
     alignItems: 'center',
     gap: 6,
-    marginTop: 8,
+    marginHorizontal: 12,
+    marginBottom: 8,
     paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 10,
@@ -2302,22 +1884,15 @@ const makeS = () => StyleSheet.create({
     borderColor: 'rgba(245,165,36,0.28)',
   },
   pendingBody: { flex: 1, minWidth: 0 },
-  // Bottom bar: hairline-separated, full-width labelled rows (Settings).
+
+  // Bottom bar: Projects · Settings · Inbox.
   bottomBar: {
-    marginTop: 8,
+    alignItems: 'center',
+    justifyContent: 'space-around',
     paddingTop: 8,
+    paddingHorizontal: 8,
     borderTopWidth: 1,
     borderTopColor: C.borderSoft,
-    gap: 2,
-  },
-  bottomBarRow: {
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 10,
-    minHeight: 48,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'transparent',
   },
 
   // Anchored chat menu + dialogs — in-app overlays (Alert.alert is a no-op on

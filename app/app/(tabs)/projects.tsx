@@ -1,0 +1,345 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { Pressable, RefreshControl, StyleSheet, View } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
+import { router } from 'expo-router'
+import { useStore } from '@nanostores/react'
+import {
+  DataChip,
+  FilterChip,
+  Hero,
+  IconBtn,
+  IconTile,
+  ModelChip,
+  PillBtn,
+  PrimaryBtn,
+  ProjectCard,
+  ScreenScroll,
+  SectionLabel,
+  Spinner,
+  Tag,
+  TopBar,
+  Txt,
+} from '../../src/components/ui'
+import { Icon } from '../../src/components/Icon'
+import { ProjectDialogs, type ProjectDialogRequest } from '../../src/components/ProjectList'
+import type { BrandId } from '../../src/components/BrandLogo'
+import { C, useStyles } from '../../src/lib/theme'
+import { useDir, useT } from '../../src/lib/strings'
+import { newChat } from '../../src/lib/chat'
+import { loadSessions } from '../../src/lib/sessionList'
+import { isConnected as isConnectedAtom, retryNow } from '../../src/lib/gateway'
+import { inboxCount } from '../../src/lib/inbox'
+import { liveModel, liveProvider } from '../../src/lib/modelState'
+import {
+  projectsAtom,
+  projectsErrorAtom,
+  projectsLoadingAtom,
+  refreshProjects,
+  setActiveProject,
+  type ProjectRow,
+} from '../../src/lib/workspace'
+
+/** Provider slug → the committed maker logo used by `ModelChip`. */
+const PROVIDER_BRANDS: Record<string, BrandId> = {
+  anthropic: 'anthropic',
+  openai: 'openai',
+  google: 'googlegemini',
+  gemini: 'googlegemini',
+  googlegemini: 'googlegemini',
+  deepseek: 'deepseek',
+  mistral: 'mistralai',
+  mistralai: 'mistralai',
+  meta: 'meta',
+  llama: 'meta',
+  qwen: 'qwen',
+  alibaba: 'qwen',
+  dashscope: 'qwen',
+  kimi: 'kimi',
+  moonshot: 'kimi',
+  zai: 'glm',
+  zhipu: 'glm',
+  glm: 'glm',
+  ollama: 'ollama',
+  openrouter: 'openrouter',
+  opencode: 'opencode',
+  nvidia: 'nvidia',
+  context7: 'context7',
+  local: 'ollama',
+}
+
+/** Best-effort maker mark for a live provider slug. */
+function brandForProvider(provider: string): BrandId {
+  const key = provider.trim().toLowerCase()
+  const direct = PROVIDER_BRANDS[key]
+  if (direct) return direct
+  if (key.includes('anthropic') || key.includes('claude')) return 'anthropic'
+  if (key.includes('gemini') || key.includes('google')) return 'googlegemini'
+  if (key.includes('deepseek')) return 'deepseek'
+  if (key.includes('mistral')) return 'mistralai'
+  if (key.includes('qwen')) return 'qwen'
+  if (key.includes('kimi') || key.includes('moonshot')) return 'kimi'
+  if (key.includes('glm') || key.includes('zai') || key.includes('zhipu')) return 'glm'
+  if (key.includes('openai')) return 'openai'
+  return 'openrouter'
+}
+
+/**
+ * Projects — the redesigned home (`docs/redesign/SPEC-NEXT.md` §5).
+ *
+ * A root screen: the kit `TopBar` instead of the drawer chrome. Projects come
+ * from the real `projects.tree` store in the order it returns them; the default
+ * bucket (`isNoProject`) is rendered as an ordinary card with a "Default" tag.
+ * The kebab and the "New project" action open `ProjectDialogs` — the drawer's
+ * existing sheet/dialog host — so both surfaces share one set of actions.
+ */
+export default function Projects() {
+  const s = useStyles(makeS)
+  const t = useT()
+  const dir = useDir()
+
+  const projects = useStore(projectsAtom)
+  const loading = useStore(projectsLoadingAtom)
+  const error = useStore(projectsErrorAtom)
+  const online = useStore(isConnectedAtom)
+  const inboxN = useStore(inboxCount)
+  const model = useStore(liveModel)
+  const provider = useStore(liveProvider)
+
+  const [refreshing, setRefreshing] = useState(false)
+  const [dialogRequest, setDialogRequest] = useState<ProjectDialogRequest>(null)
+  const seq = useRef(0)
+
+  const refresh = useCallback(async () => {
+    setRefreshing(true)
+    try {
+      await refreshProjects({ force: true })
+      if (isConnectedAtom.get()) await loadSessions({ force: true })
+    } finally {
+      setRefreshing(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshProjects()
+  }, [online])
+
+  const openNewProject = useCallback(() => {
+    seq.current += 1
+    setDialogRequest({ kind: 'new', seq: seq.current })
+  }, [])
+
+  const openProjectMenu = useCallback((project: ProjectRow) => {
+    seq.current += 1
+    setDialogRequest({ kind: 'menu', project, seq: seq.current })
+  }, [])
+
+  const openProject = useCallback((project: ProjectRow) => {
+    // The drawer's project selection: optimistic, then the Chats screen.
+    void setActiveProject(project.id)
+    router.navigate('/(tabs)/sessions')
+  }, [])
+
+  const openChat = useCallback((project: ProjectRow) => {
+    void setActiveProject(project.id)
+    router.navigate('/(tabs)/chat')
+    void newChat().catch(() => {
+      // The chat screen's retry banner owns the failure.
+    })
+  }, [])
+
+  const openShell = useCallback((project: ProjectRow) => {
+    void setActiveProject(project.id)
+    router.navigate('/(tabs)/terminal')
+  }, [])
+
+  const handleNewProject = useCallback(() => {
+    void refreshProjects()
+    if (isConnectedAtom.get()) void loadSessions()
+  }, [])
+
+  const hasProjects = projects.length > 0
+  const showEmpty = !hasProjects && !loading && online && !error
+  const brand = brandForProvider(provider)
+
+  return (
+    <SafeAreaView style={s.frame} edges={['top', 'bottom']}>
+      <TopBar
+        right={
+          <View style={[s.topActions, { flexDirection: dir.row }]}>
+            <IconBtn
+              name="bell"
+              badge={inboxN > 0}
+              label={t('projects.inbox')}
+              onPress={() => router.navigate('/(tabs)/inbox')}
+            />
+            <IconBtn
+              name="user"
+              label={t('projects.aboutMe')}
+              onPress={() => router.navigate('/(tabs)/settings')}
+            />
+            <IconBtn
+              name="settings"
+              label={t('projects.settings')}
+              onPress={() => router.navigate('/(tabs)/settings')}
+            />
+          </View>
+        }
+      />
+
+      <ScreenScroll
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            tintColor={C.textDim}
+            onRefresh={() => void refresh()}
+          />
+        }
+      >
+        <SectionLabel
+          icon="folder"
+          count={projects.length}
+          action={
+            <PrimaryBtn
+              small
+              onPress={openNewProject}
+              accessibilityLabel={t('projects.new')}
+            >
+              <Icon name="plus" size={13} color={C.onAccent} />
+              <Txt size={12} weight="500" color={C.onAccent}>
+                {t('projects.new')}
+              </Txt>
+            </PrimaryBtn>
+          }
+        >
+          {t('projects.title')}
+        </SectionLabel>
+
+        {hasProjects ? (
+          <View style={[s.filters, { flexDirection: dir.row }]}>
+            <FilterChip selected icon="layers" count={projects.length}>
+              {t('projects.filter.all')}
+            </FilterChip>
+          </View>
+        ) : null}
+
+        {!online && !loading ? (
+          <Pressable
+            style={({ pressed }) => [s.notice, s.noticeOffline, pressed && s.pressed]}
+            onPress={() => {
+              void retryNow().catch(() => {})
+            }}
+            accessibilityRole="button"
+          >
+            <Txt size={12} weight="700" color={C.amber} center>
+              {t('projects.offline.retry')}
+            </Txt>
+          </Pressable>
+        ) : null}
+
+        {error && online ? (
+          <Pressable
+            style={({ pressed }) => [s.notice, s.noticeError, pressed && s.pressed]}
+            onPress={() => void refresh()}
+            accessibilityRole="button"
+          >
+            <Txt size={12} weight="700" color={C.red} center>
+              {t('projects.error.retry')}
+            </Txt>
+          </Pressable>
+        ) : null}
+
+        {loading && !hasProjects ? (
+          <View style={s.loading}>
+            <Spinner />
+          </View>
+        ) : null}
+
+        {showEmpty ? (
+          <Hero title={t('projects.empty.title')} sub={[t('projects.empty.sub')]}>
+            <PrimaryBtn
+              label={t('projects.new')}
+              onPress={openNewProject}
+              style={s.emptyBtn}
+            />
+          </Hero>
+        ) : null}
+
+        {projects.map((project) => (
+          <Pressable
+            key={project.id}
+            onPress={() => openProject(project)}
+            accessibilityRole="button"
+            accessibilityLabel={t('projects.open', { name: project.name })}
+            style={({ pressed }) => (pressed ? s.cardPressed : undefined)}
+          >
+            <ProjectCard
+              lead={<IconTile name="folder" />}
+              title={
+                <View style={[s.titleRow, { flexDirection: dir.row }]}>
+                  <Txt size={14.5} weight="700" numberOfLines={1} style={s.titleText}>
+                    {project.name}
+                  </Txt>
+                  {project.isNoProject ? <Tag kind="accent">{t('projects.default')}</Tag> : null}
+                </View>
+              }
+              chips={
+                <DataChip icon="message-square">{project.sessionCount}</DataChip>
+              }
+              menuOnPress={() => openProjectMenu(project)}
+              foot={
+                <>
+                  {model ? (
+                    <ModelChip maker={brand}>{model}</ModelChip>
+                  ) : null}
+                  <View style={s.footSpacer} />
+                  <PillBtn
+                    label={t('projects.chat')}
+                    icon="message-square"
+                    onPress={() => openChat(project)}
+                  />
+                  <PillBtn
+                    label={t('projects.shell')}
+                    icon="square-terminal"
+                    onPress={() => openShell(project)}
+                  />
+                </>
+              }
+            />
+          </Pressable>
+        ))}
+      </ScreenScroll>
+
+      <ProjectDialogs
+        request={dialogRequest}
+        onSelect={(id) => {
+          void setActiveProject(id)
+        }}
+        onNewProject={handleNewProject}
+      />
+    </SafeAreaView>
+  )
+}
+
+const makeS = () =>
+  StyleSheet.create({
+    frame: { flex: 1, backgroundColor: C.bg },
+    topActions: { alignItems: 'center', gap: 2 },
+    filters: { alignItems: 'center', gap: 6, marginTop: 2, marginBottom: 10 },
+    titleRow: { alignItems: 'center', gap: 6 },
+    titleText: { flexShrink: 1 },
+    cardPressed: { opacity: 0.85 },
+    footSpacer: { flex: 1, minWidth: 6 },
+    notice: {
+      marginHorizontal: 6,
+      marginBottom: 8,
+      paddingVertical: 8,
+      paddingHorizontal: 10,
+      borderRadius: 8,
+      borderWidth: 1,
+    },
+    noticeOffline: { backgroundColor: C.amberSoft, borderColor: C.amber },
+    noticeError: { backgroundColor: C.redSoft, borderColor: C.red },
+    pressed: { opacity: 0.85 },
+    loading: { paddingVertical: 24, alignItems: 'center' },
+    emptyBtn: { marginTop: 16 },
+  })
