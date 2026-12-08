@@ -173,6 +173,15 @@ export default function Projects() {
   // named projects follow in tree order.
   const personal = projects.find((p) => p.isNoProject) ?? null
   const rest = projects.filter((p) => !p.isNoProject)
+  // Before the first tree lands (cold boot — the agent is still starting, or
+  // a fresh install with no snapshot yet) Personal still exists: it is the
+  // implicit default bucket. Rendering it keeps the home from being an empty
+  // dead end with no way into a chat. The live tree replaces it on arrival.
+  const personalCard: ProjectRow | null =
+    personal
+      ?? (booting
+        ? { id: '__personal__', name: t('sidebar.personal'), color: null, icon: null, isNoProject: true, sessionCount: 0, primaryPath: null }
+        : null)
   const showEmpty = !hasProjects && !loading && online && !error
   const brand = brandForProvider(provider)
 
@@ -302,10 +311,10 @@ export default function Projects() {
         {/* Personal (the server's "Home" / isNoProject bucket) is the main
             project: pinned FIRST, named like the drawer names it, rooted at
             /workspace, and uneditable — no kebab, no rename/archive/delete. */}
-        {personal ? (
+        {personalCard ? (
           <Pressable
-            key={personal.id}
-            onPress={() => openProject(personal)}
+            key={personalCard.id}
+            onPress={() => openProject(personalCard)}
             accessibilityRole="button"
             accessibilityLabel={t('projects.open', { name: t('sidebar.personal') })}
             style={({ pressed }) => (pressed ? s.cardPressed : undefined)}
@@ -313,20 +322,20 @@ export default function Projects() {
             <ProjectCard
               lead={<IconTile name="folder-open" />}
               title={<Txt size={14.5} weight="700">{t('sidebar.personal')}</Txt>}
-              chips={<DataChip icon="message-square">{personal.sessionCount}</DataChip>}
-              subtitle={personal.primaryPath ?? '/workspace'}
+              chips={personal ? <DataChip icon="message-square">{personal.sessionCount}</DataChip> : undefined}
+              subtitle={personalCard.primaryPath ?? '/workspace'}
               foot={
                 <>
                   <View style={s.footSpacer} />
                   <PillBtn
                     label={t('projects.chat')}
                     icon="message-square"
-                    onPress={() => openChat(personal)}
+                    onPress={() => openChat(personalCard)}
                   />
                   <PillBtn
                     label={t('sidebar.terminal')}
                     icon="terminal"
-                    onPress={() => openShell(personal)}
+                    onPress={() => openShell(personalCard)}
                   />
                 </>
               }

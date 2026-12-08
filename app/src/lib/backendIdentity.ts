@@ -31,7 +31,10 @@ import { wipeMediaCaches } from './mediaCache'
  *     machine, which is where they were always meant to go).
  */
 
-const IDENTITY_KEY = 'hermes.backendIdentity.v1'
+/** Storage key of the backend fingerprint. Exported read-only for caches
+ *  that scope their own snapshots to it (lib/listCaches.ts); only this
+ *  module ever WRITES the value. */
+export const BACKEND_IDENTITY_KEY = 'hermes.backendIdentity.v1'
 
 /** User-content caches, shelved per backend instead of purged. */
 const SHELFED_KEYS = [DRAFTS_KEY, QUEUE_KEY, OUTBOX_KEY] as const
@@ -93,7 +96,7 @@ export async function syncBackendIdentity(c: ConnConfig): Promise<void> {
     if (syncedThisRun === identity) return
     let stored: string | null = null
     try {
-      stored = await AsyncStorage.getItem(IDENTITY_KEY)
+      stored = await AsyncStorage.getItem(BACKEND_IDENTITY_KEY)
     } catch (err) {
       // BUG-032: an unreadable identity used to count as "foreign" and purge
       // EVERYTHING (transcripts, marks) on a transient storage error. Do
@@ -179,7 +182,7 @@ export async function syncBackendIdentity(c: ConnConfig): Promise<void> {
     }
     syncedThisRun = identity
     try {
-      await AsyncStorage.setItem(IDENTITY_KEY, identity)
+      await AsyncStorage.setItem(BACKEND_IDENTITY_KEY, identity)
     } catch {
       /* best effort */
     }
