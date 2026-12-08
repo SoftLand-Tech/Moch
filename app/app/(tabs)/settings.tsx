@@ -681,17 +681,13 @@ function SettingsInner() {
             chevron
             onPress={() => router.push('/onboarding/providers')}
           />
-          {/* Skills + Connectors are Hermes surfaces; OpenCode mode hides them
-              like every other Hermes-only screen (SPEC rule 8). */}
-          {!ocMode ? (
-            <Row
-              style={s.rowTall}
-              lead={<IconTile name="terminal" size="md" />}
-              title={t('settings.agent.skills')}
-              chevron
-              onPress={() => router.push('/(tabs)/skills')}
-            />
-          ) : null}
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="terminal" size="md" />}
+            title={t('settings.agent.skills')}
+            chevron
+            onPress={() => router.push('/(tabs)/skills')}
+          />
           {!ocMode ? (
             <Row
               style={s.rowTall}

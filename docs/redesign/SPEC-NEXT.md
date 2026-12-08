@@ -253,7 +253,8 @@ the app already has (`useReduceMotion`).
   environment, Embedded agent) · Automation (Fleet*, Crew*, Automations, Notifications) · Memory &
   phone (About me, Local agent only, Agent approvals, Battery exemption) · About (updates,
   diagnostics, export, version) · footer card with Setup guide and Report an issue.
-  Rows are icon tile + label only. (* = Hermes-only; hidden when OpenCode is the active thinker.)
+  Rows are icon tile + label only. (* = hidden when OpenCode is the active thinker; Skills is NOT
+  one of them — it reads the OC command registry in oc mode. Connectors stays Hermes-only.)
   Everything configurable lives here. Each row opens the screen or dialog it already uses.
   Rows are **icon tile + label only** — no subtitles, no brand logos on this screen (Lucide icons
   only) — and run taller than the kit default (54 min height) for breathing room.
