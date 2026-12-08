@@ -32,17 +32,65 @@ object MochNative {
     System.loadLibrary("moch_runtime")
   }
 
+  private fun bootTimingEnabled(context: Context): Boolean {
+    return try {
+      android.system.Os.getenv("MOCH_BOOT_TIMING") == "1" ||
+          File(context.filesDir, ".hermes/boot-timing.flag").isFile
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  private fun currentAssetsStamp(context: Context): String? {
+    return try {
+      val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+      val ver =
+          if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            pkgInfo.longVersionCode
+          } else {
+            @Suppress("DEPRECATION")
+            pkgInfo.versionCode.toLong()
+          }
+      "${ver}:${pkgInfo.lastUpdateTime}"
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
   @Synchronized
   fun ensureInitialized(context: Context) {
     if (initialized) return
+    val timing = bootTimingEnabled(context)
+    val t0 = if (timing) android.os.SystemClock.elapsedRealtime() else 0L
     val app = context.applicationContext
     appContext = app
 
     val cacheDir = File(app.filesDir, ".hermes/cache").apply { mkdirs() }
     val assetOut = File(cacheDir, RUNTIME_ASSET)
-    extractAsset(app, RUNTIME_ASSET, assetOut)
     val guestBundleOut = File(cacheDir, GUEST_BUNDLE_ASSET)
-    extractAsset(app, GUEST_BUNDLE_ASSET, guestBundleOut)
+    val stampFile = File(cacheDir, ".assets-stamp")
+    val expectedStamp = currentAssetsStamp(app)
+    val stampMatches =
+        expectedStamp != null &&
+            stampFile.isFile &&
+            runCatching { stampFile.readText().trim() == expectedStamp }.getOrDefault(false) &&
+            assetOut.isFile &&
+            assetOut.length() > 0 &&
+            guestBundleOut.isFile &&
+            guestBundleOut.length() > 0
+
+    if (!stampMatches) {
+      extractAsset(app, RUNTIME_ASSET, assetOut)
+      extractAsset(app, GUEST_BUNDLE_ASSET, guestBundleOut)
+      if (expectedStamp != null &&
+          assetOut.isFile &&
+          assetOut.length() > 0 &&
+          guestBundleOut.isFile &&
+          guestBundleOut.length() > 0) {
+        runCatching { stampFile.writeText("$expectedStamp\n") }
+      }
+    }
+    val tAssets = if (timing) android.os.SystemClock.elapsedRealtime() else 0L
 
     val res =
         nativeInit(
@@ -52,6 +100,13 @@ object MochNative {
             guestBundleOut.absolutePath,
             Process.myPid(),
         )
+    if (timing) {
+      val tDone = android.os.SystemClock.elapsedRealtime()
+      Log.i(
+          TAG,
+          "[moch-boot-timing] ensureInitialized total=${tDone - t0}ms assets=${tAssets - t0}ms cached=$stampMatches nativeInit=${tDone - tAssets}ms",
+      )
+    }
     Log.i(TAG, "nativeInit: $res")
     initialized = true
   }

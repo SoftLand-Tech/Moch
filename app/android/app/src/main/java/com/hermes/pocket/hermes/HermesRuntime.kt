@@ -21,9 +21,25 @@ object HermesRuntime {
     val appContext = context.applicationContext
     Thread(
         {
+          val timing =
+              try {
+                android.system.Os.getenv("MOCH_BOOT_TIMING") == "1" ||
+                    java.io.File(appContext.filesDir, ".hermes/boot-timing.flag").isFile
+              } catch (_: Throwable) {
+                false
+              }
+          val t0 = if (timing) android.os.SystemClock.elapsedRealtime() else 0L
           try {
             MochNative.ensureInitialized(appContext)
+            val tInit = if (timing) android.os.SystemClock.elapsedRealtime() else 0L
             val launched = MochNative.nativeStartHermesGateway()
+            if (timing) {
+              val tLaunch = android.os.SystemClock.elapsedRealtime()
+              Log.i(
+                  TAG,
+                  "[moch-boot-timing] HermesRuntime.start ensureInitialized=${tInit - t0}ms nativeStartHermesGateway=${tLaunch - tInit}ms",
+              )
+            }
             Log.i(TAG, "rust runtime initialized; hermes proot gateway launched=$launched")
           } catch (e: Throwable) {
             Log.e(TAG, "native runtime boot failed", e)

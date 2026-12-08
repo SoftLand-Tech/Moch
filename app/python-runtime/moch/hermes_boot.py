@@ -19,10 +19,24 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import traceback
 from pathlib import Path
 
 _BOOT_REPORT: dict | None = None
+_PRELOAD_LOCK = threading.Lock()
+_AGENT_PRELOADED = False
+
+
+def _boot_timing(stage: str) -> None:
+    if os.environ.get("MOCH_BOOT_TIMING") == "1":
+        try:
+            t0 = float(os.environ.get("MOCH_BOOT_T0") or "")
+        except ValueError:
+            t0 = time.monotonic()
+        dt_ms = (time.monotonic() - t0) * 1000.0
+        print(f"[moch-boot-timing] py +{dt_ms:7.1f}ms {stage}", file=sys.stderr, flush=True)
 
 
 def _vendor_stamp() -> dict:
@@ -177,8 +191,53 @@ def _arm_browser_gate_from_relay_file(home) -> None:
         pass
 
 
+def _import_agent_tree(report: dict) -> None:
+    """Import ``run_agent`` + check ``jiter_preload`` (heavy agent tree)."""
+    global _AGENT_PRELOADED
+    before = set(sys.modules)
+    import run_agent  # noqa: F401 — the real hermes agent module tree
+
+    report["newModules"] = len(set(sys.modules) - before)
+    report["deferred"] = False
+    try:
+        from agent import jiter_preload
+
+        report["jiter"] = bool(jiter_preload._JITER_PRELOADED)
+    except Exception:  # noqa: BLE001 — diagnostic only
+        report["jiter"] = False
+    _AGENT_PRELOADED = True
+
+
+def preload_agent() -> dict:
+    """Finish deferred ``run_agent`` + ``jiter_preload`` import off the listen path.
+
+    Idempotent and thread-safe. Safe to call after the gateway port is already
+    serving: first agent construction (``from run_agent import AIAgent``) shares
+    Python's module import lock if it races preloading.
+    """
+    global _BOOT_REPORT
+    with _PRELOAD_LOCK:
+        if _AGENT_PRELOADED and _BOOT_REPORT is not None:
+            return _BOOT_REPORT
+        if _BOOT_REPORT is None:
+            _BOOT_REPORT = {
+                "ok": True,
+                "version": version(),
+                "commit": (_vendor_stamp().get("commit") or "unknown")[:7],
+                "home": str(_hermes_home()),
+                "jiter": False,
+                "errors": [],
+            }
+        try:
+            _import_agent_tree(_BOOT_REPORT)
+            _boot_timing("hermes_boot.preload_agent done")
+        except Exception:  # noqa: BLE001 — background prewarm must not crash caller
+            _BOOT_REPORT.setdefault("errors", []).append(traceback.format_exc(limit=12))
+        return _BOOT_REPORT
+
+
 def boot() -> dict:
-    """Import the vendored hermes runtime; idempotent, returns the report."""
+    """Establish the hermes home and import (or defer) the vendored runtime; idempotent."""
     global _BOOT_REPORT
     if _BOOT_REPORT is not None:
         return _BOOT_REPORT
@@ -195,18 +254,18 @@ def boot() -> dict:
         home = _hermes_home()
         _prepare_home(home)
         report["home"] = str(home)
+        _boot_timing("hermes_boot._prepare_home done")
 
-        before = set(sys.modules)
-        import run_agent  # noqa: F401 — the real hermes agent module tree
-
-        report["newModules"] = len(set(sys.modules) - before)
-        report["ok"] = True
-        try:
-            from agent import jiter_preload
-
-            report["jiter"] = bool(jiter_preload._JITER_PRELOADED)
-        except Exception:  # noqa: BLE001 — diagnostic only
-            report["jiter"] = False
+        if os.environ.get("MOCH_DEFER_AGENT_BOOT") == "1":
+            # Defer the heavy run_agent/model_tools/jiter import tree until
+            # after the gateway socket is listening.
+            report["ok"] = True
+            report["deferred"] = True
+            _boot_timing("hermes_boot.boot deferred run_agent")
+        else:
+            _import_agent_tree(report)
+            report["ok"] = True
+            _boot_timing("hermes_boot.boot done")
     except Exception:  # noqa: BLE001 — the report IS the error surface
         report["errors"].append(traceback.format_exc(limit=12))
 
