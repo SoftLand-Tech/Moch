@@ -99,7 +99,10 @@ export function ageLabel(ms?: number): string {
 }
 
 /** Drawer rows that are hermes-only surfaces — dropped in OpenCode mode. */
-const OC_HIDDEN_NAV_KEYS = new Set(['inbox', 'automations', 'library'])
+// OpenCode has its own native automation scheduler, so its Automations row
+// works there too (mapped onto the screen's shape). Inbox and Library remain
+// Hermes-only surfaces.
+const OC_HIDDEN_NAV_KEYS = new Set(['inbox', 'library'])
 
 export interface NavItem {
   key: string

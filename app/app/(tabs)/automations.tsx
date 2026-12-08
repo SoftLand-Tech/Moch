@@ -29,7 +29,21 @@ import {
 import { C, S, useStyles } from '../../src/lib/theme'
 import { rpc, isConnected as isConnectedAtom, retryNow } from '../../src/lib/gateway'
 import { ensureSession } from '../../src/lib/chat'
-import { runningAutomationCount, countRunningJobs } from '../../src/lib/automationsState'
+import {
+  countRunningJobs,
+  ocAutomationToJob,
+  parseOcTrigger,
+  runningAutomationCount,
+} from '../../src/lib/automationsState'
+import { thinkerAtom } from '../../src/lib/thinker'
+import {
+  ocAutomationCreate,
+  ocAutomationDelete,
+  ocAutomationsList,
+  ocAutomationPause,
+  ocAutomationResume,
+  ocAutomationRun,
+} from '../../src/lib/opencodeClient'
 import { localeAtom, tr, useDir, useT } from '../../src/lib/strings'
 
 interface Job {
@@ -125,6 +139,9 @@ function AutomationsInner() {
   const dir = useDir()
   const locale = useStore(localeAtom)
   const online = useStore(isConnectedAtom)
+  // Thinker-aware data layer: OpenCode's native scheduler replaces the Hermes
+  // cron in oc mode — same screen, mapped rows (see automationsState).
+  const ocMode = useStore(thinkerAtom) === 'opencode'
   const [jobs, setJobs] = useState<Job[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -148,6 +165,17 @@ function AutomationsInner() {
     }
     setError(null)
     try {
+      if (ocMode) {
+        // include_disabled's OpenCode analogue: the list carries paused/done
+        // automations with their status, so the toggle can always resume.
+        const rows = (await ocAutomationsList()) ?? []
+        const mapped = rows.map(ocAutomationToJob)
+        setJobs(mapped)
+        runningAutomationCount.set(countRunningJobs(mapped))
+        setLoading(false)
+        setRefreshing(false)
+        return
+      }
       // include_disabled: without it paused jobs are omitted — a toggle UI
       // would lose the job it just paused (and could never resume it).
       const res = await rpc<{ jobs?: Job[] }>('cron.manage', { action: 'list', include_disabled: true })
@@ -161,7 +189,7 @@ function AutomationsInner() {
       setLoading(false)
       setRefreshing(false)
     }
-  }, [online])
+  }, [online, ocMode])
 
   useEffect(() => {
     setLoading(true)
@@ -202,10 +230,15 @@ function AutomationsInner() {
 
   const toggle = (j: Job) =>
     withBusy(j.job_id, async () => {
-      const action = j.enabled === false ? 'resume' : 'pause'
-      await rpc('cron.manage', { action, name: j.job_id })
+      const resuming = j.enabled === false
+      if (ocMode) {
+        if (resuming) await ocAutomationResume(j.job_id)
+        else await ocAutomationPause(j.job_id)
+      } else {
+        await rpc('cron.manage', { action: resuming ? 'resume' : 'pause', name: j.job_id })
+      }
       setStatus(
-        tr(action === 'pause' ? 'automations.status.paused' : 'automations.status.resumed', {
+        tr(resuming ? 'automations.status.resumed' : 'automations.status.paused', {
           name: j.name ?? j.job_id,
         }),
       )
@@ -214,6 +247,13 @@ function AutomationsInner() {
 
   const runNow = (j: Job) =>
     withBusy(j.job_id, async () => {
+      if (ocMode) {
+        // Run-now keeps the schedule; "queued" is the honest status line (the
+        // API answers before the run completes).
+        await ocAutomationRun(j.job_id)
+        setStatus(tr('automations.status.queued', { name: j.name ?? j.job_id }))
+        return
+      }
       const out = await cronSlash(`/cron run ${j.job_id}`)
       setStatus(out.split('\n')[0] || tr('automations.status.queued', { name: j.name ?? j.job_id }))
     })
@@ -226,7 +266,8 @@ function AutomationsInner() {
         style: 'destructive',
         onPress: () =>
           withBusy(j.job_id, async () => {
-            await rpc('cron.manage', { action: 'remove', name: j.job_id })
+            if (ocMode) await ocAutomationDelete(j.job_id)
+            else await rpc('cron.manage', { action: 'remove', name: j.job_id })
             setStatus(tr('automations.status.deleted', { name: j.name ?? j.job_id }))
             await load()
           }),
@@ -251,7 +292,32 @@ function AutomationsInner() {
     }
     setForm({ ...form, saving: true })
     try {
-      if (form.jobId) {
+      if (ocMode) {
+        // OpenCode create: name + trigger + prompt action. Schedules parse as
+        // cron / "every <duration>" / "at <time>" (see parseOcTrigger); edit
+        // has no OpenCode analogue, so oc mode only creates.
+        if (form.jobId) {
+          showAlert(tr('automations.alert.editFailed'), tr('automations.oc.editUnsupported'), [
+            { text: tr('chrome.alert.ok') },
+          ])
+          setForm({ ...form, saving: false })
+          return
+        }
+        const parsed = parseOcTrigger(schedule)
+        if (!parsed.ok) {
+          showAlert(tr('automations.alert.createFailed'), tr('automations.oc.badSchedule'), [
+            { text: tr('chrome.alert.ok') },
+          ])
+          setForm({ ...form, saving: false })
+          return
+        }
+        await ocAutomationCreate({
+          name,
+          trigger: parsed.trigger,
+          action: { type: 'prompt', prompt },
+        })
+        setStatus(tr('automations.status.created', { name }))
+      } else if (form.jobId) {
         // /cron edit has no --name; schedule + prompt are the editable levers.
         const promptFlag = promptUnchanged ? '' : ` --prompt ${shq(prompt)}`
         const out = await cronSlash(`/cron edit ${form.jobId} --schedule ${shq(schedule)}${promptFlag}`)
@@ -467,11 +533,15 @@ function AutomationsInner() {
                         icon="play"
                         onPress={busy ? undefined : () => { void runNow(j) }}
                       />
-                      <PillBtn
-                        label={t('automations.action.edit')}
-                        icon="pencil"
-                        onPress={() => { void openEdit(j) }}
-                      />
+                      {/* OpenCode automations have no edit endpoint — the
+                          schedule is rewritten only by delete + create. */}
+                      {!ocMode ? (
+                        <PillBtn
+                          label={t('automations.action.edit')}
+                          icon="pencil"
+                          onPress={() => { void openEdit(j) }}
+                        />
+                      ) : null}
                     </>
                   }
                 />
@@ -549,14 +619,16 @@ function AutomationsInner() {
                           }}
                           style={s.actionGrow}
                         />
-                        <GhostBtn
-                          small
-                          label={t('automations.action.edit')}
-                          onPress={() => {
-                            void openEdit(j)
-                          }}
-                          style={s.actionEdit}
-                        />
+                        {!ocMode ? (
+                          <GhostBtn
+                            small
+                            label={t('automations.action.edit')}
+                            onPress={() => {
+                              void openEdit(j)
+                            }}
+                            style={s.actionEdit}
+                          />
+                        ) : null}
                         <GhostBtn
                           small
                           label={t('automations.action.delete')}

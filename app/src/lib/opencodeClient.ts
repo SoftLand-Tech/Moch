@@ -611,6 +611,72 @@ export async function ocAlive(): Promise<boolean> {
   }
 }
 
+// ── Automations (OpenCode experimental HTTP API) ────────────────────────────
+//
+// OpenCode's native scheduler (opencode.ai docs, `experimental.automation.*`):
+// GET/POST /api/experimental/automation, and per-id /pause /resume /run /DELETE.
+// Triggers are {at|every|cron|event}; actions are prompt | shell | code-mode.
+// The surface is experimental upstream — the app treats every failure here as
+// "automations unavailable", never as a thinker failure.
+
+export interface OcAutomationTrigger {
+  type: 'at' | 'every' | 'cron' | 'event'
+  at?: string
+  every?: string
+  cron?: string
+  tz?: string
+  server?: string
+  event?: string
+}
+
+export interface OcAutomationAction {
+  type: 'prompt' | 'shell' | 'code'
+  prompt?: string
+  command?: string
+}
+
+export interface OcAutomation {
+  id: string
+  name: string
+  trigger: OcAutomationTrigger
+  action: OcAutomationAction
+  status?: 'active' | 'paused' | 'done'
+  nextDueAt?: string
+  lastRunAt?: string
+  lastOutcome?: string
+  runs?: number
+}
+
+export const ocAutomationsList = () =>
+  ocFetch<OcAutomation[]>('/api/experimental/automation', { timeoutMs: 20_000 })
+
+export const ocAutomationCreate = (payload: {
+  name: string
+  trigger: OcAutomationTrigger
+  action: OcAutomationAction
+}) =>
+  ocFetch<unknown>('/api/experimental/automation', {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 20_000,
+  })
+
+const ocAutomationAction = (id: string, verb: 'pause' | 'resume' | 'run') =>
+  ocFetch<unknown>(`/api/experimental/automation/${encodeURIComponent(id)}/${verb}`, {
+    method: 'POST',
+    timeoutMs: 15_000,
+  })
+
+export const ocAutomationPause = (id: string) => ocAutomationAction(id, 'pause')
+export const ocAutomationResume = (id: string) => ocAutomationAction(id, 'resume')
+export const ocAutomationRun = (id: string) => ocAutomationAction(id, 'run')
+
+export const ocAutomationDelete = (id: string) =>
+  ocFetch<unknown>(`/api/experimental/automation/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    timeoutMs: 15_000,
+  })
+
 export function logOc(msg: string): void {
   log('info', 'opencode', msg)
 }
