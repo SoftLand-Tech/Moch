@@ -31,6 +31,7 @@ import { loadLocale, tr, useDir, useT } from '../src/lib/strings'
 import { linkToast } from '../src/lib/linkToast'
 import { AgentBrowserHost } from '../src/components/AgentBrowserHost'
 import { syncBackendIdentity } from '../src/lib/backendIdentity'
+import { initListCaches } from '../src/lib/listCaches'
 import { pruneRelayMedia } from '../src/lib/mediaCache'
 import { C, loadTheme, useStyles } from '../src/lib/theme'
 import { loadActiveBot } from '../src/lib/fleet'
@@ -175,6 +176,11 @@ export default function RootLayout() {
         try { await syncBackendIdentity(saved) } catch {}
       }
       if (cancelled) return
+      // Hydrate the project + chat lists from the last snapshot — AFTER the
+      // identity sync (a foreign backend's rows must never hydrate) and
+      // without delaying the dial. The gateway's own fetch corrects whatever
+      // is stale once it is up.
+      void initListCaches()
       try {
         await connectThisPhone()
       } catch {
