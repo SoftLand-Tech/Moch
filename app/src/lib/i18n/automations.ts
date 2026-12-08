@@ -15,6 +15,8 @@ export const automations: Catalog = {
     'automations.section.jobs': 'Jobs',
     'automations.new.cta': 'New',
     'automations.intro': 'Jobs run on gateway · Persistent across restarts',
+    'automations.oc.badSchedule': 'Use a cron expression, "every 30m", or a time like 09:00',
+    'automations.oc.editUnsupported': 'OpenCode automations cannot be edited — delete and create a new one',
     'automations.newA11y': 'New automation',
 
     'automations.error.load': 'Could not load automations',
@@ -89,6 +91,8 @@ export const automations: Catalog = {
     'automations.section.jobs': 'المهام',
     'automations.new.cta': 'جديد',
     'automations.intro': 'تُشغَّل المهام على البوابة · وتبقى بعد إعادة التشغيل',
+    'automations.oc.badSchedule': 'استخدم تعبير cron أو "every 30m" أو وقت مثل 09:00',
+    'automations.oc.editUnsupported': 'لا يمكن تعديل أتمتات OpenCode — احذفها وأنشئ واحدة جديدة',
     'automations.newA11y': 'أتمتة جديدة',
 
     'automations.error.load': 'تعذّر تحميل الأتمتات',
@@ -163,6 +167,8 @@ export const automations: Catalog = {
     'automations.section.jobs': '任务',
     'automations.new.cta': '新建',
     'automations.intro': '任务在网关上运行 · 重启后依然保留',
+    'automations.oc.badSchedule': '请使用 cron 表达式、"every 30m" 或 09:00 这样的时间',
+    'automations.oc.editUnsupported': 'OpenCode 自动化不可编辑 — 请删除后重新创建',
     'automations.newA11y': '新建自动化',
 
     'automations.error.load': '无法加载自动化',
@@ -236,6 +242,8 @@ export const automations: Catalog = {
     'automations.section.jobs': 'Tâches',
     'automations.new.cta': 'Nouvelle',
     'automations.intro': "Les tâches s'exécutent sur la passerelle · Persistantes après redémarrage",
+    'automations.oc.badSchedule': 'Utilisez une expression cron, « every 30m » ou une heure comme 09:00',
+    'automations.oc.editUnsupported': "Les automatisations OpenCode ne sont pas modifiables — supprimez et recréez",
     'automations.newA11y': 'Nouvelle automatisation',
 
     'automations.error.load': 'Impossible de charger les automatisations',

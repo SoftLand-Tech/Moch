@@ -57,14 +57,10 @@ import {
 } from '../lib/sidebarKeyboard'
 import { C, useStyles } from '../lib/theme'
 import { useReduceMotion } from './useReduceMotion'
-import { activeBotAtom } from '../lib/fleet'
-import { detachedSessionIdsAtom, Identity } from '../lib/workspace'
-import { DEFAULT_BOT_LABEL } from '../lib/botRosterMeta'
+import { detachedSessionIdsAtom } from '../lib/workspace'
 import { ProjectDialogs, type ProjectDialogRequest } from './ProjectList'
-import { BotsRoster } from './BotsRoster'
 import { tr, localeAtom, useDir } from '../lib/strings'
 import type { ProjectRow } from '../lib/workspace'
-import type { FleetProfile } from '../lib/fleet'
 
 // ── OpenCode sessions drawer list (OPENCODE-MODE contract) ──────────────────
 // In OpenCode mode the drawer's chat list is the OpenCode server's session
@@ -103,7 +99,10 @@ export function ageLabel(ms?: number): string {
 }
 
 /** Drawer rows that are hermes-only surfaces — dropped in OpenCode mode. */
-const OC_HIDDEN_NAV_KEYS = new Set(['inbox', 'automations', 'library'])
+// OpenCode has its own native automation scheduler, so its Automations row
+// works there too (mapped onto the screen's shape). Inbox and Library remain
+// Hermes-only surfaces.
+const OC_HIDDEN_NAV_KEYS = new Set(['inbox', 'library'])
 
 export interface NavItem {
   key: string
@@ -166,9 +165,6 @@ interface Props {
    * at the panel's bottom edge, below the chat list / roster.
    */
   bottomNav?: NavItem[]
-  /** Sessions | Bots switch, rendered directly under the brand row. */
-  identity: Identity
-  onIdentity: (i: Identity) => void
   /** Projects for the drawer's project list (Sessions mode only). */
   projects: ProjectRow[]
   activeProjectId: string | null
@@ -189,15 +185,6 @@ interface Props {
    * `ScreenShell` (see `projectChats`); unused by the rebuilt panel.
    */
   onProjectChatsMore?: (id: string) => void
-  /** Bots mode roster source (`profiles.list` via `fleetProfiles`). */
-  profiles?: readonly FleetProfile[]
-  /**
-   * Open a bot's canonical Bot Chat. Every row is a bot, `Moch` (the launch
-   * profile) included — its Bot Chat is its ONE persistent conversation.
-   */
-  onOpenBot?: (profile: string) => void
-  /** Open the bot create flow (the Fleet screen). */
-  onNewBot?: () => void
   recent: RecentChat[]
   onNav: (key: string) => void
   onNewChat: () => void
@@ -320,9 +307,7 @@ export function settleTo(anim: Animated.Value, toValue: 0 | 1, duration: number)
  *   header (bare MochiMark + "Workspace" + collapse)
  *   project card (current project only — no duplicate Chats / Settings /
  *     Terminal buttons)
- *   "chat as" row (opens the bots roster — the Sessions | Bots switch)
- *   Chats (count + round plus, search, rows with the long-press menu) —
- *     or the Bots roster in the Bots identity
+ *   Chats (count + round plus, search, rows with the long-press menu)
  *   collapsible Tools (the drawer's nav rows, a Terminal pill in the header)
  *   pending-questions footer
  *   bottom bar (Projects · Settings · Inbox)
@@ -349,16 +334,11 @@ export function Sidebar({
   onRequestOpen,
   nav,
   bottomNav,
-  identity,
-  onIdentity,
   projects,
   activeProjectId,
   onProject,
   onNewProject,
   onProjectMenu,
-  profiles,
-  onOpenBot,
-  onNewBot,
   recent,
   onNav,
   onNewChat,
@@ -531,17 +511,6 @@ export function Sidebar({
       return (c.title ?? '').toLowerCase().includes(q)
     }).slice(0, 30)
   }, [ocSessions, ocStoredIds, projects, activeProject, query, detachedSessionIds])
-
-  // The current "chat as" identity: the active bot's display name, else the
-  // default agent's, else the launch profile's bare label.
-  const activeBot = useStore(activeBotAtom)
-  const botName = useMemo(() => {
-    const list = profiles ?? []
-    const cur = activeBot ? list.find((p) => p.name === activeBot) : undefined
-    if (cur) return cur.title
-    const def = list.find((p) => p.isDefault)
-    return def?.title ?? DEFAULT_BOT_LABEL
-  }, [activeBot, profiles])
 
   // Tools = the drawer's destinations minus Chats (its own section above) and
   // Terminal (the section header's pill).
@@ -993,17 +962,11 @@ export function Sidebar({
       }
     : { left: 0, borderRightWidth: 1, borderRightColor: C.border }
 
-  const botsView = !ocMode && identity === 'bots'
-  const showFooter = !ocMode && !botsView && footer != null
+  const showFooter = !ocMode && footer != null
 
   const go = (key: string) => {
     onNav(key)
     onClose()
-  }
-
-  const toggleIdentity = () => {
-    if (ocMode) return
-    onIdentity(identity === 'bots' ? 'sessions' : 'bots')
   }
 
   const openProjectMenu = (p: ProjectRow) => {
@@ -1071,25 +1034,6 @@ export function Sidebar({
         </View>
       ) : null}
     </Card>
-  )
-
-  // "Chat as" row — opens the bots roster (today's Sessions | Bots switch).
-  const chatAsRow = (
-    <Row
-      lead={<IconTile name="bot" />}
-      title={
-        <View>
-          <Txt size={9.5} weight="600" color={C.textMuted} style={{ letterSpacing: dir.rtl ? 0 : 1 }}>
-            {tr('sidebar.chatAs')}
-          </Txt>
-          <Txt size={13.5} weight="600" numberOfLines={1}>{botName}</Txt>
-        </View>
-      }
-      chevron
-      selected={botsView}
-      onPress={toggleIdentity}
-      accessibilityLabel={tr('sidebar.chatAs')}
-    />
   )
 
   const searchRow = (
@@ -1370,37 +1314,13 @@ export function Sidebar({
 
         {/* Body owns the bottom inset + IME lift (one owner, footer + bar too). */}
         <RAnimated.View style={[s.bodyWrap, drawerBodyKbPad]}>
-          {botsView ? (
-            <View style={s.botsWrap}>
-              <View style={s.botsTop}>
-                {projectCard}
-                {chatAsRow}
-              </View>
-              <View style={s.rosterWrap}>
-                <BotsRoster
-                  profiles={profiles ?? []}
-                  onOpenBot={(key) => {
-                    onClose()
-                    onOpenBot?.(key)
-                  }}
-                  onNewBot={() => {
-                    onClose()
-                    onNewBot?.()
-                  }}
-                  onCloseDrawer={onClose}
-                  active={open}
-                />
-              </View>
-            </View>
-          ) : (
-            <ScrollView
-              style={s.scroll}
-              contentContainerStyle={s.scrollBody}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
+          <ScrollView
+            style={s.scroll}
+            contentContainerStyle={s.scrollBody}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
               {projectCard}
-              {chatAsRow}
               {chatsHead}
               {searchRow}
               {chatsBody}
@@ -1428,8 +1348,7 @@ export function Sidebar({
                 </SectionLabel>
               </Pressable>
               {toolsOpen ? toolsNav.map(renderToolRow) : null}
-            </ScrollView>
-          )}
+          </ScrollView>
 
           {showFooter ? (
             <Pressable
@@ -1766,9 +1685,6 @@ const makeS = () => StyleSheet.create({
 
   // Body column: card / chat-as / chats / tools + footer + bottom bar.
   bodyWrap: { flex: 1, minHeight: 0 },
-  botsWrap: { flex: 1, minHeight: 0 },
-  botsTop: { paddingHorizontal: 12, paddingTop: 2 },
-  rosterWrap: { flex: 1, minHeight: 0, paddingHorizontal: 12 },
   scroll: { flex: 1 },
   scrollBody: { paddingHorizontal: 12, paddingTop: 2, paddingBottom: 16 },
 

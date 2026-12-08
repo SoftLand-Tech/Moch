@@ -199,12 +199,18 @@ function TerminalInner() {
   const dir = useDir()
   const insets = useSafeAreaInsets()
   const router = useRouter()
+  const shell = useScreenShell()
   const projects = useStore(projectsAtom)
   const activeProjectId = useStore(activeProjectIdAtom)
   // IME visibility truth (RN focus lies on Android — see focusInput).
   // BUG-133: selector form — the object form re-rendered on every per-frame
   // keyboard animation field; only isVisible is consumed here.
   const keyboardVisible = useKeyboardState((k) => k.isVisible)
+  // BUG-137: drawer-open truth, ref-mirrored so the deferred IME refocus can
+  // bail without re-arming its callback chain.
+  const drawerOpen = shell?.drawerOpen ?? false
+  const drawerOpenRef = useRef(false)
+  drawerOpenRef.current = drawerOpen
   const [gate, setGate] = useState<Gate>('checking')
   const [gateMsg, setGateMsg] = useState('')
   const [snap, setSnap] = useState<{ state: TermState; alive: boolean }>({ state: 'idle', alive: false })
@@ -242,6 +248,11 @@ function TerminalInner() {
       refocusTimer.current = null
     }
   }, [])
+  // The shell claimed a swipe and is opening the drawer: any deferred refocus
+  // scheduled by a same-frame touch release must not fire over the panel.
+  useEffect(() => {
+    if (drawerOpen) cancelPendingRefocus()
+  }, [drawerOpen, cancelPendingRefocus])
   const inject = useCallback((js: string) => {
     wvRef.current?.injectJavaScript(js)
   }, [])
@@ -667,7 +678,11 @@ function TerminalInner() {
   // not be torn down.
   const focusInput = useCallback(() => {
     const el = inputRef.current
-    if (!el || keyboardVisible) return
+    // BUG-137: a fast edge flick releases the output wrapper's touch in the
+    // same frame the shell claims the drawer gesture — the deferred refocus
+    // then re-raises the IME OVER the open drawer. While the drawer is up,
+    // never refocus; the next real tap (after closing it) works as before.
+    if (!el || keyboardVisible || drawerOpenRef.current) return
     el.blur()
     requestAnimationFrame(() => el.focus())
   }, [keyboardVisible])

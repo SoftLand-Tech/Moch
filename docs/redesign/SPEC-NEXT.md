@@ -242,15 +242,19 @@ the app already has (`useReduceMotion`).
 - **Boot** (`app/app/index.tsx`): a returning user lands on `/(tabs)/projects`. First run still goes
   to `/onboarding/environment`. Notification deep links still open the chat directly.
 - **Sidebar** is a workspace panel (showcase `#sidebar/main`): header (logo, "Workspace", collapse),
-  project card (current project only — a "chat as" chip that
-  opens the existing bot picker so the Sessions | Bots identity switch keeps working), Chats (count,
+  project card (current project only — no duplicate Chats / Settings / Terminal buttons, and no
+  "Chat as" switch: bots are Fleet profiles, not a chat identity), Chats (count,
   round plus, rows with status and rename / archive actions, long-press menu preserved), a
   collapsible Tools list (Projects, Inbox, Fleet, Crew, Automations) with a Terminal pill, and a
-  bottom bar with Projects, Settings and Inbox (badge). Respect OpenCode mode.
-- **Settings** sections: Appearance · Agent (Thinker, Models, Providers, Skills, Connectors, Linux
-  environment, Embedded agent) · Automation (Fleet, Crew, Automations, Notifications) · Memory &
+  bottom bar with Projects, Settings and Inbox (badge). Respect OpenCode mode (its Automations row
+  stays — it maps to OpenCode's native scheduler; the drawer opens instantly from cached rows, with
+  refreshes landing after the open animation).
+- **Settings** sections: Appearance · Agent (Thinker, Models, Providers, Skills*, Connectors*, Linux
+  environment, Embedded agent) · Automation (Fleet*, Crew*, Automations, Notifications) · Memory &
   phone (About me, Local agent only, Agent approvals, Battery exemption) · About (updates,
   diagnostics, export, version) · footer card with Setup guide and Report an issue.
+  Rows are icon tile + label only. (* = hidden when OpenCode is the active thinker; Skills is NOT
+  one of them — it reads the OC command registry in oc mode. Connectors stays Hermes-only.)
   Everything configurable lives here. Each row opens the screen or dialog it already uses.
   Rows are **icon tile + label only** — no subtitles, no brand logos on this screen (Lucide icons
   only) — and run taller than the kit default (54 min height) for breathing room.

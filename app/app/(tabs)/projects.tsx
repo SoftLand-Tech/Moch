@@ -135,12 +135,15 @@ export default function Projects() {
 
   const openProject = useCallback((project: ProjectRow) => {
     // The drawer's project selection: optimistic, then the Chats screen.
-    void setActiveProject(project.id)
+    // Personal (the isNoProject bucket) selects `null` — its tree id is the
+    // server's spelling of the default bucket, and `null` is the only value
+    // `projects.set_active` agrees with.
+    void setActiveProject(project.isNoProject ? null : project.id)
     router.navigate('/(tabs)/sessions')
   }, [])
 
   const openChat = useCallback((project: ProjectRow) => {
-    void setActiveProject(project.id)
+    void setActiveProject(project.isNoProject ? null : project.id)
     router.navigate('/(tabs)/chat')
     void newChat().catch(() => {
       // The chat screen's retry banner owns the failure.
@@ -148,8 +151,14 @@ export default function Projects() {
   }, [])
 
   const openShell = useCallback((project: ProjectRow) => {
-    void setActiveProject(project.id)
+    void setActiveProject(project.isNoProject ? null : project.id)
     router.navigate('/(tabs)/terminal')
+  }, [])
+
+  /** Open a tool at /workspace: the Personal bucket, never the selection. */
+  const openWorkspaceTool = useCallback((route: '/(tabs)/terminal' | '/(tabs)/browser') => {
+    void setActiveProject(null)
+    router.navigate(route)
   }, [])
 
   const handleNewProject = useCallback(() => {
@@ -158,6 +167,10 @@ export default function Projects() {
   }, [])
 
   const hasProjects = projects.length > 0
+  // Personal (the isNoProject "Home" bucket) pins first as the main project;
+  // named projects follow in tree order.
+  const personal = projects.find((p) => p.isNoProject) ?? null
+  const rest = projects.filter((p) => !p.isNoProject)
   const showEmpty = !hasProjects && !loading && online && !error
   const brand = brandForProvider(provider)
 
@@ -172,10 +185,18 @@ export default function Projects() {
               label={t('projects.inbox')}
               onPress={() => router.navigate('/(tabs)/inbox')}
             />
+            {/* Browser + Terminal replace the old account button — there is
+                no account. Both root at /workspace (the Personal bucket):
+                they are not associated with any project from here. */}
             <IconBtn
-              name="user"
-              label={t('projects.aboutMe')}
-              onPress={() => router.navigate('/(tabs)/settings')}
+              name="globe"
+              label={t('sidebar.browser')}
+              onPress={() => openWorkspaceTool('/(tabs)/browser')}
+            />
+            <IconBtn
+              name="terminal"
+              label={t('sidebar.terminal')}
+              onPress={() => openWorkspaceTool('/(tabs)/terminal')}
             />
             <IconBtn
               name="settings"
@@ -264,7 +285,42 @@ export default function Projects() {
           </Hero>
         ) : null}
 
-        {projects.map((project) => (
+        {/* Personal (the server's "Home" / isNoProject bucket) is the main
+            project: pinned FIRST, named like the drawer names it, rooted at
+            /workspace, and uneditable — no kebab, no rename/archive/delete. */}
+        {personal ? (
+          <Pressable
+            key={personal.id}
+            onPress={() => openProject(personal)}
+            accessibilityRole="button"
+            accessibilityLabel={t('projects.open', { name: t('sidebar.personal') })}
+            style={({ pressed }) => (pressed ? s.cardPressed : undefined)}
+          >
+            <ProjectCard
+              lead={<IconTile name="folder-open" />}
+              title={<Txt size={14.5} weight="700">{t('sidebar.personal')}</Txt>}
+              chips={<DataChip icon="message-square">{personal.sessionCount}</DataChip>}
+              subtitle={personal.primaryPath ?? '/workspace'}
+              foot={
+                <>
+                  <View style={s.footSpacer} />
+                  <PillBtn
+                    label={t('projects.chat')}
+                    icon="message-square"
+                    onPress={() => openChat(personal)}
+                  />
+                  <PillBtn
+                    label={t('sidebar.terminal')}
+                    icon="terminal"
+                    onPress={() => openShell(personal)}
+                  />
+                </>
+              }
+            />
+          </Pressable>
+        ) : null}
+
+        {rest.map((project) => (
           <Pressable
             key={project.id}
             onPress={() => openProject(project)}

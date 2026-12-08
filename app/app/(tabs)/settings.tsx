@@ -249,6 +249,9 @@ function SettingsInner() {
   const msgCount = useStore(useMemo(() => computed(messages, (m) => m.length), []))
   const notifOn = useStore(notificationsEnabled)
   const thinker = useStore(thinkerAtom)
+  // OpenCode mode hides the Hermes-only rows (Skills, Connectors, Fleet,
+  // Crew) exactly as the shell hides their screens — SPEC-NEXT rule 8.
+  const ocMode = thinker === 'opencode'
   const ocOneShot = useStore(ocOneShotAtom)
   const activeTheme = useStore(themeId)
   const [aboutBusy, setAboutBusy] = React.useState(false)
@@ -685,13 +688,15 @@ function SettingsInner() {
             chevron
             onPress={() => router.push('/(tabs)/skills')}
           />
-          <Row
-            style={s.rowTall}
-            lead={<IconTile name="plug" size="md" />}
-            title={t('settings.row.connectors')}
-            chevron
-            onPress={() => router.push('/(tabs)/connectors')}
-          />
+          {!ocMode ? (
+            <Row
+              style={s.rowTall}
+              lead={<IconTile name="plug" size="md" />}
+              title={t('settings.row.connectors')}
+              chevron
+              onPress={() => router.push('/(tabs)/connectors')}
+            />
+          ) : null}
           <Row
             style={s.rowTall}
             lead={<IconTile name="hard-drive" size="md" />}
@@ -748,20 +753,27 @@ function SettingsInner() {
         {/* ── Automation ────────────────────────────────────────────────── */}
         <SectionLabel icon="users">{t('settings.section.automation')}</SectionLabel>
         <ListGroup>
-          <Row
-            style={s.rowTall}
-            lead={<IconTile name="bot" size="md" />}
-            title={t('fleet.title')}
-            external
-            onPress={() => router.push('/(tabs)/fleet')}
-          />
-          <Row
-            style={s.rowTall}
-            lead={<IconTile name="users" size="md" />}
-            title={t('crew.title')}
-            external
-            onPress={() => router.push('/(tabs)/crew')}
-          />
+          {/* Fleet + Crew are Hermes-only; OpenCode's automation scheduler
+              keeps the Automations row alive in oc mode (item: blocked
+              features are hidden, not dead-ended). */}
+          {!ocMode ? (
+            <Row
+              style={s.rowTall}
+              lead={<IconTile name="bot" size="md" />}
+              title={t('fleet.title')}
+              external
+              onPress={() => router.push('/(tabs)/fleet')}
+            />
+          ) : null}
+          {!ocMode ? (
+            <Row
+              style={s.rowTall}
+              lead={<IconTile name="users" size="md" />}
+              title={t('crew.title')}
+              external
+              onPress={() => router.push('/(tabs)/crew')}
+            />
+          ) : null}
           <Row
             style={s.rowTall}
             lead={<IconTile name="timer" size="md" />}

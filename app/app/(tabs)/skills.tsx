@@ -18,6 +18,8 @@ import {
 import { C, useStyles } from '../../src/lib/theme'
 import { useDir, useT } from '../../src/lib/strings'
 import { loadCatalog, loadSkillDescriptions, commandCatalog, commandDescriptions, skillCommands, skillDescriptions } from '../../src/lib/slash'
+import { loadOcCommands, ocCommandListAtom } from '../../src/lib/ocCommands'
+import { thinkerAtom } from '../../src/lib/thinker'
 import { isConnected as isConnectedAtom } from '../../src/lib/gateway'
 
 /**
@@ -29,6 +31,11 @@ import { isConnected as isConnectedAtom } from '../../src/lib/gateway'
  * — Commands (count) and Skills (count) — with nested cards inside. A command
  * shows its mono name and description; a skill its origin tag and usage line.
  * Tapping a row still just drops the command/skill into the chat composer.
+ *
+ * OpenCode mode: the same screen reads the OC command registry (`/api/command`,
+ * which includes skill-backed commands) via lib/ocCommands — the registry the
+ * chat palette already uses — and shows a single Commands group, because
+ * OpenCode does not split commands from skills over HTTP.
  */
 
 /** Known gateway origin tokens → localized labels; anything else reads raw. */
@@ -57,6 +64,10 @@ export default function Skills() {
   const dir = useDir()
   const router = useRouter()
   const online = useStore(isConnectedAtom)
+  // Thinker-aware registry: Hermes' commands.catalog vs OpenCode's
+  // /api/command list (the same one the chat "/" palette uses in oc mode).
+  const ocMode = useStore(thinkerAtom) === 'opencode'
+  const ocCommands = useStore(ocCommandListAtom)
   const skills = useStore(skillCommands)
   const commands = useStore(commandCatalog)
   const cmdDescs = useStore(commandDescriptions)
@@ -64,7 +75,7 @@ export default function Skills() {
   const [query, setQuery] = useState('')
   // Spinner only until the FIRST catalog lands — when the chat path already
   // loaded the registry the lists render on the very first paint.
-  const [loading, setLoading] = useState(() => Object.keys(commandCatalog.get()).length === 0)
+  const [loading, setLoading] = useState(() => (ocMode ? ocCommands.length === 0 : Object.keys(commandCatalog.get()).length === 0))
   // Both groups stay reachable: one open at a time keeps either a single tap
   // away (Commands opens by default, mirroring the screen's old default tab).
   const [open, setOpen] = useState<Record<GroupKey, boolean>>({ commands: true, skills: false })
@@ -74,6 +85,15 @@ export default function Skills() {
       setLoading(false)
       return
     }
+    if (ocMode) {
+      // OC commands (skills included) come from the OC server, never the
+      // Hermes catalog. Reuse the chat palette's cache; force only when cold.
+      const cached = ocCommands.length > 0
+      void loadOcCommands(cached ? {} : { force: true })
+        .catch(() => {})
+        .finally(() => setLoading(false))
+      return
+    }
     // Serve the in-memory catalog instantly; only hit the wire when empty
     // (loadCatalog({}) is a no-op once loaded — same lifetime the chat path
     // and ScreenShell already assume).
@@ -81,30 +101,38 @@ export default function Skills() {
     loadCatalog(cached ? {} : { force: true })
       .catch(() => {})
       .finally(() => setLoading(false))
-  }, [online])
+  }, [online, ocMode, ocCommands.length])
 
   // Skill descriptions arrive via one complete.slash query per skill (the
   // catalog carries none) — progressive: rows render immediately and the
   // descriptions fill in as batches land. Loaded when the Skills group is
   // opened (the old tab's laziness, kept now that both groups are on screen).
   useEffect(() => {
-    if (open.skills && online) void loadSkillDescriptions().catch(() => {})
-  }, [open.skills, online])
+    if (open.skills && online && !ocMode) void loadSkillDescriptions().catch(() => {})
+  }, [open.skills, online, ocMode])
 
   const skillList = useMemo(() => {
+    // OpenCode has no separate skill registry over HTTP — its skills ARE
+    // slash commands, shown in the Commands group below.
+    if (ocMode) return []
     const q = query.trim().toLowerCase().replace(/^\//, '')
     return Object.entries(skills)
       .map(([name, meta]) => ({ name, desc: skillDescs[name.replace(/^\//, '').toLowerCase()], ...meta }))
       .filter((sk) => !q || sk.name.toLowerCase().includes(q) || sk.desc?.toLowerCase().includes(q))
       .sort((a, b) => (b.usage ?? 0) - (a.usage ?? 0))
-  }, [skills, skillDescs, query])
+  }, [skills, skillDescs, query, ocMode])
 
   const commandList = useMemo(() => {
-    const q = query.trim().toLowerCase()
+    const q = query.trim().toLowerCase().replace(/^\//, '')
+    if (ocMode) {
+      return ocCommands
+        .map((c) => ({ name: c.name, desc: c.description ?? '' }))
+        .filter((c) => !q || c.name.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q))
+    }
     return Object.entries(commands)
       .map(([name, def]) => ({ name, desc: cmdDescs[name.replace(/^\//, '').toLowerCase()] ?? def.description }))
       .filter((c) => !q || c.name.toLowerCase().includes(q) || c.desc?.toLowerCase().includes(q))
-  }, [commands, cmdDescs, query])
+  }, [commands, cmdDescs, query, ocMode, ocCommands])
 
   const run = (name: string) => {
     // Skill keys already carry a leading slash — normalise so the composer
@@ -156,13 +184,15 @@ export default function Skills() {
               <Txt size={12} color={C.amber} style={s.banner}>{t('common.offline')}</Txt>
             ) : null}
             <FlatList
-              data={['commands', 'skills'] as GroupKey[]}
+              data={(ocMode ? ['commands'] : ['commands', 'skills']) as GroupKey[]}
               keyExtractor={(k) => k}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={s.listContent}
               renderItem={({ item: group }) => {
                 const list = group === 'commands' ? commandList : skillList
-                const total = group === 'commands' ? Object.keys(commands).length : Object.keys(skills).length
+                const total = group === 'commands'
+                  ? ocMode ? ocCommands.length : Object.keys(commands).length
+                  : Object.keys(skills).length
                 return (
                   <Accordion
                     lead={<IconTile name={group === 'commands' ? 'square-terminal' : 'sparkles'} size="sm" />}
