@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { View, StyleSheet, ScrollView, AppState } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { router } from 'expo-router'
+import { useStore } from '@nanostores/react'
 import * as Clipboard from 'expo-clipboard'
 import { GhostBtn, Hero, PrimaryBtn, Txt } from '../src/components/ui'
 import { C, useStyles } from '../src/lib/theme'
@@ -30,6 +31,9 @@ export default function Onboarding() {
   const [copiedDiag, setCopiedDiag] = useState(false)
   const [legacy, setLegacy] = useState<ConnConfig | null>(null)
   const mounted = useRef(true)
+  // Populated before the root layout's first commit (it awaits loadOnboarded
+  // alongside the fonts), so this is already final on the very first render.
+  const onboarded = useStore(onboardedAtom)
 
   useEffect(() => {
     mounted.current = true
@@ -94,6 +98,10 @@ export default function Onboarding() {
     })
     return () => sub.remove()
   }, [phase, openAgent])
+
+  // Returning users are redirected by the effect above. Render nothing until
+  // then, so the first-run "starting" copy never flashes before Projects.
+  if (onboarded) return <View style={{ flex: 1, backgroundColor: C.bg }} />
 
   const retry = () => {
     void openAgent()

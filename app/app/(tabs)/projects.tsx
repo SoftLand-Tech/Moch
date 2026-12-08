@@ -27,7 +27,7 @@ import { C, useStyles } from '../../src/lib/theme'
 import { useDir, useT } from '../../src/lib/strings'
 import { newChat } from '../../src/lib/chat'
 import { loadSessions } from '../../src/lib/sessionList'
-import { isConnected as isConnectedAtom, retryNow } from '../../src/lib/gateway'
+import { isConnected as isConnectedAtom, retryNow, everConnected } from '../../src/lib/gateway'
 import { inboxCount } from '../../src/lib/inbox'
 import { liveModel, liveProvider } from '../../src/lib/modelState'
 import {
@@ -101,6 +101,8 @@ export default function Projects() {
   const loading = useStore(projectsLoadingAtom)
   const error = useStore(projectsErrorAtom)
   const online = useStore(isConnectedAtom)
+  // Never connected yet this run: the runtime is booting behind the app.
+  const booting = !useStore(everConnected)
   const inboxN = useStore(inboxCount)
   const model = useStore(liveModel)
   const provider = useStore(liveProvider)
@@ -243,7 +245,7 @@ export default function Projects() {
           </View>
         ) : null}
 
-        {!online && !loading ? (
+        {!online && !loading && !booting ? (
           <Pressable
             style={({ pressed }) => [s.notice, s.noticeOffline, pressed && s.pressed]}
             onPress={() => {
@@ -255,6 +257,18 @@ export default function Projects() {
               {t('projects.offline.retry')}
             </Txt>
           </Pressable>
+        ) : null}
+
+        {/* Never connected yet this run = the agent is still starting, not
+            "offline". The app opens before the runtime does now, so the
+            landing tab says which one it is instead of flashing a retry
+            prompt in amber at every cold open. */}
+        {!online && !loading && booting ? (
+          <View style={s.notice}>
+            <Txt size={12} weight="600" color={C.textDim} center>
+              {t('setup.boot.startingAgent')}
+            </Txt>
+          </View>
         ) : null}
 
         {error && online ? (
