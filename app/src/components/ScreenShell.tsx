@@ -632,9 +632,15 @@ export function ScreenShell({
 
   // Connection dot + search + the caller's cluster. They sit in the bar's end
   // cluster in every mode so the dot's tap-to-reconnect and the search entry
-  // point stay available across chrome modes.
+  // point stay available across chrome modes. The drawer button LEADS the
+  // cluster: the float pills exist only on the three flat-mode screens, so
+  // every other screen's only drawer affordance was the edge swipe — the
+  // panel-left tap must open the drawer everywhere a header renders.
   const rightCluster = (
     <View style={[s.rightCluster, { flexDirection: dir.row }]}>
+      <HeaderButton onPress={openDrawer} accessibilityLabel={tr('chat.float.sidebar')}>
+        <Icon name="panel-left" size={19} color={C.text} />
+      </HeaderButton>
       <Pressable
         onPress={online ? undefined : () => { void retryNow().catch(() => {}) }}
         hitSlop={8}
