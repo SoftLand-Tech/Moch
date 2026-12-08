@@ -59,6 +59,12 @@ export const connectionState = atom<ConnectionState>('idle')
 export const connConfig = atom<ConnConfig | null>(null)
 export const gatewayError = atom<string | null>(null)
 export const reconnectAttempt = atom(0)
+/** True while `connectThisPhone` is waiting for the embedded runtime's
+ *  gateway to come up — the window where `connectionState` is still `idle`
+ *  (nothing has been dialed yet) but the agent IS starting. The boot banner
+ *  reads it so "Starting your agent…" shows from the first frame of boot,
+ *  not only once the first dial begins. */
+export const embeddedBootPending = atom(false)
 /** True while an automatic reconnect timer is armed. The boot veil uses this
  *  with `reconnectAttempt` to distinguish "the first refusal is being retried
  *  right now" (keep showing the connecting treatment) from a terminal failure
@@ -821,12 +827,18 @@ export function connectThisPhone(opts?: { timeoutMs?: number; pollMs?: number })
   wantLocalBoot = true
   const t0 = Date.now()
   const run = (async () => {
-    const gw = await waitForEmbeddedReady({
-      timeoutMs,
-      pollMs,
-      foregroundGraceMs: 15_000,
-      shouldAbort: () => manualClose,
-    })
+    embeddedBootPending.set(true)
+    let gw: Awaited<ReturnType<typeof waitForEmbeddedReady>> = null
+    try {
+      gw = await waitForEmbeddedReady({
+        timeoutMs,
+        pollMs,
+        foregroundGraceMs: 15_000,
+        shouldAbort: () => manualClose,
+      })
+    } finally {
+      embeddedBootPending.set(false)
+    }
     if (manualClose) return
     if (!gw) {
       throw new Error('The on-phone agent is still starting — try again in a moment.')

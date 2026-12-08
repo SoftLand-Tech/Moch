@@ -12,6 +12,11 @@
        startForeground branch still passes the dataSync type. -->
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
   <uses-permission android:name="android.permission.INTERNET"/>
+  <!-- Boot warm start (BootReceiver.kt): pre-boot the agent runtime after a
+       device restart / app update so the first open finds it already serving
+       and automations run before the app is opened. Hand-edited prebuilt
+       manifest — keep on prebuild regeneration. -->
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" tools:replace="android:maxSdkVersion"/>
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
@@ -58,6 +63,15 @@
     <service android:name=".hermes.HermesService" android:exported="false" android:foregroundServiceType="specialUse|dataSync">
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="embedded_agent_runtime_gateway"/>
     </service>
+    <!-- Warm start (BootReceiver.kt). exported="true" is required: the
+         sender is the system. The receiver itself starts nothing until the
+         Linux guest is installed. Hand-edited prebuilt manifest. -->
+    <receiver android:name=".hermes.BootReceiver" android:enabled="true" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED"/>
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+      </intent-filter>
+    </receiver>
     <activity android:name=".MainActivity" android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|smallestScreenSize|assetsPaths" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:theme="@style/Theme.App.SplashScreen" android:exported="true" android:screenOrientation="portrait">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>

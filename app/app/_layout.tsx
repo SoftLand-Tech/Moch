@@ -14,11 +14,11 @@ import { AnimatedSplash } from '../src/components/AnimatedSplash'
 import { AlertDialogHost, showAlert } from '../src/components/AlertDialog'
 import { SessionToasts } from '../src/components/SessionToasts'
 import { BrowserHandoffPrompt } from '../src/components/BrowserHandoffPrompt'
-import { MochiStage } from '../src/components/Mascot'
+import { Spinner } from '../src/components/ui'
 import {
-  isConnected as isConnectedAtom, connectionState, connConfig, loadSavedConfig,
-  connectThisPhone, gatewayError, retryNow, disconnect, reconnectAttempt, retryPending, onForeground, redactedUrl,
-  onDialConfig, everConnected,
+  isConnected as isConnectedAtom, connectionState, loadSavedConfig,
+  connectThisPhone, gatewayError, retryNow, reconnectAttempt, retryPending, onForeground,
+  onDialConfig, everConnected, embeddedBootPending,
 } from '../src/lib/gateway'
 import { loadSessions, refreshRunningSessions } from '../src/lib/sessionList'
 import { refreshRunningAutomations } from '../src/lib/automationsState'
@@ -37,7 +37,8 @@ import { loadActiveBot } from '../src/lib/fleet'
 import { loadThinker, loadOpencodeOneShot, thinkerAtom, ocOneShotAtom } from '../src/lib/thinker'
 import { hasNativeOpencodeEnsure } from '../src/lib/mochiRuntime'
 import { ocEnsureServer } from '../src/lib/opencodeClient'
-import { loadOnboarded } from '../src/lib/aboutMe'
+import { loadOnboarded, onboardedAtom } from '../src/lib/aboutMe'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 // Keep the native splash up until the animated overlay is committed on top
 // of the app — global scope, un-awaited, per the SDK 57 docs.
@@ -64,11 +65,11 @@ export default function RootLayout() {
   const s = useStyles(makeS)
   const t = useT()
   const dir = useDir()
+  const insets = useSafeAreaInsets()
   const state = useStore(connectionState)
-  const cfg = useStore(connConfig)
-  const err = useStore(gatewayError)
   const attempt = useStore(reconnectAttempt)
   const retryArmed = useStore(retryPending)
+  const bootPending = useStore(embeddedBootPending)
   const online = useStore(isConnectedAtom)
   const thinker = useStore(thinkerAtom)
   const ocOneShot = useStore(ocOneShotAtom)
@@ -84,10 +85,12 @@ export default function RootLayout() {
   const sharedIn = useStore(shareInInbox)
   const [splashGone, setSplashGone] = useState(false)
   const [fontsReady, setFontsReady] = useState(false)
-  const [copiedDiag, setCopiedDiag] = useState(false)
-  // Rendered as the stable last sibling of both layout branches, so the
-  // branch switch (saved config loading in) never remounts it mid-animation.
-  const splash = !splashGone ? <AnimatedSplash onDone={() => setSplashGone(true)} /> : null
+  // Returning users skip the ~3.6s brand animation: the native splash hands
+  // straight off to the app. Only a first run (not yet onboarded) plays it.
+  const [returningUser, setReturningUser] = useState(false)
+  // Rendered as the stable last sibling of the layout, so nothing ever
+  // remounts it mid-animation.
+  const splash = !splashGone && !returningUser ? <AnimatedSplash onDone={() => setSplashGone(true)} /> : null
 
 
   useEffect(() => {
@@ -105,6 +108,12 @@ export default function RootLayout() {
           JetBrainsMono_400Regular: require('../assets/fonts/JetBrainsMono_400Regular.ttf'),
           JetBrainsMono_500Medium: require('../assets/fonts/JetBrainsMono_500Medium.ttf'),
         })
+      } catch {}
+      // Resolved before the first commit, so the splash decision is final on
+      // frame one (a few-ms AsyncStorage read).
+      try {
+        await loadOnboarded()
+        setReturningUser(onboardedAtom.get())
       } catch {}
       setFontsReady(true)
       // First commit has the overlay (a pixel-match of the native splash) on
@@ -328,6 +337,23 @@ export default function RootLayout() {
     [],
   )
 
+  // The boot banner keeps the old full-screen veil's diagnostics escape
+  // hatch: long-press copies the same report Settings → About does.
+  const copyBootDiagnostics = useCallback(() => {
+    const attemptNow = reconnectAttempt.get()
+    const errNow = gatewayError.get()
+    const body = [
+      `State: ${connectionState.get()}${attemptNow ? ` (attempt ${attemptNow})` : ''}`,
+      errNow ? `Error: ${errNow}` : '',
+      logText().slice(-4000),
+    ].filter(Boolean).join('\n\n')
+    void Clipboard.setStringAsync(body || 'No diagnostic logs captured.').then(() => {
+      showAlert(tr('settings.about.copyDiagnostics'), tr('settings.about.diagnosticsCopied'), [
+        { text: tr('chrome.alert.ok') },
+      ])
+    })
+  }, [])
+
   // Hold every screen until the fonts are registered — the native splash is
   // still covering the app here, so this is an invisible frame, not a flash.
   if (!fontsReady) {
@@ -338,29 +364,12 @@ export default function RootLayout() {
     )
   }
 
-  if (!cfg) {
-    return (
-      <>
-      {/* Local-only boot (2026-11-15): no config is not "unpaired" anymore —
-          it is the first frame before the embedded runtime answers. The
-          onboarding screen owns the waiting/retry surface; the runtime is
-          starting in the background either way. */}
-      <AgentBrowserHost />
-      <KeyboardProvider>
-      <View style={{ flex: 1, backgroundColor: C.bg }}>
-        <StatusBar style="light" />
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg } }} />
-        {linkMsg ? <LinkToast msg={linkMsg} onDismiss={dismissLinkMsg} /> : null}
-      </View>
-      <AlertDialogHost />
-      {/* Browser tool handoff (login / CAPTCHA / destructive confirmation):
-          one global prompt above every screen, mounted once per root branch. */}
-      <BrowserHandoffPrompt />
-      {splash}
-      </KeyboardProvider>
-      </>
-    )
-  }
+  // NOTE: there is deliberately no `if (!cfg)` branch any more. The layout
+  // used to render a second, differently-shaped tree until the gateway
+  // dial finished; switching trees unmounted and remounted the whole
+  // navigator the moment the agent connected (a visible second "reload").
+  // The app is fully usable before the agent is up, so one stable tree
+  // renders from the first frame.
 
   // Cold-boot race: the embedded gateway flips `ready` a beat before its port
   // actually accepts connections, so the FIRST dial can be refused. That is
@@ -369,19 +378,18 @@ export default function RootLayout() {
   // Only surface the hard failure once that first auto-retry has ALSO failed
   // (attempt > 1 = the 3rd total dial) — or when nothing is retrying at all
   // (a terminal pre-connect throw such as an embedded boot error, which never
-  // reaches failOnce and therefore never arms a timer). Until then the veil
-  // stays in its connecting treatment and the queued retry lands without a
-  // flash. `closed` is included: a socket can open and drop during the
-  // gateway.ready wait before everConnected flips.
-  const failed = !online && (state === 'error' || state === 'closed') && (attempt > 1 || !retryArmed)
-  const connecting = !online && (state === 'connecting' || ((state === 'error' || state === 'closed') && attempt <= 1 && retryArmed))
-  // BUG-005: the full-screen veil only owns the screen BEFORE the first
-  // successful connect of this run (boot / boot-failure). Once the app has
-  // been connected, a mid-session drop must degrade to the chat screen's
-  // own banner — cached history, drafts and the queue strip stay usable
-  // instead of hiding behind an opaque overlay.
-  // (useStore(everConnected) moved up to the unconditional hook block — see
-  // BUGFIX note there. No hook may ever live below the !cfg early return.)
+  // reaches failOnce and therefore never arms a timer). Until then the
+  // banner stays in its connecting treatment and the queued retry lands
+  // without a flash. `closed` is included: a socket can open and drop
+  // during the gateway.ready wait before everConnected flips.
+  const failed = !online && !bootPending && (state === 'error' || state === 'closed') && (attempt > 1 || !retryArmed)
+  const connecting = bootPending || (!online && (state === 'connecting' || ((state === 'error' || state === 'closed') && attempt <= 1 && retryArmed)))
+  // BUG-005: the boot banner only shows BEFORE the first successful connect
+  // of this run (boot / boot-failure). Once the app has been connected, a
+  // mid-session drop degrades to the chat screen's own banner — cached
+  // history, drafts and the queue strip stay usable either way.
+  // (useStore(everConnected) lives in the unconditional hook block — no hook
+  // may ever sit below the `!fontsReady` early return.)
   const bootStruggling = !everOpen
 
   return (
@@ -406,61 +414,43 @@ export default function RootLayout() {
         <Stack.Screen name="onboarding/providers" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding/about" options={{ headerShown: false }} />
       </Stack>
-      {!online && state !== 'idle' && bootStruggling && thinker !== 'opencode' ? (
-        <View style={s.overlay}>
-          {/* Mochi inside the veil — made VISIBLE so the connecting/offline
-              states actually show. The overlay instance mounts cold per
-              disconnect (~200-500ms low-end), so the status text below lands
-              first and Mochi fades in a beat later. Connecting uses the
-              patient waiting loop (rock + wandering gaze) — the connecting
-              pose itself ships static, so waiting IS the loading animation.
-              BUG-005: boot-only — once this run has connected, outages
-              degrade to the chat screen's banner instead of this overlay. */}
-          <MochiStage state={connecting ? 'mochi-waiting' : 'mochi-offline'} size={168} />
+      {/* Boot notice — deliberately NOT a full-screen veil. The app is fully
+          usable while the agent boots (terminal, browser, drafts, and the
+          composer's offline queue), so boot only earns a slim banner. It is
+          boot-only: once this run has connected, a mid-session drop degrades
+          to the chat screen's own banner (BUG-005) and never to an overlay. */}
+      {!online && bootStruggling && (bootPending || state !== 'idle') ? (
+        <Pressable
+          style={[s.bootBanner, { top: insets.top + 6, flexDirection: dir.row }]}
+          accessibilityLiveRegion="polite"
+          onLongPress={copyBootDiagnostics}
+          pointerEvents={failed ? 'auto' : 'none'}
+        >
           {failed ? (
             <>
-              <Text style={s.errTitle}>{t('setup.boot.connectionFailed')}</Text>
-              <Text style={s.errDetail}>
-                {cfg ? redactedUrl(cfg) : ''}
-                {attempt > 0 ? `\n${t('setup.boot.retryCount', { n: attempt })}` : ''}
-                {err ? `\n${err.slice(0, 300)}` : ''}
+              <View style={s.bootDotErr} />
+              <Text style={[s.bootText, s.bootTextErr]} numberOfLines={1}>
+                {t('setup.boot.connectionFailed')}
               </Text>
-              <View style={[s.btnRow, { flexDirection: dir.row }]}>
-                <Pressable style={({ pressed }) => [s.btn, pressed && s.pressed]} onPress={() => { void retryNow().catch(() => {}) }}>
-                  <Text style={s.btnText}>{t('common.retry')}</Text>
-                </Pressable>
-                <Pressable
-                  style={({ pressed }) => [s.diagBtn, pressed && s.pressed]}
-                  onPress={() => {
-                    const body = [
-                      cfg ? `Server: ${redactedUrl(cfg)}` : '',
-                      `State: ${state}${attempt ? ` (attempt ${attempt})` : ''}`,
-                      err ? `Error: ${err}` : '',
-                      logText().slice(-4000),
-                    ].filter(Boolean).join('\n\n')
-                    void Clipboard.setStringAsync(body || 'No diagnostic logs captured.').then(() => {
-                      setCopiedDiag(true)
-                      setTimeout(() => setCopiedDiag(false), 3000)
-                    })
-                  }}
-                >
-                  <Text style={s.ghostText}>
-                    {copiedDiag ? t('common.copied') : t('settings.about.copyDiagnostics')}
-                  </Text>
-                </Pressable>
-              </View>
+              <Pressable
+                style={({ pressed }) => [s.bootRetry, pressed && s.pressed]}
+                onPress={() => { void retryNow().catch(() => {}) }}
+                accessibilityRole="button"
+                accessibilityLabel={t('common.retry')}
+                hitSlop={6}
+              >
+                <Text style={s.bootRetryText}>{t('common.retry')}</Text>
+              </Pressable>
             </>
           ) : connecting ? (
             <>
-              <Text style={s.connecting}>
-                {attempt > 1 ? t('setup.boot.connectingTry', { n: attempt + 1 }) : t('setup.boot.connecting')}
+              <Spinner size="small" color={C.accent} />
+              <Text style={s.bootText} numberOfLines={1}>
+                {t('setup.boot.startingAgent')}
               </Text>
-              <Pressable style={({ pressed }) => [s.ghostBtn, pressed && s.pressed]} onPress={() => { disconnect() }}>
-                <Text style={s.ghostText}>{t('common.cancel')}</Text>
-              </Pressable>
             </>
           ) : null}
-        </View>
+        </Pressable>
       ) : null}
       {linkMsg ? <LinkToast msg={linkMsg} onDismiss={dismissLinkMsg} /> : null}
 
@@ -529,17 +519,31 @@ export function ErrorBoundary({ error, retry }: { error: Error; retry: () => voi
 }
 
 const makeS = () => StyleSheet.create({
-  overlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.94)', alignItems: 'center', justifyContent: 'center', padding: 30 },
   pressed: { opacity: 0.6 },
-  errTitle: { color: C.red, fontSize: 19, fontWeight: '800', marginBottom: 12 },
-  errDetail: { color: C.textDim, fontSize: 13, textAlign: 'center', marginBottom: 24, lineHeight: 19 },
-  btnRow: { gap: 12, flexWrap: 'wrap', justifyContent: 'center' },
-  btn: { backgroundColor: C.accent, borderRadius: 12, paddingVertical: 14, paddingHorizontal: 28 },
-  btnText: { color: C.onAccent, fontSize: 15, fontWeight: '800' },
-  ghostBtn: { borderRadius: 12, paddingVertical: 14, paddingHorizontal: 22, borderWidth: 1, borderColor: C.border, marginTop: 12 },
-  diagBtn: { borderRadius: 12, paddingVertical: 14, paddingHorizontal: 18, borderWidth: 1, borderColor: C.border },
-  ghostText: { color: C.textDim, fontSize: 15, fontWeight: '600' },
-  connecting: { color: C.textDim, marginTop: 2, marginBottom: 8 },
+  // Boot banner (was the full-screen veil): a compact centered pill under
+  // the status bar. Non-interactive while connecting, so header taps pass
+  // through it; only the failure state (Retry) takes touches.
+  bootBanner: {
+    position: 'absolute',
+    alignSelf: 'center',
+    zIndex: 50,
+    elevation: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    maxWidth: '86%',
+    paddingVertical: 7,
+    paddingHorizontal: 13,
+    backgroundColor: C.bgElev,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  bootText: { color: C.textDim, fontSize: 12.5, fontWeight: '600', flexShrink: 1 },
+  bootTextErr: { color: C.red },
+  bootDotErr: { width: 7, height: 7, borderRadius: 4, backgroundColor: C.red },
+  bootRetry: { paddingVertical: 2, paddingHorizontal: 4 },
+  bootRetryText: { color: C.accentText, fontSize: 12.5, fontWeight: '800' },
   toast: { position: 'absolute', bottom: 40, left: 20, right: 20, backgroundColor: C.bgElev, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: C.border },
   toastText: { color: C.text, fontSize: 13.5, textAlign: 'center' },
 })
