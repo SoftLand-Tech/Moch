@@ -31,10 +31,13 @@ import { isConnected as isConnectedAtom, retryNow, everConnected } from '../../s
 import { inboxCount } from '../../src/lib/inbox'
 import { liveModel, liveProvider } from '../../src/lib/modelState'
 import {
+  inBootGrace,
+  markFirstConnect,
   projectsAtom,
   projectsErrorAtom,
   projectsLoadingAtom,
   refreshProjects,
+  refreshProjectsWithBootGrace,
   setActiveProject,
   type ProjectRow,
 } from '../../src/lib/workspace'
@@ -108,6 +111,10 @@ export default function Projects() {
   const provider = useStore(liveProvider)
 
   const [refreshing, setRefreshing] = useState(false)
+  // True while the first post-connect project load is quietly retrying inside
+  // the boot grace window (see the [online] effect). Keeps the neutral
+  // "starting" notice up instead of flashing the red retry error.
+  const [bootRetrying, setBootRetrying] = useState(false)
   const [dialogRequest, setDialogRequest] = useState<ProjectDialogRequest>(null)
   const seq = useRef(0)
 
@@ -122,7 +129,19 @@ export default function Projects() {
   }, [])
 
   useEffect(() => {
-    void refreshProjects()
+    if (!online) {
+      // Offline-safe: keeps the last tree; no error is surfaced from here.
+      void refreshProjects()
+      return
+    }
+    // At the first connect of this run the socket is open but the gateway's
+    // request side may still be settling — a plain load here can fail once and
+    // flash the red retry notice. Anchor the grace window (idempotent: a
+    // mid-session reconnect never re-arms it) and load through it, keeping the
+    // neutral "starting" notice up while any retries run.
+    markFirstConnect()
+    setBootRetrying(inBootGrace())
+    void refreshProjectsWithBootGrace().finally(() => setBootRetrying(false))
   }, [online])
 
   const openNewProject = useCallback(() => {
@@ -268,11 +287,11 @@ export default function Projects() {
           </Pressable>
         ) : null}
 
-        {/* Never connected yet this run = the agent is still starting, not
-            "offline". The app opens before the runtime does now, so the
-            landing tab says which one it is instead of flashing a retry
-            prompt in amber at every cold open. */}
-        {!online && !loading && booting ? (
+        {/* The agent is still starting, not "offline": before the first
+            connect, or — right after it — while the first project load is
+            quietly retrying inside the boot grace window. Both say the same
+            neutral thing instead of flashing a red retry prompt at cold open. */}
+        {!loading && ((!online && booting) || bootRetrying) ? (
           <View style={s.notice}>
             <Txt size={12} weight="600" color={C.textDim} center>
               {t('setup.boot.startingAgent')}
@@ -280,7 +299,9 @@ export default function Projects() {
           </View>
         ) : null}
 
-        {error && online ? (
+        {/* The red tap-to-retry only once the grace retries are spent — during
+            the window the neutral notice above stands in for it. */}
+        {error && online && !bootRetrying ? (
           <Pressable
             style={({ pressed }) => [s.notice, s.noticeError, pressed && s.pressed]}
             onPress={() => void refresh()}
