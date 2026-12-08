@@ -427,7 +427,11 @@ export default function RootLayout() {
           to the chat screen's own banner (BUG-005) and never to an overlay. */}
       {!online && bootStruggling && (bootPending || state !== 'idle') ? (
         <Pressable
-          style={[s.bootBanner, { top: insets.top + 6, flexDirection: dir.row }]}
+          // Below the app's top bar (insets.top + 4, ~46 tall) and the flat-mode
+          // screens' floating pill groups (insets.top + 6 … +46): at +6 the pill
+          // sat exactly ON the header, hiding the title and buttons. +56 clears
+          // both without moving it otherwise.
+          style={[s.bootBanner, { top: insets.top + 56, flexDirection: dir.row }]}
           accessibilityLiveRegion="polite"
           onLongPress={copyBootDiagnostics}
           pointerEvents={failed ? 'auto' : 'none'}
