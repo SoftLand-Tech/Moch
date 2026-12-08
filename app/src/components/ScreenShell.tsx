@@ -36,17 +36,13 @@ import {
   activeProjectIdAtom,
   buildSessionOwnerIndex,
   detachedSessionIdsAtom,
-  identityAtom,
   inboxNavItem,
-  loadIdentity,
   projectIdForSession,
   projectSessionIdsAtom,
   projectsAtom,
   refreshProjects,
   setActiveProject,
-  setIdentity,
 } from '../lib/workspace'
-import type { Identity } from '../lib/workspace'
 import { tr, localeAtom, useDir } from '../lib/strings'
 import {
   activeStoredId,
@@ -67,8 +63,6 @@ import { loadCatalog } from '../lib/slash'
 import { isBotSessionRow, loadLastActive, loadSessions, lastActiveByStoredId, lastActiveFor, patchRowTitle, refreshRunningSessions, sessionRows, toMs } from '../lib/sessionList'
 import { forgetChatMarks, loadChatMarks, toggleArchive, togglePin } from '../lib/chatListState'
 import { inboxCount } from '../lib/inbox'
-import { openBotChat } from '../lib/botChat'
-import { fleetProfiles, refreshFleet } from '../lib/fleet'
 import { showAlert } from './AlertDialog'
 
 export type ScreenShellMode = 'bar' | 'top' | 'flat'
@@ -268,35 +262,23 @@ export function ScreenShell({
   const locale = useStore(localeAtom)
   const runningAuto = useStore(runningAutomationCount)
 
-  // ── UI-1: identity (Sessions | Bots) + project rail ──────────────────────
-  const identity = useStore(identityAtom)
+  // ── UI-1: project rail ───────────────────────────────────────────────────
   const projects = useStore(projectsAtom)
   const activeProjectId = useStore(activeProjectIdAtom)
-  // Bots mode's roster: `profiles.list` rows (the Fleet screen keeps this warm;
-  // the drawer refreshes it on open).
-  const profiles = useStore(fleetProfiles)
   // Membership map from projects.tree — session.list rows carry no cwd or
   // project id on the current gateway, so this is what makes the filter real.
   const projectSessionIds = useStore(projectSessionIdsAtom)
   // Server-persisted detach markers (Slice A). Subscribed so both grouping
   // memos recompute the moment a tree refresh publishes a new set.
   const detachedSessionIds = useStore(detachedSessionIdsAtom)
-  // Restore the persisted identity once; refresh the project tree on mount and
-  // whenever the connection comes back (offline keeps the last tree).
-  React.useEffect(() => {
-    void loadIdentity()
-  }, [])
+  // Refresh the project tree on mount and whenever the connection comes back
+  // (offline keeps the last tree).
   React.useEffect(() => {
     if (online) void refreshProjects()
   }, [online])
   // Inbox badge (slice C's module). It exists now, so this is a plain
   // subscription; the badge is a count of `ask` items only.
   const inboxN = useStore(inboxCount)
-
-  const handleIdentity = useCallback((i: Identity) => {
-    void setIdentity(i)
-    if (i === 'sessions') void refreshProjects()
-  }, [])
 
   const handleProject = useCallback((id: string | null) => {
     void setActiveProject(id)
@@ -346,11 +328,10 @@ export function ScreenShell({
 
     // Bots and Sessions are different things (Bot Mode, BOT-MODE.md): bots
     // are profiles with ONE canonical Bot Chat each, reached through the
-    // Bots roster — never through this list. The shared store already drops
+    // Fleet screen — never through this list. The shared store already drops
     // bot rows (lib/sessionList), and `isBotSessionRow` (lib/sessionRowMeta)
     // is applied again here so a row that reaches this memo by any other
-    // path still cannot render. In Bots identity this list is not rendered
-    // at all (the roster is), so server rows contribute nothing either way.
+    // path still cannot render.
 
     // Project-scoped sessions (Concept #3): when a named project is chosen on
     // the rail, show ONLY sessions belonging to that project; when Personal
@@ -366,7 +347,7 @@ export function ScreenShell({
     }
 
     const fromServer = rows
-      .filter((r) => identity !== 'bots' && !isBotSessionRow(r))
+      .filter((r) => !isBotSessionRow(r))
       .filter(inProject)
       .map((r) => {
       const title = r.title || r.preview?.slice(0, 60) || tr('sidebar.untitled')
@@ -411,8 +392,6 @@ export function ScreenShell({
       })
       .filter((s) => !isServerOnlySession(s.storedId) && !isBotSessionRow({ title: s.title }))
       .filter((s) => inProject({ id: s.storedId }))
-      // In Bots identity the drawer renders the roster, not this list.
-      .filter(() => identity !== 'bots')
       .sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0))
       .map((s) => ({
         id: s.storedId,
@@ -425,7 +404,7 @@ export function ScreenShell({
     // Uncapped: the sidebar's own search filters this list, and server rows
     // are bounded by the session.list fetch anyway.
     return [...locals, ...fromServer]
-  }, [rows, all, busy, attention, current, pendingStored, lastActiveMap, identity, activeProjectId, projects, projectSessionIds, detachedSessionIds, locale])
+  }, [rows, all, busy, attention, current, pendingStored, lastActiveMap, activeProjectId, projects, projectSessionIds, detachedSessionIds, locale])
 
   // ── [12] per-project recent chats for the drawer's expandable rows ────────
   // Same `session.list` rows the `recent` memo renders, but NOT project-
@@ -521,31 +500,6 @@ export function ScreenShell({
     },
     [router],
   )
-
-  // ── Bots mode: open a bot's canonical Bot Chat ───────────────────────────
-  // `openBotChat` owns the whole identity story (exact-title lookup, create-
-  // if-absent, single-flight, adopt-on-race, profile-scoped resume) and
-  // switches the screen itself via the shared resume. The extra navigate is
-  // the belt-and-braces the other hand-offs use, so the tab is already up
-  // while the RPC runs.
-  //
-  // EVERY bot row is a bot — `Moch` (the launch profile) included: it owns its
-  // own canonical Bot Chat exactly like a named bot. Ordinary chat history
-  // lives on the Sessions surface, not here.
-  const openBot = useCallback(
-    (profile: string) => {
-      router.navigate('/(tabs)/chat')
-      void openBotChat(profile).catch((e) => {
-        // Same failure language as app/bot.tsx's hand-off.
-        showAlert(tr('bot.chat.failed', { why: e instanceof Error ? e.message : String(e) }))
-      })
-    },
-    [router],
-  )
-
-  const newBot = useCallback(() => {
-    router.navigate('/(tabs)/fleet' as never)
-  }, [router])
 
   // ── Per-chat actions (surfaced by the sidebar's long-press / ⋯ menu) ──────
   // Each returns an error message for the dialog, or null on success —
@@ -697,28 +651,17 @@ export function ScreenShell({
           // turn started on another device marks its row the moment the
           // drawer opens, not at the next 60s tick.
           void refreshRunningSessions()
-          // UI-1: project counts/labels are server state too (created on the
-          // desktop, archived elsewhere) — re-read them with the list.
-          void refreshProjects()
-          // Bots mode's roster: a bot created on another device, or a
-          // canonical `Bot Chat` that just appeared, must be there on open.
-          void refreshFleet()
         }}
         onClose={closeDrawer}
         onRequestOpen={openDrawer}
         nav={topNav}
         bottomNav={bottomNav}
-        identity={identity}
-        onIdentity={handleIdentity}
         projects={projects}
         activeProjectId={activeProjectId}
         onProject={handleProject}
         onNewProject={handleNewProject}
         projectChats={projectChats}
         onProjectChatsMore={openProjectChats}
-        profiles={profiles}
-        onOpenBot={openBot}
-        onNewBot={newBot}
         recent={recent}
         onNav={go}
         onNewChat={startNew}
