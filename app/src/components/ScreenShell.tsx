@@ -5,6 +5,7 @@ import {
   Pressable,
   StyleSheet,
   Animated,
+  InteractionManager,
   Keyboard,
   PanResponder,
   useWindowDimensions,
@@ -643,14 +644,18 @@ export function ScreenShell({
         progress={drawerAnim}
         primed={primed}
         onOpen={() => {
-          // Always re-read on open: the list is cheap, and it means a chat
-          // created on another surface (or by a cron job) shows up without
-          // waiting for the background poll.
-          void loadSessions()
-          // BUG-131 (client half): same for the gateway-running overlay — a
-          // turn started on another device marks its row the moment the
-          // drawer opens, not at the next 60s tick.
-          void refreshRunningSessions()
+          // The cached rows paint with the first frame of the slide — the
+          // drawer must OPEN instantly, not "open, then reload". The refresh
+          // RPCs (session.list + the running overlay) run after the
+          // animation settles, so their round-trip and the resulting list
+          // re-render never compete with the gesture. A chat created on
+          // another surface (or by a cron job) still appears, one beat late.
+          InteractionManager.runAfterInteractions(() => {
+            void loadSessions()
+            // BUG-131 (client half): a turn started on another device marks
+            // its row when this lands, not at the next 60s tick.
+            void refreshRunningSessions()
+          })
         }}
         onClose={closeDrawer}
         onRequestOpen={openDrawer}
