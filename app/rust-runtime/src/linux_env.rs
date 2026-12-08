@@ -58,9 +58,28 @@ pub const GUEST_PATH_PREFIX: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/u
 const DNS_RESOLV: &str = "nameserver 8.8.8.8\nnameserver 1.1.1.1\n";
 
 static SIZE_MB_CACHE: OnceLock<Mutex<Option<f64>>> = OnceLock::new();
+const SIZE_CACHE_FILE: &str = ".rootfs-size-mb";
 
 fn size_cache() -> &'static Mutex<Option<f64>> {
     SIZE_MB_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn read_size_cache_file(linux_dir: &Path) -> Option<f64> {
+    fs::read_to_string(linux_dir.join(SIZE_CACHE_FILE))
+        .ok()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+}
+
+fn write_size_cache_file(linux_dir: &Path, mb: f64) {
+    let _ = fs::write(linux_dir.join(SIZE_CACHE_FILE), format!("{mb:.1}\n"));
+}
+
+pub(crate) fn invalidate_size_cache(linux_dir: &Path) {
+    if let Ok(mut c) = size_cache().lock() {
+        *c = None;
+    }
+    let _ = fs::remove_file(linux_dir.join(SIZE_CACHE_FILE));
 }
 
 pub fn pinned_sha256(url: &str) -> Option<&'static str> {
@@ -848,9 +867,11 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
     }
     steps.push("stamp: ok".to_string());
 
+    let mb = rootfs_size_mb(&rootfs);
     if let Ok(mut c) = size_cache().lock() {
-        *c = Some(rootfs_size_mb(&rootfs));
+        *c = Some(mb);
     }
+    write_size_cache_file(&cfg.linux_dir, mb);
 
     json!({
         "ok": true,
@@ -1154,8 +1175,20 @@ pub fn status(walk: bool) -> serde_json::Value {
     let loader_ok = cfg.native_lib_dir.join(LOADER_LIB_NAME).exists();
     let size_mb = {
         let mut guard = size_cache().lock().unwrap();
-        if walk || guard.is_none() {
-            *guard = Some(rootfs_size_mb(&rootfs));
+        if walk {
+            let mb = rootfs_size_mb(&rootfs);
+            *guard = Some(mb);
+            write_size_cache_file(&cfg.linux_dir, mb);
+        } else if guard.is_none() {
+            // Serve the persisted size on cold start so app-launch status
+            // probes don't walk and stat() the entire rootfs + venv.
+            if let Some(cached) = read_size_cache_file(&cfg.linux_dir) {
+                *guard = Some(cached);
+            } else {
+                let mb = rootfs_size_mb(&rootfs);
+                *guard = Some(mb);
+                write_size_cache_file(&cfg.linux_dir, mb);
+            }
         }
         guard.unwrap_or(0.0)
     };
@@ -1229,6 +1262,7 @@ pub fn reset() -> serde_json::Value {
         Ok(c) => c,
         Err(e) => return json!({ "ok": false, "error": e }),
     };
+    invalidate_size_cache(&cfg.linux_dir);
     if !cfg.linux_dir.exists() {
         return json!({ "ok": true, "removed": true, "leftovers": [] });
     }
@@ -1360,6 +1394,19 @@ mod tests {
             resolve_guest_cwd(Some("/workspace/../etc"), &tmp),
             ("/workspace".into(), None)
         );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rootfs_size_disk_cache_roundtrip_and_invalidate() {
+        let tmp = std::env::temp_dir().join(format!("moch-size-cache-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        assert_eq!(read_size_cache_file(&tmp), None);
+        write_size_cache_file(&tmp, 123.4);
+        assert_eq!(read_size_cache_file(&tmp), Some(123.4));
+        invalidate_size_cache(&tmp);
+        assert_eq!(read_size_cache_file(&tmp), None);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

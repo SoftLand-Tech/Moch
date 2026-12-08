@@ -80,10 +80,11 @@ sys.excepthook = _panic_hook
 threading.excepthook = lambda args: _record_crash(
     "thread exception", args.exc_type, args.exc_value, args.exc_traceback, thread_name=args.thread.name)
 
-with contextlib.suppress(Exception):
-    from hermes_cli.banner import prefetch_update_check
+if os.environ.get("MOCH_IN_PROOT") != "1" and os.environ.get("MOCH_EMBEDDED") != "1":
+    with contextlib.suppress(Exception):
+        from hermes_cli.banner import prefetch_update_check
 
-    prefetch_update_check()
+        prefetch_update_check()
 
 from tui_gateway.render import make_stream_renderer, render_diff, render_message  # noqa: F401
 

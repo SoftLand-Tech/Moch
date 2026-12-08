@@ -35,6 +35,40 @@ fn boot_thread_lock() -> &'static Mutex<bool> {
     BOOT_THREAD_LOCK.get_or_init(|| Mutex::new(false))
 }
 
+fn boot_timing_enabled(cfg: &RuntimeConfig) -> bool {
+    std::env::var("MOCH_BOOT_TIMING").as_deref() == Ok("1")
+        || cfg.hermes_home.join("boot-timing.flag").exists()
+}
+
+fn boot_timing_log(cfg: &RuntimeConfig, t0: Instant, stage: &str, reset_file: bool) {
+    let line = format!("[moch-boot-timing] rust +{:>6}ms {stage}", t0.elapsed().as_millis());
+    eprintln!("{line}");
+    let log_dir = cfg.hermes_home.join("logs");
+    let _ = fs::create_dir_all(&log_dir);
+    let path = log_dir.join("boot-timing.log");
+    let opts = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(reset_file)
+        .append(!reset_file)
+        .open(path);
+    if let Ok(mut f) = opts {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+fn ready_poll_interval(elapsed: Duration) -> Duration {
+    if elapsed < Duration::from_secs(1) {
+        Duration::from_millis(20)
+    } else if elapsed < Duration::from_secs(3) {
+        Duration::from_millis(50)
+    } else if elapsed < Duration::from_secs(8) {
+        Duration::from_millis(100)
+    } else {
+        Duration::from_millis(250)
+    }
+}
+
 fn port_accepts(port: u16) -> bool {
     let addr: SocketAddr = match format!("127.0.0.1:{port}").parse() {
         Ok(a) => a,
@@ -83,6 +117,17 @@ pub fn guest_installed(cfg: &RuntimeConfig) -> bool {
             .exists()
 }
 
+fn tar_meta_sig(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some(format!("{}:{mtime_ns}", meta.len()))
+}
+
 fn sync_app_bundle(cfg: &RuntimeConfig) -> Result<(), String> {
     if !cfg.runtime_asset_tar.exists() {
         return Err(format!(
@@ -90,7 +135,6 @@ fn sync_app_bundle(cfg: &RuntimeConfig) -> Result<(), String> {
             cfg.runtime_asset_tar.display()
         ));
     }
-    let asset_hash = sha256_file(&cfg.runtime_asset_tar)?;
     let app_dir = cfg
         .linux_dir
         .join("rootfs")
@@ -98,8 +142,28 @@ fn sync_app_bundle(cfg: &RuntimeConfig) -> Result<(), String> {
         .join("moch-hermes")
         .join("app");
     let stamp_path = app_dir.join(".runtime-stamp");
+    let meta_stamp_path = app_dir.join(".runtime-stamp-meta");
+    let entry_exists = app_dir.join("moch").join("guest_entry.py").exists();
+    let meta_sig = tar_meta_sig(&cfg.runtime_asset_tar);
+
+    // Fast path: skip hashing the 14 MB asset tarball when its size + mtime_ns
+    // match the last verified stamp and the extracted entrypoint exists.
+    if entry_exists {
+        if let Some(ref sig) = meta_sig {
+            let saved_meta = fs::read_to_string(&meta_stamp_path).unwrap_or_default();
+            let current = fs::read_to_string(&stamp_path).unwrap_or_default();
+            if saved_meta.trim() == sig && !current.trim().is_empty() {
+                return Ok(());
+            }
+        }
+    }
+
+    let asset_hash = sha256_file(&cfg.runtime_asset_tar)?;
     let current = fs::read_to_string(&stamp_path).unwrap_or_default();
-    if current.trim() == asset_hash && app_dir.join("moch").join("guest_entry.py").exists() {
+    if current.trim() == asset_hash && entry_exists {
+        if let Some(ref sig) = meta_sig {
+            let _ = fs::write(&meta_stamp_path, format!("{sig}\n"));
+        }
         return Ok(());
     }
     let staging = cfg
@@ -114,6 +178,9 @@ fn sync_app_bundle(cfg: &RuntimeConfig) -> Result<(), String> {
     fs::rename(&staging, &app_dir).map_err(|e| format!("rename app bundle: {e}"))?;
     fs::write(&stamp_path, format!("{asset_hash}\n"))
         .map_err(|e| format!("write runtime stamp: {e}"))?;
+    if let Some(ref sig) = meta_sig {
+        let _ = fs::write(&meta_stamp_path, format!("{sig}\n"));
+    }
     Ok(())
 }
 
@@ -231,6 +298,7 @@ fi
     }
     fs::write(&venv_marker, format!("{req_hash}\n"))
         .map_err(|e| format!("write venv marker: {e}"))?;
+    crate::linux_env::invalidate_size_cache(&cfg.linux_dir);
     Ok(())
 }
 
@@ -267,6 +335,9 @@ fn spawn_hermes_proot(cfg: &RuntimeConfig, token: &str) -> Result<libc::pid_t, S
         "MOCH_HERMES_PORT".to_string(),
         HERMES_PORT.to_string(),
     );
+    if boot_timing_enabled(cfg) {
+        extras.insert("MOCH_BOOT_TIMING".to_string(), "1".to_string());
+    }
 
     let (argv, env) = build_guest_launch(
         cfg,
@@ -390,6 +461,12 @@ fn supervised_loop() {
         }
     };
 
+    let t0 = Instant::now();
+    let timing = boot_timing_enabled(&cfg);
+    if timing {
+        boot_timing_log(&cfg, t0, "supervised_loop start", true);
+    }
+
     if let Err(e) = ensure_hermes_guest_installed_supervised() {
         // A tree-replacing stop cancels the setup on purpose: exit cleanly,
         // without an error or a "gave up" state.
@@ -408,6 +485,10 @@ fn supervised_loop() {
             *b = false;
         }
         return;
+    }
+
+    if timing {
+        boot_timing_log(&cfg, t0, "ensure_hermes_guest_installed done", false);
     }
 
     // A guest-tree replacement may have requested a stop while the (possibly
@@ -471,6 +552,9 @@ fn supervised_loop() {
                     break;
                 }
             };
+            if timing {
+                boot_timing_log(&cfg, t0, &format!("proot forked pid={pid}"), false);
+            }
             if let Ok(mut cp) = child_pid_lock().lock() {
                 *cp = Some(pid);
             }
@@ -482,13 +566,17 @@ fn supervised_loop() {
             }
 
             // Wait up to 90s for port 9119 to listen, or child to die early
-            let deadline = Instant::now() + Duration::from_secs(90);
+            let wait_start = Instant::now();
+            let deadline = wait_start + Duration::from_secs(90);
             let mut died_early = false;
             while Instant::now() < deadline {
                 if STOP_REQUESTED.load(Ordering::SeqCst) {
                     break;
                 }
                 if port_accepts(HERMES_PORT) {
+                    if timing {
+                        boot_timing_log(&cfg, t0, "port_accepts(9119) ready", false);
+                    }
                     break;
                 }
                 let mut st: libc::c_int = 0;
@@ -497,7 +585,7 @@ fn supervised_loop() {
                     died_early = true;
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(250));
+                std::thread::sleep(ready_poll_interval(wait_start.elapsed()));
             }
             if STOP_REQUESTED.load(Ordering::SeqCst) {
                 kill_child_pid();
@@ -723,4 +811,51 @@ pub fn notify_browser_gate(active: bool, port: u16, token: &str) {
         body.len()
     );
     let _ = stream.write_all(req.as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn ready_poll_interval_scales_with_elapsed() {
+        assert_eq!(ready_poll_interval(Duration::from_millis(0)), Duration::from_millis(20));
+        assert_eq!(ready_poll_interval(Duration::from_millis(999)), Duration::from_millis(20));
+        assert_eq!(ready_poll_interval(Duration::from_secs(1)), Duration::from_millis(50));
+        assert_eq!(ready_poll_interval(Duration::from_secs(3)), Duration::from_millis(100));
+        assert_eq!(ready_poll_interval(Duration::from_secs(8)), Duration::from_millis(250));
+    }
+
+    #[test]
+    fn sync_app_bundle_skips_reextract_with_matching_meta_stamp() {
+        let tmp = std::env::temp_dir().join(format!("moch-sync-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let tar_path = tmp.join("runtime.tgz");
+        let linux_dir = tmp.join("linux");
+        let app_dir = linux_dir.join("rootfs/opt/moch-hermes/app");
+        fs::create_dir_all(app_dir.join("moch")).unwrap();
+        fs::write(&tar_path, b"not-a-real-tar-only-metadata-checked").unwrap();
+        fs::write(app_dir.join("moch/guest_entry.py"), b"# entry\n").unwrap();
+        fs::write(app_dir.join(".runtime-stamp"), b"deadbeef\n").unwrap();
+        let sig = tar_meta_sig(&tar_path).unwrap();
+        fs::write(app_dir.join(".runtime-stamp-meta"), format!("{sig}\n")).unwrap();
+
+        let cfg = RuntimeConfig {
+            files_dir: tmp.clone(),
+            hermes_home: tmp.join(".hermes"),
+            linux_dir,
+            workspace_dir: tmp.join("ws"),
+            scratch_dir: tmp.join("sc"),
+            native_lib_dir: PathBuf::from("/tmp"),
+            runtime_asset_tar: tar_path,
+            guest_bundle_tar: tmp.join("guest.tgz"),
+            host_pid: 1,
+            control_port: 0,
+            control_token: String::new(),
+        };
+        // Would fail tar extraction if it tried to unpack b"not-a-real-tar..."!
+        assert!(sync_app_bundle(&cfg).is_ok());
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }
