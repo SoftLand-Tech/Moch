@@ -90,7 +90,11 @@ export type ScreenShellMode = 'bar' | 'top' | 'flat'
  * controls instead of the header's menu button (`mode="flat"`).
  * Returns null outside a shell.
  */
-export const ScreenShellContext = React.createContext<{ openDrawer: () => void } | null>(null)
+export const ScreenShellContext = React.createContext<{
+  openDrawer: () => void
+  /** True while the drawer is open — surfaces cancel deferred IME work. */
+  drawerOpen: boolean
+} | null>(null)
 export function useScreenShell() {
   return React.useContext(ScreenShellContext)
 }
@@ -635,7 +639,7 @@ export function ScreenShell({
         </View>
       )}
 
-      <ScreenShellContext.Provider value={{ openDrawer }}>
+      <ScreenShellContext.Provider value={{ openDrawer, drawerOpen: open }}>
         <View style={s.body}>{children}</View>
       </ScreenShellContext.Provider>
 
