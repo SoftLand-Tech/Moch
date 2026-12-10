@@ -177,6 +177,41 @@ async function main() {
       d.redactedUrl(nextDown) === 'ws://127.0.0.1:9119/api/ws?token=***',
   )
 
+  // ── wsHost validation: only a real loopback port is a dial target ──────
+  // A port no socket can dial must fall back to `host`, not fail the dial.
+  const badPorts: Array<[string, unknown]> = [
+    ['NaN', NaN],
+    ['-1', -1],
+    ['Infinity', Infinity],
+    ['9120.5', 9120.5],
+    ['65536', 65536],
+    ['70000', 70000],
+  ]
+  for (const [label, mochPort] of badPorts) {
+    check(`mochWsHost refuses a port that is ${label}`, d.mochWsHost({ mochPort, mochReady: true }) === undefined)
+  }
+  check(
+    'mochWsHost accepts the first and the last real port',
+    d.mochWsHost({ mochPort: 1, mochReady: true }) === '127.0.0.1:1' &&
+      d.mochWsHost({ mochPort: 65535, mochReady: true }) === '127.0.0.1:65535',
+  )
+  check(
+    'sanitizeWsHost returns the normalized host',
+    d.sanitizeWsHost('http://127.0.0.1:9120/foo') === '127.0.0.1:9120' &&
+      d.sanitizeWsHost(' 127.0.0.1:9120 ') === '127.0.0.1:9120',
+  )
+  for (const bad of ['127.0.0.1:70000', '127.0.0.1:0', '127.0.0.1:9120.5', '127.0.0.1', 'box.tailnet.ts.net:443', '']) {
+    check(`sanitizeWsHost drops ${JSON.stringify(bad)}`, d.sanitizeWsHost(bad) === undefined)
+  }
+  check(
+    'an unusable port falls back to host instead of failing the dial',
+    (() => {
+      const cfg = d.withWsHost({ ...target, wsHost: '127.0.0.1:9999' }, d.mochWsHost({ mochPort: 70000, mochReady: true }))
+      const kept = d.sanitizeWsHost(cfg.wsHost)
+      return kept === undefined && d.buildDialUrl({ ...cfg, ...(kept ? { wsHost: kept } : {}) }, 'headers', null, 'salt') === 'ws://127.0.0.1:9119/api/ws'
+    })(),
+  )
+
   // ── local-only retry host gate ───────────────────────────────────────────
   const loopback = [
     '127.0.0.1', '127.0.0.1:9119', 'localhost', 'LOCALHOST:9119',

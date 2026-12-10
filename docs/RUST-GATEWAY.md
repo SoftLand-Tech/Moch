@@ -149,12 +149,16 @@ all key on `host`) are untouched:
 - `dialTransport.ts`: `DialTarget.wsHost?: string`; `buildDialUrl` and
   `redactedUrl` use `wsHost ?? host`.
 - `mochWsHost(gw)` (pure, in `dialTransport.ts`) returns `'127.0.0.1:<port>'`
-  only when `gw.mochReady === true` and `gw.mochPort` is a positive number;
-  otherwise it returns `undefined`.
+  only when `gw.mochReady === true` and `gw.mochPort` is an integer from 1 to
+  65535; otherwise it returns `undefined`.
 - `gateway.ts` `dial()`: on the embedded (private-host) path, the live
   `wsHost` replaces any earlier value on every dial, including removing a
-  stale one, the same way the live token already replaces a stored one.
-- `validateConfig` keeps `wsHost` only when it is a loopback host.
+  stale one, the same way the live token already replaces a stored one. It
+  is read once when the dial starts and again from the probe that ends the
+  readiness wait, so a dial that begins before the runtime reports anything
+  still ends up on the gateway.
+- `validateConfig` keeps `wsHost` only when it is a loopback host with a
+  port from 1 to 65535, and stores it normalized.
 - `mochiRuntime.ts` `EmbeddedGatewayInfo` gains optional `mochPort`,
   `mochReady` and `mochError`.
 
@@ -174,7 +178,14 @@ Rust (unit tests in `moch_gateway.rs`, each on its own ephemeral ports):
 5. With the upstream down, the client socket is closed with code 1012.
 
 TypeScript (`scripts/test-gateway-logic.ts`): `buildDialUrl` and
-`redactedUrl` with and without `wsHost`; every branch of `mochWsHost`.
+`redactedUrl` with and without `wsHost`; every branch of `mochWsHost`,
+`withWsHost` and `sanitizeWsHost`.
+
+TypeScript (`scripts/test-session-recovery.ts`, which drives the real
+`dial()` against a local socket): the socket goes to `wsHost` while `host`
+keeps Hermes' port and nothing persists `wsHost`; the target is taken from
+the readiness probe; a stale target is dropped when the gateway is not
+ready.
 
 ## Gates
 

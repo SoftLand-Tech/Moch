@@ -9,7 +9,7 @@
  * salt and the lazy push-token read, and calls in with both.
  */
 
-import { isLoopbackHost } from './transportGate'
+import { isLoopbackHost, normalizeHost } from './transportGate'
 
 /** Structural slice of gateway's ConnConfig that the dial builders read. */
 export interface DialTarget {
@@ -105,7 +105,7 @@ export function redactedUrl(c: { host: string; tls: boolean; wsHost?: string }):
  * when the app must dial Hermes' own socket instead (today's behavior — the
  * fallback). The fields arrive untyped over the native bridge and an older
  * build reports none of them, so each value is checked, not trusted: only
- * `mochReady === true` AND a positive numeric `mochPort` yield
+ * `mochReady === true` AND an integer `mochPort` from 1 to 65535 yield
  * `'127.0.0.1:<mochPort>'`. The host part is not taken from the info — the
  * gateway binds loopback only. The result is a DIAL target (see
  * DialTarget.wsHost): never an identity host, never persisted.
@@ -113,7 +113,7 @@ export function redactedUrl(c: { host: string; tls: boolean; wsHost?: string }):
 export function mochWsHost(gw: { mochPort?: unknown; mochReady?: unknown } | null | undefined): string | undefined {
   if (!gw || gw.mochReady !== true) return undefined
   const port = gw.mochPort
-  if (typeof port !== 'number' || !(port > 0)) return undefined
+  if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return undefined
   return `127.0.0.1:${port}`
 }
 
@@ -133,15 +133,24 @@ export function withWsHost<T extends { wsHost?: string }>(c: T, wsHost: string |
 }
 
 /**
- * Keep `wsHost` only when it names a loopback host — the one place the Moch
- * gateway is ever allowed to be reached (it binds `127.0.0.1` only). This is
- * validateConfig's gate: a value from anywhere else is dropped, which means
- * "dial `host`". Without it a `wsHost` could point the app's socket — token
- * and all — at some other machine while everything else still treats the
- * connection as `host`.
+ * Keep `wsHost` only when it names a loopback host with a real port, and
+ * return it in normalized form — the one place the Moch gateway is ever
+ * allowed to be reached (it binds `127.0.0.1` only). This is validateConfig's
+ * gate: a value from anywhere else is dropped, which means "dial `host`".
+ * Without it a `wsHost` could point the app's socket — token and all — at
+ * some other machine while everything else still treats the connection as
+ * `host`. The port check matters because isLoopbackHost only looks for
+ * digits: `127.0.0.1:70000` passes it but is not a URL a socket can dial,
+ * and the app would fail instead of falling back. A bare host without a port
+ * is dropped for the same reason: mochWsHost always builds one.
  */
 export function sanitizeWsHost(wsHost: string | undefined): string | undefined {
-  return wsHost !== undefined && isLoopbackHost(wsHost) ? wsHost : undefined
+  if (wsHost === undefined) return undefined
+  let host: string
+  try { host = normalizeHost(wsHost) } catch { return undefined }
+  if (!isLoopbackHost(host)) return undefined
+  const port = Number(host.slice(host.lastIndexOf(':') + 1).replace(/\]$/, ''))
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? host : undefined
 }
 
 export type ForegroundAction = 'none' | 'resume-boot' | 'retry-dial' | 'probe-open'

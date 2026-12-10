@@ -131,7 +131,7 @@ async function waitForEmbeddedReady(opts: {
   pollMs: number
   foregroundGraceMs?: number
   shouldAbort?: () => boolean
-}): Promise<{ ready: boolean; running: boolean; port: number; token: string } | null> {
+}): Promise<{ ready: boolean; running: boolean; port: number; token: string; wsHost?: string } | null> {
   let deadline = Date.now() + opts.timeoutMs
   let grantedForegroundGrace = false
   const foregroundGraceMs = opts.foregroundGraceMs ?? 0
@@ -139,7 +139,11 @@ async function waitForEmbeddedReady(opts: {
     const g = await getEmbeddedGateway().catch(() => null)
     if (g?.error) throw new Error(`embedded runtime failed: ${String(g.error).slice(0, 400)}`)
     if (g?.running && g.ready && g.port && g.token) {
-      return { ready: true, running: true, port: g.port, token: g.token }
+      // The Moch gateway's dial target rides along with the probe that wins
+      // the wait: it is the freshest reading at connect time. A dial that
+      // began while the runtime was still initialising has none of its own.
+      const wsHost = mochWsHost(g)
+      return { ready: true, running: true, port: g.port, token: g.token, ...(wsHost ? { wsHost } : {}) }
     }
     return null
   }
@@ -685,7 +689,8 @@ async function dial(c: ConnConfig, opts?: { isRetry?: boolean; plaintextConfirme
       })
       if (gen !== connectGen || manualClose) return
       if (readyGw) {
-        c = { ...c, token: readyGw.token }
+        // Token and dial target from the same reading, taken after the wait.
+        c = withWsHost({ ...c, token: readyGw.token }, readyGw.wsHost)
       } else {
         const latest = await getEmbeddedGateway().catch(() => null)
         if (latest !== null && !latest.ready) {
