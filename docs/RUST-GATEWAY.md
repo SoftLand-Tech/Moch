@@ -58,14 +58,22 @@ slice.
 
 ## 3. Upstream connection
 
-- For each accepted client the gateway opens ONE upstream WebSocket to
-  `ws://127.0.0.1:9119/api/ws` with the client's original query string.
+- For each authenticated client the gateway first opens ONE upstream
+  WebSocket to `ws://127.0.0.1:9119/api/ws`, and only then completes the
+  client's upgrade.
+- Upstream query: the client's query with any `token` parameter removed and
+  `token=<the session token>` appended. Hermes' WebSocket gate reads the
+  credential only from the query, never from the session header, and the
+  app's default dial sends the token as a header.
 - Upstream request headers: `X-Hermes-Session-Token: <token>` set by the
   gateway, plus every client header whose name starts with `X-Hermes-`
   except the session token itself (today that is `X-Hermes-Push-Token`).
 - Connect plus handshake timeout: 5 seconds. If the upstream cannot be
-  reached or refuses, the client socket is closed with close code `1012`
-  (Service Restart) so the app's existing reconnect logic retries.
+  reached or refuses, the client's upgrade is refused with HTTP
+  `502 Bad Gateway`. The gateway never completes an upgrade it cannot
+  serve: the app already handles a refused handshake (one retry in the
+  legacy query form, then reconnect with backoff), whereas a socket that
+  opens and then closes is reported as connected.
 
 ## 4. Proxying
 
@@ -170,12 +178,18 @@ Hermes' port exactly as today.
 
 Rust (unit tests in `moch_gateway.rs`, each on its own ephemeral ports):
 
+The fake upstream behaves like Hermes' gate: it refuses any handshake whose
+query does not carry the expected token, and a session header does not count.
+
 1. No token gets 401; a wrong token gets 401.
 2. A token in the header is upgraded; a token in the query is upgraded.
 3. A proxied request reaches the upstream byte-identical, and its response
    and an upstream event reach the client unchanged.
 4. A local method is answered by the gateway and never reaches the upstream.
-5. With the upstream down, the client socket is closed with code 1012.
+5. With nothing listening upstream, and with an upstream that refuses the
+   handshake, the client's upgrade is refused with 502.
+6. The upstream query always carries the gateway's token, whichever form the
+   client dialed with.
 
 TypeScript (`scripts/test-gateway-logic.ts`): `buildDialUrl` and
 `redactedUrl` with and without `wsHost`; every branch of `mochWsHost`,

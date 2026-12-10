@@ -1,6 +1,5 @@
 use crate::hermes_sup::{port_accepts, HERMES_PORT};
 use serde_json::{json, Value};
-use std::borrow::Cow;
 use std::fs;
 use std::io::{Cursor, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -8,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::protocol::{CloseFrame, Role};
 use tungstenite::{accept, client, ClientRequestBuilder, Message, WebSocket};
 
@@ -346,15 +344,49 @@ fn read_session_token(hermes_home: &Path) -> Option<String> {
     }
 }
 
+/// The query the gateway presents to Hermes: the client's own query with any
+/// `token` parameter removed and the session token appended.
+///
+/// Hermes' WebSocket gate reads the credential only from the query, never from
+/// the session header, while the app's default dial sends the token as a header
+/// and has none in its URL. Forwarding the client's query unchanged would reach
+/// Hermes with no credential at all. The client is already authenticated
+/// against the same token by the gateway, so the token presented upstream is
+/// always the gateway's, never a stray one from the client's query.
+fn upstream_query(client_query: Option<&str>, token: &str) -> String {
+    let mut out = String::new();
+    if let Some(query) = client_query {
+        for pair in query.split('&') {
+            if pair.is_empty() {
+                continue;
+            }
+            let key = pair.split_once('=').map_or(pair, |(key, _)| key);
+            if percent_decode(key).as_deref() == Ok("token") {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push('&');
+            }
+            out.push_str(pair);
+        }
+    }
+    if !out.is_empty() {
+        out.push('&');
+    }
+    out.push_str("token=");
+    out.push_str(token);
+    out
+}
+
 fn connect_upstream(
     upstream_port: u16,
     head: &ParsedRequestHead,
     token: &str,
 ) -> Result<(WebSocket<SplitWsStream>, TcpStream), String> {
-    let url = match head.query {
-        Some(ref q) => format!("ws://127.0.0.1:{upstream_port}{WS_PATH}?{q}"),
-        None => format!("ws://127.0.0.1:{upstream_port}{WS_PATH}"),
-    };
+    let url = format!(
+        "ws://127.0.0.1:{upstream_port}{WS_PATH}?{}",
+        upstream_query(head.query.as_deref(), token)
+    );
     let uri: tungstenite::http::Uri = url
         .parse()
         .map_err(|_| "invalid upstream uri".to_string())?;
@@ -514,6 +546,21 @@ fn handle_connection(
         return;
     }
 
+    // Upstream first. The gateway never completes an upgrade it cannot serve:
+    // an unreachable or refusing Hermes becomes a refused handshake for the
+    // app, which is the case its dial already handles (one retry in the legacy
+    // query form, then reconnect with backoff). A socket that opened and then
+    // closed would instead be reported as connected for a moment.
+    let (mut upstream_ws, upstream_w_pump) =
+        match connect_upstream(upstream_port, &head, &expected_token) {
+            Ok(up) => up,
+            Err(e) => {
+                eprintln!("[moch-gateway] upstream connect/handshake failed on port {upstream_port}: {e}");
+                send_http_error(&mut client_stream, "502 Bad Gateway", "upstream unavailable\n");
+                return;
+            }
+        };
+
     let Ok(client_r) = client_stream.try_clone() else {
         return;
     };
@@ -525,22 +572,6 @@ fn handle_connection(
         Ok(ws) => ws,
         Err(e) => {
             eprintln!("[moch-gateway] client ws handshake failed: {e}");
-            return;
-        }
-    };
-
-    let (mut upstream_ws, upstream_w_pump) = match connect_upstream(
-        upstream_port,
-        &head,
-        &expected_token,
-    ) {
-        Ok(up) => up,
-        Err(e) => {
-            eprintln!("[moch-gateway] upstream connect/handshake failed on port {upstream_port}: {e}");
-            let _ = client_ws.close(Some(CloseFrame {
-                code: CloseCode::Restart,
-                reason: Cow::Borrowed("upstream unavailable"),
-            }));
             return;
         }
     };
@@ -755,9 +786,11 @@ fn handle_connection(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::borrow::Cow;
     use std::sync::atomic::AtomicU64;
     use std::sync::mpsc;
     use tungstenite::handshake::server::{Request as HsRequest, Response as HsResponse};
+    use tungstenite::protocol::frame::coding::CloseCode;
     use tungstenite::{accept_hdr, connect, Error as WsError};
 
     static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -802,15 +835,23 @@ mod tests {
         port: u16,
         records_rx: mpsc::Receiver<FakeUpstreamRecord>,
         event_tx: mpsc::Sender<Message>,
+        /// The token this fake currently lets through.
+        expected_token: Arc<Mutex<String>>,
     }
 
     impl FakeUpstream {
-        fn start() -> Self {
+        /// `valid_token` is the only credential this fake accepts, and only
+        /// when it rides in the query. That is how Hermes' WebSocket gate
+        /// behaves: it never reads the session header, which there is for
+        /// HTTP routes only.
+        fn start(valid_token: &str) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let port = listener.local_addr().unwrap().port();
             let (records_tx, records_rx) = mpsc::channel();
             let (event_tx, event_rx) = mpsc::channel::<Message>();
             let event_rx = Arc::new(Mutex::new(event_rx));
+            let expected_token = Arc::new(Mutex::new(valid_token.to_string()));
+            let expected_slot = Arc::clone(&expected_token);
 
             std::thread::spawn(move || {
                 for accepted in listener.incoming() {
@@ -820,6 +861,7 @@ mod tests {
                     let _ = stream.set_nodelay(true);
                     let records_tx = records_tx.clone();
                     let event_rx = Arc::clone(&event_rx);
+                    let expected_token = Arc::clone(&expected_token);
 
                     std::thread::spawn(move || {
                         let mut captured_uri = String::new();
@@ -830,6 +872,16 @@ mod tests {
                                 if let Ok(vs) = v.to_str() {
                                     captured_headers.push((k.as_str().to_string(), vs.to_string()));
                                 }
+                            }
+                            let presented = req
+                                .uri()
+                                .query()
+                                .and_then(|q| q.split('&').find_map(|pair| pair.strip_prefix("token=")));
+                            if presented != Some(expected_token.lock().unwrap().as_str()) {
+                                return Err(tungstenite::http::Response::builder()
+                                    .status(403)
+                                    .body(Some("forbidden".to_string()))
+                                    .unwrap());
                             }
                             Ok(resp)
                         });
@@ -904,7 +956,13 @@ mod tests {
                 port,
                 records_rx,
                 event_tx,
+                expected_token: expected_slot,
             }
+        }
+
+        /// Change the token this fake accepts (a rotated token file).
+        fn allow(&self, token: &str) {
+            *self.expected_token.lock().unwrap() = token.to_string();
         }
     }
 
@@ -990,10 +1048,11 @@ mod tests {
     fn auth_header_and_query_param_both_upgrade_and_forward_headers() {
         let tmp = TempDir::new("auth-ok");
         tmp.write_token("tok-abc-999");
-        let upstream = FakeUpstream::start();
+        let upstream = FakeUpstream::start("tok-abc-999");
         let gw = MochGateway::bind_and_start(None, upstream.port, tmp.path.clone()).unwrap();
 
-        // 1. Header auth
+        // 1. Header auth, as the app dials by default: no token in the URL.
+        //    The gateway must present it to Hermes in the query itself.
         let (mut ws_hdr, _) = connect_with_token_header(
             gw.port(),
             "/api/ws?client=app",
@@ -1003,7 +1062,7 @@ mod tests {
         .unwrap();
         ws_hdr.close(None).unwrap();
         let rec1 = upstream.records_rx.recv_timeout(TEST_TIMEOUT).unwrap();
-        assert_eq!(rec1.uri, "/api/ws?client=app");
+        assert_eq!(rec1.uri, "/api/ws?client=app&token=tok-abc-999");
         assert!(rec1
             .headers
             .iter()
@@ -1017,7 +1076,8 @@ mod tests {
             .iter()
             .any(|(k, _)| k.eq_ignore_ascii_case("x-other-header")));
 
-        // 2. Query param auth -> still sends X-Hermes-Session-Token header to upstream
+        // 2. Legacy query auth: the rest of the client's query is kept and the
+        //    token is carried through.
         let (mut ws_qry, _) = connect_with_token_header(
             gw.port(),
             "/api/ws?token=tok-abc-999&v=1",
@@ -1027,18 +1087,32 @@ mod tests {
         .unwrap();
         ws_qry.close(None).unwrap();
         let rec2 = upstream.records_rx.recv_timeout(TEST_TIMEOUT).unwrap();
-        assert_eq!(rec2.uri, "/api/ws?token=tok-abc-999&v=1");
+        assert_eq!(rec2.uri, "/api/ws?v=1&token=tok-abc-999");
         assert!(rec2
             .headers
             .iter()
             .any(|(k, v)| k.eq_ignore_ascii_case("x-hermes-session-token") && v == "tok-abc-999"));
+
+        // 3. A wrong token in the query beside a valid one in the header: the
+        //    client is authenticated by the header, and Hermes must still see
+        //    the real token, never the client's stray one.
+        let (mut ws_mixed, _) = connect_with_token_header(
+            gw.port(),
+            "/api/ws?token=not-the-token&x=1",
+            Some("tok-abc-999"),
+            &[],
+        )
+        .unwrap();
+        ws_mixed.close(None).unwrap();
+        let rec3 = upstream.records_rx.recv_timeout(TEST_TIMEOUT).unwrap();
+        assert_eq!(rec3.uri, "/api/ws?x=1&token=tok-abc-999");
     }
 
     #[test]
     fn proxies_requests_responses_and_events_unchanged() {
         let tmp = TempDir::new("proxy");
         tmp.write_token("tok-proxy");
-        let upstream = FakeUpstream::start();
+        let upstream = FakeUpstream::start("tok-proxy");
         let gw = MochGateway::bind_and_start(None, upstream.port, tmp.path.clone()).unwrap();
 
         let (mut client, _) =
@@ -1097,7 +1171,7 @@ mod tests {
     fn reads_token_file_per_connection_without_caching() {
         let tmp = TempDir::new("token-rotate");
         tmp.write_token("token-v1");
-        let upstream = FakeUpstream::start();
+        let upstream = FakeUpstream::start("token-v1");
         let gw = MochGateway::bind_and_start(None, upstream.port, tmp.path.clone()).unwrap();
 
         let (mut c1, _) =
@@ -1106,6 +1180,7 @@ mod tests {
         let _ = upstream.records_rx.recv_timeout(TEST_TIMEOUT).unwrap();
 
         tmp.write_token("token-v2");
+        upstream.allow("token-v2");
         match connect_with_token_header(gw.port(), WS_PATH, Some("token-v1"), &[]) {
             Err(WsError::Http(resp)) => assert_eq!(resp.status().as_u16(), 401),
             other => panic!("expected 401 for stale token, got {other:?}"),
@@ -1121,7 +1196,7 @@ mod tests {
     fn local_methods_answered_and_never_forwarded() {
         let tmp = TempDir::new("local-rpc");
         tmp.write_token("tok-local");
-        let upstream = FakeUpstream::start();
+        let upstream = FakeUpstream::start("tok-local");
         let gw = MochGateway::bind_and_start(None, upstream.port, tmp.path.clone()).unwrap();
 
         let (mut client, _) =
@@ -1195,23 +1270,35 @@ mod tests {
     }
 
     #[test]
-    fn upstream_down_closes_client_with_1012() {
+    fn upstream_query_always_carries_the_gateways_token() {
+        assert_eq!(upstream_query(None, "tok"), "token=tok");
+        assert_eq!(upstream_query(Some(""), "tok"), "token=tok");
+        assert_eq!(upstream_query(Some("client=app"), "tok"), "client=app&token=tok");
+        assert_eq!(upstream_query(Some("token=old&v=1"), "tok"), "v=1&token=tok");
+        assert_eq!(upstream_query(Some("a=1&to%6ben=old"), "tok"), "a=1&token=tok");
+        assert_eq!(upstream_query(Some("a=1&&b=2"), "tok"), "a=1&b=2&token=tok");
+    }
+
+    #[test]
+    fn upstream_down_or_refusing_refuses_the_upgrade_with_502() {
+        // Nothing listening upstream.
         let tmp = TempDir::new("upstream-down");
         tmp.write_token("tok-down");
         let dead_port = unused_ephemeral_port();
         let gw = MochGateway::bind_and_start(None, dead_port, tmp.path.clone()).unwrap();
-
-        let (mut client, _) =
-            connect_with_token_header(gw.port(), WS_PATH, Some("tok-down"), &[]).unwrap();
-        if let tungstenite::stream::MaybeTlsStream::Plain(ref s) = client.get_ref() {
-            s.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
+        match connect_with_token_header(gw.port(), WS_PATH, Some("tok-down"), &[]) {
+            Err(WsError::Http(resp)) => assert_eq!(resp.status().as_u16(), 502),
+            other => panic!("expected the upgrade to be refused with 502, got {other:?}"),
         }
 
-        match client.read() {
-            Ok(Message::Close(Some(frame))) => {
-                assert_eq!(u16::from(frame.code), 1012);
-            }
-            other => panic!("expected close frame 1012, got {other:?}"),
+        // An upstream that refuses the handshake: the fake wants another token.
+        let tmp = TempDir::new("upstream-refusing");
+        tmp.write_token("tok-real");
+        let upstream = FakeUpstream::start("not-the-token");
+        let gw = MochGateway::bind_and_start(None, upstream.port, tmp.path.clone()).unwrap();
+        match connect_with_token_header(gw.port(), WS_PATH, Some("tok-real"), &[]) {
+            Err(WsError::Http(resp)) => assert_eq!(resp.status().as_u16(), 502),
+            other => panic!("expected the upgrade to be refused with 502, got {other:?}"),
         }
     }
 
@@ -1219,7 +1306,7 @@ mod tests {
     fn upstream_ping_answered_and_upstream_close_forwarded() {
         let tmp = TempDir::new("upstream-close");
         tmp.write_token("tok-up");
-        let upstream = FakeUpstream::start();
+        let upstream = FakeUpstream::start("tok-up");
         let gw = MochGateway::bind_and_start(None, upstream.port, tmp.path.clone()).unwrap();
 
         let (mut client, _) =
