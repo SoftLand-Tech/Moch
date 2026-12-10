@@ -38,6 +38,8 @@ slice.
 - One accept thread; two pump threads per connection. The server lives as
   long as the process; there is no stop API in this slice.
 - Idempotent start: a second call returns the port already bound.
+- The only timeouts are bounded ones for reading the client's request head
+  (10 seconds) and for the upstream connect plus handshake (section 3).
 
 ## 2. Authenticating the phone
 
@@ -89,7 +91,8 @@ Only these two JSON-RPC methods are answered by the gateway. The whole
 
 - `moch.gateway.ping` answers `{ "ok": true }`.
 - `moch.gateway.status` answers
-  `{ "ok": true, "port": <moch port>, "hermesPort": 9119, "hermesReady": <true when 127.0.0.1:9119 accepts a TCP connection> }`.
+  `{ "ok": true, "port": <moch port>, "hermesPort": <upstream port>, "hermesReady": <true when that port accepts a TCP connection> }`.
+  The upstream port is `9119` in production and whatever the tests configure.
 
 Both ignore their params. A notification (no `id`) in the local namespace is
 dropped. A response is sent only when the request carries an `id`.
