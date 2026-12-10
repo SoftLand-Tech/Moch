@@ -27,6 +27,18 @@ export interface EmbeddedGatewayInfo {
   token: string | null
   workspace: string | null
   error: string | null
+  /**
+   * The Moch gateway (Rust, in-process — docs/RUST-GATEWAY.md §6): the app's
+   * WebSocket dial target once it is up. `port`, `ready`, `token` and `error`
+   * above keep their meaning — Hermes' gateway. Optional because an older
+   * native build reports none of them; absent means "not available", and the
+   * app dials Hermes directly (dialTransport.ts mochWsHost).
+   */
+  mochPort?: number | null
+  /** True once the Moch gateway's port is bound and accepts a connection. */
+  mochReady?: boolean
+  /** Why the Moch gateway failed to start, when it did. */
+  mochError?: string | null
 }
 
 interface HermesBridgeModule {
