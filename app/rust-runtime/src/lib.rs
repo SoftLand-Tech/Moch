@@ -2,6 +2,7 @@ mod browser_mcp;
 mod control_server;
 mod hermes_sup;
 mod linux_env;
+mod moch_gateway;
 mod opencode_sup;
 mod state;
 mod terminal;

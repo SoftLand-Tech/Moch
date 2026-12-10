@@ -69,7 +69,7 @@ fn ready_poll_interval(elapsed: Duration) -> Duration {
     }
 }
 
-fn port_accepts(port: u16) -> bool {
+pub(crate) fn port_accepts(port: u16) -> bool {
     let addr: SocketAddr = match format!("127.0.0.1:{port}").parse() {
         Ok(a) => a,
         Err(_) => return false,
