@@ -475,6 +475,11 @@ fn handle_connection(
     let _ = client_stream.set_write_timeout(Some(CLIENT_HEAD_TIMEOUT));
     let (raw_head, head) = match read_request_head(&mut client_stream) {
         Ok(parsed) => parsed,
+        // The runtime's own readiness probe (gateway_info_json -> mochReady)
+        // connects and closes without sending a request. The app polls that
+        // field several times a second while booting, so logging each one
+        // would bury the real lines.
+        Err("eof before request head") => return,
         Err(reason) => {
             eprintln!("[moch-gateway] client request read failed: {reason}");
             return;
@@ -1254,4 +1259,5 @@ mod tests {
             Some((u16::from(CloseCode::Restart), "hermes restarting".to_string()))
         );
     }
+
 }
