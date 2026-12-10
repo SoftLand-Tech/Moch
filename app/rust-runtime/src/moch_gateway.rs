@@ -1315,6 +1315,24 @@ mod tests {
     }
 
     #[test]
+    fn a_taken_preferred_port_falls_back_to_an_os_assigned_port() {
+        let tmp = TempDir::new("port-taken");
+        tmp.write_token("tok");
+        let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+        let taken_port = taken.local_addr().unwrap().port();
+        let gw =
+            MochGateway::bind_and_start(Some(taken_port), unused_ephemeral_port(), tmp.path.clone()).unwrap();
+        assert_ne!(gw.port(), taken_port);
+
+        // It serves on the port it reports: with nothing upstream the upgrade
+        // is answered, and refused, there.
+        match connect_with_token_header(gw.port(), WS_PATH, Some("tok"), &[]) {
+            Err(WsError::Http(resp)) => assert_eq!(resp.status().as_u16(), 502),
+            other => panic!("expected the upgrade to be refused with 502, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn upstream_query_always_carries_the_gateways_token() {
         assert_eq!(upstream_query(None, "tok"), "token=tok");
         assert_eq!(upstream_query(Some(""), "tok"), "token=tok");
