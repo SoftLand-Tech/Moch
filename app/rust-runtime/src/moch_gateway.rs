@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{Cursor, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tungstenite::protocol::{CloseFrame, Role};
@@ -17,6 +17,19 @@ const TOKEN_FILENAME: &str = ".moch-gateway-token";
 const CLIENT_HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 const UPSTREAM_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REQUEST_HEAD_BYTES: usize = 64 * 1024;
+/// Any app on the phone can reach this port. Every connection holds a thread
+/// for up to the request-head timeout before it is even authenticated, so the
+/// count is capped and the upgrade is refused past the cap without a thread.
+const MAX_CONNECTIONS: usize = 64;
+
+/// Releases a connection slot when the connection ends, however it ends.
+struct ConnGuard(Arc<AtomicUsize>);
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 struct ProductionState {
     gateway: Option<MochGateway>,
@@ -93,12 +106,24 @@ impl MochGateway {
 
         eprintln!("[moch-gateway] listening on 127.0.0.1:{port} -> 127.0.0.1:{upstream_port}");
 
+        let active = Arc::new(AtomicUsize::new(0));
         std::thread::spawn(move || {
             for accepted in listener.incoming() {
                 match accepted {
-                    Ok(stream) => {
+                    Ok(mut stream) => {
+                        if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                            active.fetch_sub(1, Ordering::SeqCst);
+                            send_http_error(
+                                &mut stream,
+                                "503 Service Unavailable",
+                                "too many connections\n",
+                            );
+                            continue;
+                        }
                         let home = hermes_home.clone();
+                        let conn_active = Arc::clone(&active);
                         std::thread::spawn(move || {
+                            let _slot = ConnGuard(conn_active);
                             handle_connection(stream, port, upstream_port, &home);
                         });
                     }
@@ -518,11 +543,9 @@ fn handle_connection(
         }
     };
 
+    // Not logged: any app on the phone can hit this port, and the path is
+    // their text.
     if head.method != "GET" || head.path != WS_PATH {
-        eprintln!(
-            "[moch-gateway] rejected {} {} -> 404",
-            head.method, head.path
-        );
         send_http_error(&mut client_stream, "404 Not Found", "not found\n");
         return;
     }
@@ -1267,6 +1290,28 @@ mod tests {
         client.close(None).unwrap();
         let rec = upstream.records_rx.recv_timeout(TEST_TIMEOUT).unwrap();
         assert_eq!(rec.messages.len(), 1);
+    }
+
+    #[test]
+    fn connections_are_capped_before_a_thread_is_spawned() {
+        let tmp = TempDir::new("cap");
+        tmp.write_token("tok");
+        let gw = MochGateway::bind_and_start(None, unused_ephemeral_port(), tmp.path.clone()).unwrap();
+
+        // Each of these holds a slot while it withholds its request head.
+        let mut held = Vec::new();
+        for _ in 0..MAX_CONNECTIONS {
+            held.push(TcpStream::connect(("127.0.0.1", gw.port())).unwrap());
+        }
+
+        let mut extra = TcpStream::connect(("127.0.0.1", gw.port())).unwrap();
+        extra.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
+        let mut reply = String::new();
+        extra.read_to_string(&mut reply).unwrap();
+        assert!(
+            reply.starts_with("HTTP/1.1 503 "),
+            "expected the upgrade to be refused with 503, got {reply:?}"
+        );
     }
 
     #[test]

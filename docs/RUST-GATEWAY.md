@@ -40,6 +40,9 @@ slice.
 - Idempotent start: a second call returns the port already bound.
 - The only timeouts are bounded ones for reading the client's request head
   (10 seconds) and for the upstream connect plus handshake (section 3).
+- At most 64 connections at a time. Past the cap the upgrade is refused with
+  `503` before any thread is started: any app on the phone can reach this
+  port, and each connection holds a thread until it sends its request head.
 
 ## 2. Authenticating the phone
 
@@ -54,7 +57,9 @@ slice.
   missing or unreadable token file gets `503`. Each body is one short
   plain-text line with `Connection: close`.
 - Compare without branching on where the bytes differ. Never log, print or
-  echo a token value.
+  echo a token value, and never log client-supplied text (no path, no
+  query): nothing on the phone may write into the app's log through this
+  port.
 
 ## 3. Upstream connection
 
