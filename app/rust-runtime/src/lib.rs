@@ -87,6 +87,8 @@ pub extern "system" fn Java_com_hermes_pocket_hermes_MochNative_nativeInit<'loca
         Err(e) => return to_jstring(&mut env, &json!({"ok": false, "error": e}).to_string()),
     };
 
+    let gateway_home = hermes_home.clone();
+
     let cfg = RuntimeConfig {
         files_dir: files,
         hermes_home,
@@ -101,6 +103,9 @@ pub extern "system" fn Java_com_hermes_pocket_hermes_MochNative_nativeInit<'loca
         control_token,
     };
     set_config(cfg);
+    if let Err(e) = moch_gateway::start(&gateway_home) {
+        eprintln!("[moch-gateway] failed to start: {e}");
+    }
     to_jstring(&mut env, &json!({"ok": true, "controlPort": control_port}).to_string())
 }
 
