@@ -579,6 +579,49 @@ pub fn ensure_shims(cfg: &RuntimeConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// A downloaded (Ubuntu/Debian) rootfs is complete only when its `dpkg`
+/// is on disk as well as `etc/os-release`. The os-release-only probe passes
+/// a tree whose extraction was interrupted after os-release landed — every
+/// later bootstrap then "keeps" the half-tree and the guest fails downstream
+/// forever. Both bases ship `usr/bin/dpkg`; `bin/dpkg` covers a non-merged
+/// layout. (The bundled Alpine path decides by stamp instead — see
+/// `bundled_rootfs_action`.)
+fn download_rootfs_complete(rootfs: &Path) -> bool {
+    if !rootfs.join("etc").join("os-release").exists() {
+        return false;
+    }
+    rootfs.join("usr/bin/dpkg").exists() || rootfs.join("bin/dpkg").exists()
+}
+
+/// Copy proot + libtalloc + libandroid-shmem out of the bundled Alpine guest
+/// asset. The bundle layout IS the launcher layout (bin/proot, bin/lib/*) —
+/// the same files the bundled-RepairInPlace path restores. Fails if the
+/// bundle is unreadable or lacks any of the three; callers fall back to the
+/// pinned Termux downloads.
+fn provision_launcher_from_bundle(
+    cfg: &RuntimeConfig,
+    tmp_base: &Path,
+) -> Result<(), String> {
+    let staging = tmp_base.join("launcher_bundle");
+    extract_tar_auto(&cfg.guest_bundle_tar, &staging)?;
+    for rel in ["bin/proot", "bin/lib/libtalloc.so.2", "bin/lib/libandroid-shmem.so"] {
+        let src = staging.join(rel);
+        if !src.exists() {
+            return Err(format!("{ALPINE_ASSET_NAME} carried no {rel}"));
+        }
+        let dst = cfg.linux_dir.join(rel);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+        }
+        fs::copy(&src, &dst).map_err(|e| format!("copy {rel}: {e}"))?;
+    }
+    let _ = fs::set_permissions(
+        cfg.linux_dir.join("bin/proot"),
+        fs::Permissions::from_mode(0o755),
+    );
+    Ok(())
+}
+
 pub fn bootstrap(distro: &str) -> serde_json::Value {
     if distro == "skip" {
         return json!({
@@ -648,8 +691,34 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
         // The bundle carries proot + libs; nothing is downloaded for Alpine.
         steps.push("proot: bundled".to_string());
     } else {
+        // 0. Launcher from the bundled Alpine asset when present: the bundle
+        // already ships proot + both libs, so Ubuntu/Debian bootstrap needs
+        // no Termux-pool downloads — whose pinned .deb URLs 404 whenever
+        // Termux rotates builds (the 5.1.107.104 outage forced a pin bump).
+        // The pinned downloads below remain the fallback for a bundle-less
+        // build.
+        let need_proot = !proot_bin.exists() || stamp.proot.as_deref() != Some(PROOT_URL);
+        let need_talloc = !lib_dir.join("libtalloc.so.2").exists()
+            || stamp.libtalloc.as_deref() != Some(LIBTALLOC_URL);
+        let need_shmem = !lib_dir.join("libandroid-shmem.so").exists()
+            || stamp.shmem.as_deref() != Some(SHMEM_URL);
+        let mut launcher_bundled = false;
+        if (need_proot || need_talloc || need_shmem) && cfg.guest_bundle_tar.exists() {
+            match provision_launcher_from_bundle(&cfg, &tmp_base) {
+                Ok(()) => {
+                    launcher_bundled = true;
+                    steps.push("launcher: bundled (offline)".to_string());
+                }
+                Err(e) => {
+                    steps.push(format!("launcher bundle: FAILED {e} — downloading instead"));
+                }
+            }
+        }
+
         // 1. proot
-        if !proot_bin.exists() || stamp.proot.as_deref() != Some(PROOT_URL) {
+        if !launcher_bundled
+            && (!proot_bin.exists() || stamp.proot.as_deref() != Some(PROOT_URL))
+        {
             let deb = tmp_base.join("proot.deb");
             let work = tmp_base.join("proot_work");
             let res = download_and_verify(PROOT_URL, &deb, dl)
@@ -670,7 +739,9 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
 
         // 2. libtalloc
         let talloc_dst = lib_dir.join("libtalloc.so.2");
-        if !talloc_dst.exists() || stamp.libtalloc.as_deref() != Some(LIBTALLOC_URL) {
+        if !launcher_bundled
+            && (!talloc_dst.exists() || stamp.libtalloc.as_deref() != Some(LIBTALLOC_URL))
+        {
             let deb = tmp_base.join("libtalloc.deb");
             let work = tmp_base.join("talloc_work");
             let res = download_and_verify(LIBTALLOC_URL, &deb, dl)
@@ -689,7 +760,9 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
 
         // 3. libandroid-shmem
         let shmem_dst = lib_dir.join("libandroid-shmem.so");
-        if !shmem_dst.exists() || stamp.shmem.as_deref() != Some(SHMEM_URL) {
+        if !launcher_bundled
+            && (!shmem_dst.exists() || stamp.shmem.as_deref() != Some(SHMEM_URL))
+        {
             let deb = tmp_base.join("shmem.deb");
             let work = tmp_base.join("shmem_work");
             let res = download_and_verify(SHMEM_URL, &deb, dl)
@@ -717,7 +790,11 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
     // stamp instead: the bundle is local and cheap, so re-extract rather
     // than leave a mis-sized tree. The decision itself lives in rootfs_action
     // so status()'s reinstall warning cannot drift from it.
-    let rootfs_ok = rootfs.join("etc").join("os-release").exists();
+    let rootfs_ok = if bundled {
+        rootfs.join("etc").join("os-release").exists()
+    } else {
+        download_rootfs_complete(&rootfs)
+    };
     let proot_ok = proot_bin.exists();
     let libs_ok =
         lib_dir.join("libtalloc.so.2").exists() && lib_dir.join("libandroid-shmem.so").exists();
@@ -784,32 +861,32 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
         }
         steps.push("alpine bundle: repaired in place (offline)".to_string());
     }
-    if rootfs.exists() && action == RootfsAction::Rebuild
-    {
-        // Processes may still be running inside the old tree (a distro
-        // switch): stop the guest services and let the Hermes supervisor exit
-        // before its rootfs disappears. Otherwise the old gateway keeps
-        // serving a deleted tree, and the supervisor respawns into a venv
-        // that no longer exists and gives up — leaving the gateway down until
-        // the app restarts.
-        if !hermes_sup::stop_gateway_and_wait(Duration::from_secs(15)) {
-            let e = "the old Linux guest is still shutting down — try again in a moment".to_string();
-            steps.push(format!("rootfs: FAILED {e}"));
-            let _ = fs::remove_dir_all(&tmp_base);
-            return json!({ "ok": false, "error": e, "steps": steps });
+    if bundled {
+        if rootfs.exists() && action == RootfsAction::Rebuild
+        {
+            // Processes may still be running inside the old tree (a distro
+            // switch): stop the guest services and let the Hermes supervisor exit
+            // before its rootfs disappears. Otherwise the old gateway keeps
+            // serving a deleted tree, and the supervisor respawns into a venv
+            // that no longer exists and gives up — leaving the gateway down until
+            // the app restarts.
+            if !hermes_sup::stop_gateway_and_wait(Duration::from_secs(15)) {
+                let e = "the old Linux guest is still shutting down — try again in a moment".to_string();
+                steps.push(format!("rootfs: FAILED {e}"));
+                let _ = fs::remove_dir_all(&tmp_base);
+                return json!({ "ok": false, "error": e, "steps": steps });
+            }
+            let _ = opencode_sup::stop_server();
+            if let Err(e) = fs::remove_dir_all(&rootfs) {
+                // Fail closed: a half-removed tree can still have etc/os-release,
+                // and proceeding would write the new stamp over stale files.
+                let e = format!("removing the old Linux guest: {e}");
+                steps.push(format!("rootfs: FAILED {e}"));
+                let _ = fs::remove_dir_all(&tmp_base);
+                return json!({ "ok": false, "error": e, "steps": steps });
+            }
         }
-        let _ = opencode_sup::stop_server();
-        if let Err(e) = fs::remove_dir_all(&rootfs) {
-            // Fail closed: a half-removed tree can still have etc/os-release,
-            // and proceeding would write the new stamp over stale files.
-            let e = format!("removing the old Linux guest: {e}");
-            steps.push(format!("rootfs: FAILED {e}"));
-            let _ = fs::remove_dir_all(&tmp_base);
-            return json!({ "ok": false, "error": e, "steps": steps });
-        }
-    }
-    if !rootfs.join("etc").join("os-release").exists() {
-        if bundled {
+        if !rootfs.join("etc").join("os-release").exists() {
             let bundle = &cfg.guest_bundle_tar;
             let res = if !bundle.exists() {
                 Err(format!(
@@ -834,17 +911,58 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
             let _ = fs::set_permissions(&proot_bin, fs::Permissions::from_mode(0o755));
             steps.push("alpine bundle: ok (offline)".to_string());
             steps.push("rootfs: ok".to_string());
-        } else {
-            let fname = rootfs_id.rsplit('/').next().unwrap_or("rootfs.tar.gz");
-            let tarball = tmp_base.join(fname);
-            let res = download_and_verify(&rootfs_id, &tarball, dl)
-                .and_then(|_| extract_tar_auto(&tarball, &rootfs));
-            if let Err(e) = res {
+        }
+    } else if action == RootfsAction::Rebuild {
+        // Download + extract into a staging tree FIRST, swap only once the
+        // new rootfs is complete on disk. The old order (delete the old
+        // rootfs, then download) turned any network failure during a distro
+        // switch into "no guest at all", and an interrupted extraction left
+        // a poisoned partial tree that later bootstraps mistook for complete.
+        let staging = cfg.linux_dir.join("rootfs_staging");
+        let _ = fs::remove_dir_all(&staging);
+        let fname = rootfs_id.rsplit('/').next().unwrap_or("rootfs.tar.gz");
+        let tarball = tmp_base.join(fname);
+        let res = download_and_verify(&rootfs_id, &tarball, dl)
+            .and_then(|_| extract_tar_auto(&tarball, &staging))
+            .and_then(|_| {
+                if download_rootfs_complete(&staging) {
+                    Ok(())
+                } else {
+                    Err("extracted rootfs is incomplete (missing etc/os-release or dpkg)".to_string())
+                }
+            });
+        if let Err(e) = res {
+            let _ = fs::remove_dir_all(&staging);
+            steps.push(format!("rootfs: FAILED {e}"));
+            let _ = fs::remove_dir_all(&tmp_base);
+            return json!({ "ok": false, "error": e, "steps": steps });
+        }
+        steps.push("rootfs: ok".to_string());
+        // Swap: stop any services running in the old tree, remove it, rename
+        // the staged tree into place (same filesystem — atomic rename).
+        if rootfs.exists() {
+            if !hermes_sup::stop_gateway_and_wait(Duration::from_secs(15)) {
+                let e = "the old Linux guest is still shutting down — try again in a moment".to_string();
                 steps.push(format!("rootfs: FAILED {e}"));
+                let _ = fs::remove_dir_all(&staging);
                 let _ = fs::remove_dir_all(&tmp_base);
                 return json!({ "ok": false, "error": e, "steps": steps });
             }
-            steps.push("rootfs: ok".to_string());
+            let _ = opencode_sup::stop_server();
+            if let Err(e) = fs::remove_dir_all(&rootfs) {
+                let e = format!("removing the old Linux guest: {e}");
+                steps.push(format!("rootfs: FAILED {e}"));
+                let _ = fs::remove_dir_all(&staging);
+                let _ = fs::remove_dir_all(&tmp_base);
+                return json!({ "ok": false, "error": e, "steps": steps });
+            }
+        }
+        if let Err(e) = fs::rename(&staging, &rootfs) {
+            let e = format!("installing the staged rootfs: {e}");
+            steps.push(format!("rootfs: FAILED {e}"));
+            let _ = fs::remove_dir_all(&staging);
+            let _ = fs::remove_dir_all(&tmp_base);
+            return json!({ "ok": false, "error": e, "steps": steps });
         }
     }
     let _ = fs::remove_dir_all(&tmp_base);
@@ -1218,7 +1336,11 @@ pub fn status(walk: bool) -> serde_json::Value {
                     bundled_guest,
                     stamp.rootfs.as_deref(),
                     want,
-                    guest_tree,
+                    if bundled_guest {
+                        guest_tree
+                    } else {
+                        download_rootfs_complete(&rootfs)
+                    },
                     proot.exists(),
                     cfg.linux_dir.join("bin").join("lib").join("libtalloc.so.2").exists()
                         && cfg.linux_dir.join("bin").join("lib").join("libandroid-shmem.so").exists(),
@@ -1423,6 +1545,86 @@ mod tests {
             ("/workspace".into(), None)
         );
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// Real-rootfs extraction probe (on-demand, not CI): point
+    /// MOCH_TEST_ROOTFS_TARBALL at a downloaded ubuntu-base / debian rootfs
+    /// tarball and run with --ignored. Synthetic tiny tars cannot reproduce
+    /// merged-usr symlinks, hardlink webs, or device nodes.
+    #[test]
+    #[ignore = "needs MOCH_TEST_ROOTFS_TARBALL pointing at a real distro tarball"]
+    fn extracts_real_distro_rootfs() {
+        let tarball = std::env::var("MOCH_TEST_ROOTFS_TARBALL")
+            .expect("MOCH_TEST_ROOTFS_TARBALL must point at a real rootfs tarball");
+        let dest = std::env::temp_dir().join(format!(
+            "moch-real-rootfs-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dest);
+        let res = extract_tar_auto(Path::new(&tarball), &dest);
+        if let Err(e) = &res {
+            eprintln!("EXTRACT FAILED for {tarball}: {e}");
+        }
+        res.expect("real rootfs tarball must extract");
+        let os_release = fs::read_to_string(dest.join("etc/os-release"))
+            .expect("extracted rootfs must carry etc/os-release");
+        assert!(os_release.contains("PRETTY_NAME="), "os-release: {os_release}");
+        eprintln!("os-release first line: {}", os_release.lines().next().unwrap_or(""));
+        eprintln!("extracted to {}", dest.display());
+    }
+
+    /// Real-.deb extraction probe (on-demand): MOCH_TEST_DEB_DIR holds
+    /// proot.deb / libtalloc.deb / shmem.deb downloaded from Termux.
+    #[test]
+    #[ignore = "needs MOCH_TEST_DEB_DIR with real Termux .deb files"]
+    fn extracts_real_termux_debs() {
+        let dir = PathBuf::from(
+            std::env::var("MOCH_TEST_DEB_DIR").expect("MOCH_TEST_DEB_DIR must be set"),
+        );
+        for (deb_name, suffix) in [
+            ("proot.deb", "usr/bin/proot"),
+            ("libtalloc.deb", "libtalloc.so.2"),
+            ("shmem.deb", "libandroid-shmem.so"),
+        ] {
+            let td = std::env::temp_dir().join(format!(
+                "moch-deb-test-{}-{}",
+                std::process::id(),
+                deb_name
+            ));
+            let _ = fs::remove_dir_all(&td);
+            let got = deb_extract_file(&dir.join(deb_name), &td, suffix);
+            eprintln!("{deb_name} -> {got:?}");
+            let p = got.expect("real deb must extract");
+            assert!(p.exists() && p.metadata().unwrap().len() > 0, "{deb_name}: {p:?}");
+            let _ = fs::remove_dir_all(&td);
+        }
+    }
+
+    #[test]
+    fn download_rootfs_complete_requires_os_release_and_dpkg() {
+        let tmp = std::env::temp_dir().join(format!("moch-complete-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        // Neither file: not a guest.
+        assert!(!download_rootfs_complete(&tmp));
+        // os-release alone (an interrupted extract that got this far):
+        // must NOT read as complete.
+        fs::create_dir_all(tmp.join("etc")).unwrap();
+        fs::write(tmp.join("etc/os-release"), "PRETTY_NAME=\"Ubuntu\"\n").unwrap();
+        assert!(!download_rootfs_complete(&tmp));
+        // dpkg present (merged-usr layout): complete.
+        fs::create_dir_all(tmp.join("usr/bin")).unwrap();
+        fs::write(tmp.join("usr/bin/dpkg"), "").unwrap();
+        assert!(download_rootfs_complete(&tmp));
+        // bin/dpkg layout also counts.
+        let tmp2 = std::env::temp_dir().join(format!("moch-complete-test2-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp2);
+        fs::create_dir_all(tmp2.join("etc")).unwrap();
+        fs::write(tmp2.join("etc/os-release"), "PRETTY_NAME=\"Debian\"\n").unwrap();
+        fs::create_dir_all(tmp2.join("bin")).unwrap();
+        fs::write(tmp2.join("bin/dpkg"), "").unwrap();
+        assert!(download_rootfs_complete(&tmp2));
+        let _ = fs::remove_dir_all(&tmp);
+        let _ = fs::remove_dir_all(&tmp2);
     }
 
     #[test]

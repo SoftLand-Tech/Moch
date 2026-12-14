@@ -127,6 +127,32 @@ object MochNative {
   /** Called from Rust over JNI to download pinned artifacts using Android TLS. */
   @JvmStatic
   fun downloadFile(urlStr: String, destPath: String): String {
+    // Mobile networks stall and reset mid-download (30–50 MB rootfs tarballs
+    // are the big ones): retry transient failures with backoff instead of
+    // failing the whole bootstrap on the first hiccup. A definite HTTP 4xx
+    // answer (other than 429/408) will not change on retry — fail fast.
+    var lastError = ""
+    var delayMs = 1_000L
+    for (attempt in 1..3) {
+      val err = downloadFileOnce(urlStr, destPath)
+      if (err.isEmpty()) return ""
+      lastError = err
+      if (err.startsWith("HTTP 4") && !err.startsWith("HTTP 429") && !err.startsWith("HTTP 408")) {
+        return err
+      }
+      if (attempt < 3) {
+        try {
+          Thread.sleep(delayMs)
+        } catch (e: InterruptedException) {
+          return lastError
+        }
+        delayMs *= 2
+      }
+    }
+    return lastError
+  }
+
+  private fun downloadFileOnce(urlStr: String, destPath: String): String {
     var conn: HttpURLConnection? = null
     return try {
       var currentUrl = urlStr
@@ -156,15 +182,31 @@ object MochNative {
       }
       val destFile = File(destPath)
       destFile.parentFile?.mkdirs()
+      val expected = conn!!.contentLength
+      var written = 0L
       conn!!.inputStream.use { input ->
         FileOutputStream(destFile).use { output ->
           val buf = ByteArray(64 * 1024)
+          var zeroStreak = 0
           while (true) {
             val n = input.read(buf)
-            if (n <= 0) break
+            if (n < 0) break
+            if (n == 0) {
+              // read(byte[]) must not return 0 for len > 0, but never let a
+              // stream spin us forever pretending EOF is progress.
+              zeroStreak++
+              if (zeroStreak > 1000) return "stalled download from $urlStr"
+              continue
+            }
+            zeroStreak = 0
+            written += n
             output.write(buf, 0, n)
           }
         }
+      }
+      if (expected > 0 && written != expected.toLong()) {
+        destFile.delete()
+        return "truncated download from $urlStr: got $written of $expected bytes"
       }
       ""
     } catch (e: Throwable) {
