@@ -62,6 +62,7 @@ import {
   linuxReset,
   linuxBootstrap,
   bootstrapDefaultDistro,
+  hermesEnsure,
   type LinuxGuestStatus,
 } from '../../src/lib/mochiRuntime'
 import { distroIdFromName } from '../../src/lib/linuxDistro'
@@ -152,6 +153,10 @@ function useLinuxGuest() {
       if ((r as { fallback?: boolean }).fallback) {
         showAlert(tr('setup.env.fallback.ubuntu'), undefined, [{ text: tr('chrome.alert.ok') }])
       }
+      // Bootstrap no longer auto-starts the agent (it raced onboarding's
+      // package installs): kick the venv setup + gateway start now that the
+      // guest is ready, in the background — the boot banner tracks progress.
+      void hermesEnsure().catch(() => {})
     } catch (e) {
       showAlert(
         tr('linux.install.failed', { why: e instanceof Error ? e.message : String(e) }),

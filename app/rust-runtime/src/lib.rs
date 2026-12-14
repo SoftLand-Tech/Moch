@@ -179,12 +179,14 @@ pub extern "system" fn Java_com_hermes_pocket_hermes_MochNative_nativeLinuxBoots
 ) -> jstring {
     let d = jstr_to_string(&mut env, distro);
     let res = linux_env::bootstrap(&d);
-    if res.get("ok").and_then(|v| v.as_bool()) == Some(true)
-        && res.get("skipped").and_then(|v| v.as_bool()) != Some(true)
-    {
-        // Kick off Hermes guest setup + gateway in the background once Linux is ready.
-        hermes_sup::start_hermes_gateway_async();
-    }
+    // Deliberately NO agent start here: bootstrap's callers own that timing.
+    // Auto-starting the Hermes supervisor the moment the guest lands made its
+    // venv setup (apt + pip install) race onboarding step 1's own package
+    // installs on the dpkg lock and phone I/O — both crawled, and the
+    // "Starting your agent" banner sat over the whole step. The thinker step
+    // calls hermesEnsure() (venv + start) with its own progress UI; Settings
+    // fires hermesEnsure() after its install; later launches start via
+    // HermesRuntime. See onboarding/thinker.tsx + settings.tsx.
     to_jstring(&mut env, &res.to_string())
 }
 

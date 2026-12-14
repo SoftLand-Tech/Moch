@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { Stack, router } from 'expo-router'
+import { Stack, router, usePathname } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { View, Text, Pressable, StyleSheet, AppState, Modal } from 'react-native'
@@ -80,6 +80,7 @@ export default function RootLayout() {
   // hydrated, the next render ran one hook MORE than the last → fatal
   // React invariant, app dead at cold open for every paired user.
   const everOpen = useStore(everConnected)
+  const pathname = usePathname()
   const [linkMsg, setLinkMsg] = useState<string | null>(null)
   const pendingOpen = useStore(pendingOpenStoredId)
   const sharedIn = useStore(shareInInbox)
@@ -424,8 +425,11 @@ export default function RootLayout() {
           usable while the agent boots (terminal, browser, drafts, and the
           composer's offline queue), so boot only earns a slim banner. It is
           boot-only: once this run has connected, a mid-session drop degrades
-          to the chat screen's own banner (BUG-005) and never to an overlay. */}
-      {!online && bootStruggling && (bootPending || state !== 'idle') ? (
+          to the chat screen's own banner (BUG-005) and never to an overlay.
+          Hidden during onboarding: the agent cannot connect before the guest
+          exists, and each onboarding step surfaces its own progress/errors —
+          the banner only read as a stuck install over step 1. */}
+      {!pathname.startsWith('/onboarding') && !online && bootStruggling && (bootPending || state !== 'idle') ? (
         <Pressable
           // Below the app's top bar (insets.top + 4, ~46 tall) and the flat-mode
           // screens' floating pill groups (insets.top + 6 … +46): at +6 the pill
