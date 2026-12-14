@@ -185,6 +185,33 @@ fn sync_app_bundle(cfg: &RuntimeConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// Is `binary` (e.g. ``python3``) on the guest's PATH? Runs an existing guest,
+/// never a bootstrap: a missing tool is a fact to report, not a failure.
+fn guest_has(binary: &str) -> bool {
+    exec_in_guest(&format!("command -v {binary} >/dev/null 2>&1 && echo yes"), 60)
+        .get("stdout")
+        .and_then(|v| v.as_str())
+        .map(|v| v.contains("yes"))
+        .unwrap_or(false)
+}
+
+/// The venv's Python imports `module` — the ONLY trustworthy marker that an
+/// environment is complete. The requirements-file hash marked "we tried", so
+/// an install killed by the 20-minute ceiling still counted as done.
+fn venv_imports(venv_dir: &Path, module: &str) -> bool {
+    if !venv_dir.join("bin").join("python3").exists() {
+        return false;
+    }
+    exec_in_guest(
+        &format!("/opt/moch-hermes/venv/bin/python3 -c 'import {module}' >/dev/null 2>&1 && echo yes"),
+        120,
+    )
+    .get("stdout")
+    .and_then(|v| v.as_str())
+    .map(|v| v.contains("yes"))
+    .unwrap_or(false)
+}
+
 pub fn ensure_hermes_guest_installed() -> Result<(), String> {
     ensure_hermes_guest_installed_inner(None)
 }
@@ -218,20 +245,24 @@ fn ensure_hermes_guest_installed_inner(cancel: Option<&AtomicBool>) -> Result<()
         .join("opt")
         .join("moch-hermes")
         .join("venv");
-    let venv_marker = venv_dir.join(".moch-venv-ok");
-    let req_hash = sha256_file(
-        &cfg.linux_dir
-            .join("rootfs")
-            .join("opt")
-            .join("moch-hermes")
-            .join("app")
-            .join("requirements-guest.txt"),
-    )
-    .unwrap_or_default();
-
     let py_bin = venv_dir.join("bin").join("python3");
-    if py_bin.exists() && fs::read_to_string(&venv_marker).unwrap_or_default().trim() == req_hash {
+    // "Installed" = this venv's Python can import what Hermes needs. Not a
+    // hash of the requirements file: that recorded an ATTEMPT, so an install
+    // cut off by the time limit marked itself done and every later boot
+    // skipped the repair.
+    if py_bin.exists() && venv_imports(&venv_dir, "fastapi") {
         return Ok(());
+    }
+    // The venv builds from what the guest has: python3/pip/python3-venv.
+    // Installing them needs a reachable package mirror; when there is none,
+    // leave the guest exactly as it is and say so — the caller boots the
+    // gateway anyway. Refusing here used to brick the agent on an air-gapped
+    // or offline first launch.
+    if !(guest_has("python3") && guest_has("pip3")) {
+        return Err(
+            "The Linux guest has no python3/pip yet and they could not be installed (the package mirror may be unreachable). Reconnect and use Settings → Update / reinstall environment."
+                .to_string(),
+        );
     }
 
     // Install python3/venv/pip if needed, create venv, install requirements,
@@ -268,7 +299,7 @@ else
   VENV="python3 -m venv"
 fi
 if [ ! -x /opt/moch-hermes/venv/bin/python3 ]; then
-  $VENV /opt/moch-hermes/venv
+  $VENV /opt/moch-hermes/venv || exit 3
 fi
 /opt/moch-hermes/venv/bin/pip install --no-cache-dir --prefer-binary -r /opt/moch-hermes/app/requirements-guest.txt
 /opt/moch-hermes/venv/bin/python3 -m compileall -q /opt/moch-hermes/app/moch /opt/moch-hermes/app/hermes-src || true
@@ -297,8 +328,8 @@ fi
             .collect();
         return Err(tail);
     }
-    fs::write(&venv_marker, format!("{req_hash}\n"))
-        .map_err(|e| format!("write venv marker: {e}"))?;
+    // No marker is written: the next call's `venv_imports` check is the marker,
+    // and it reflects what actually landed on disk.
     crate::linux_env::invalidate_size_cache(&cfg.linux_dir);
     Ok(())
 }
@@ -315,6 +346,18 @@ fn spawn_hermes_proot(cfg: &RuntimeConfig, token: &str) -> Result<libc::pid_t, S
     );
     extras.insert("MOCH_IN_PROOT".to_string(), "1".to_string());
     extras.insert("MOCH_HOST_PID".to_string(), cfg.host_pid.to_string());
+    // The browser MCP server is started BEFORE this child exists, so Hermes
+    // boots with the browser already configured (no warm-up window, no live
+    // flip needed on a cold start). Empty when it could not start: Hermes
+    // then simply has no browser tools.
+    let mcp_url = match crate::browser_mcp::start_in(&cfg.hermes_home, cfg.host_pid)
+        .get("url")
+        .and_then(|v| v.as_str())
+    {
+        Some(url) => url.to_string(),
+        None => String::new(),
+    };
+    extras.insert("MOCH_BROWSER_MCP_URL".to_string(), mcp_url);
     extras.insert(
         "MOCH_CONTROL_URL".to_string(),
         format!("http://127.0.0.1:{}", cfg.control_port),
@@ -468,6 +511,11 @@ fn supervised_loop() {
         boot_timing_log(&cfg, t0, "supervised_loop start", true);
     }
 
+    // The environment is a REPAIR step, never a gate. An incomplete venv means
+    // some capability (today: the browser's MCP client) is missing — not that
+    // the user's agent may not start. The reason is kept on the state for the
+    // settings surface; boot continues with whatever is installed. The
+    // supervised variant keeps the setup cancellable by a tree-replacing stop.
     if let Err(e) = ensure_hermes_guest_installed_supervised() {
         // A tree-replacing stop cancels the setup on purpose: exit cleanly,
         // without an error or a "gave up" state.
@@ -478,14 +526,9 @@ fn supervised_loop() {
             return;
         }
         if let Ok(mut g) = gateway_lock().lock() {
-            g.starting = false;
-            g.error = Some(e);
-            g.boot_gave_up = true;
+            g.warning = Some(format!("environment incomplete: {e}"));
         }
-        if let Ok(mut b) = boot_thread_lock().lock() {
-            *b = false;
-        }
-        return;
+        eprintln!("[moch-runtime] environment install incomplete: {e}; booting the gateway anyway");
     }
 
     if timing {
@@ -787,6 +830,7 @@ pub fn gateway_info_json() -> String {
         "mochPort": moch_port,
         "mochReady": moch_ready,
         "mochError": moch_error,
+        "warning": guard.warning,
     })
     .to_string()
 }
@@ -807,12 +851,24 @@ pub fn notify_browser_gate(active: bool, port: u16, token: &str) {
     };
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let body = json!({
+    let mut body = json!({
         "active": active,
         "port": port,
         "token": token,
-    })
-    .to_string();
+    });
+    // The live half of the browser hand-off: the relay is up, so make sure the
+    // MCP server is too and tell the gateway where it is. It applies the URL
+    // idempotently (config + live-session refresh), so the per-second retry
+    // loop in BrowserRelayModule costs nothing once the first call landed.
+    if active {
+        if let Some(url) = crate::browser_mcp::start_in(&cfg.hermes_home, cfg.host_pid)
+            .get("url")
+            .and_then(|v| v.as_str())
+        {
+            body["mcp_url"] = json!(url);
+        }
+    }
+    let body = body.to_string();
     let req = format!(
         "POST /moch/browser-gate HTTP/1.1\r\nHost: 127.0.0.1:{HERMES_PORT}\r\nX-Hermes-Session-Token: {gw_token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()

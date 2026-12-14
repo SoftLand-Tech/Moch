@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""BUG-132 regression — the tool-definitions memo must key on the browser gate.
+"""The vendored tool-definitions memo keys on the legacy browser env gate.
 
-The embedded agent boots the relay itself mid-process (AgentBrowserHost →
-BrowserRelayModule → moch.browser_gate.activate, which sets MOCH_BROWSER_RELAY
-and BROWSER_CDP_URL). The assembled tool catalog DIFFERS between the two
-states — browser_* enter/leave via check_fn — so the memo key must carry the
-gate env. Before this fix, a catalog computed pre-arm was replayed post-arm
-for the life of the process (the memo has no TTL; activate's double-clear
-loses any compute-in-flight race), which is the "new chats have no browser
-tools" report.
+Moch no longer sets that gate: Hermes gets the browser from the host's
+``moch-browser`` MCP server (``moch.browser_gate``), and the Python
+``browser_*`` tools are deregistered. The vendored memo behaviour this file
+pins is still in the tree, so the regression stays covered — a catalog computed
+in one gate state must never be replayed in the other.
 
 Run:  PYTHONPATH=app/python-runtime:app/hermes-src python3 tests/test_browser_cache_key.py
 """

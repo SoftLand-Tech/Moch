@@ -1,8 +1,8 @@
 /**
  * Regression tests for OpenCode auto-install (`ensureOpencodeInstalled`,
- * `ocEnsureServer`, `ocModelsOneShot`, and `runOneShotTurn`) — plus pins for
- * the Alpine/glibc download variant per guest distro and the apk package
- * catalogue mapping for the default selection.
+ * `ocEnsureServer`) — plus pins for the Alpine/glibc download variant per
+ * guest distro and the apk package catalogue mapping for the default
+ * selection.
  *
  * Run: cd app && npx tsx scripts/test-opencode-auto-install.ts
  */
@@ -211,26 +211,6 @@ Module._load = function patchedLoad(request: string, parent: unknown, isMain: bo
               state.opencodeInstalled = true
               return { ok: true, stdout: '2.3.0\n', stderr: '', error: '' }
             }
-            if (cmd.includes('opencode models')) {
-              if (!state.opencodeInstalled) {
-                return { ok: false, stdout: '', stderr: 'opencode: command not found', error: '' }
-              }
-              return { ok: true, stdout: 'opencode/big-pickle\n', stderr: '', error: '' }
-            }
-            if (cmd.includes('opencode run')) {
-              if (!state.opencodeInstalled) {
-                return { ok: false, stdout: '', stderr: 'opencode: command not found', error: '' }
-              }
-              return {
-                ok: true,
-                stdout: JSON.stringify({
-                  sessionID: 'ses_oneshot_1',
-                  part: { type: 'text', text: 'Hello from auto-installed opencode!' },
-                }),
-                stderr: '',
-                error: '',
-              }
-            }
             return { ok: true, stdout: '', stderr: '', error: '' }
           },
           linuxTermProbe: async () => {
@@ -367,7 +347,6 @@ async function startMockGateway(
 async function main() {
   const thinker = await import('../src/lib/thinker')
   const ocClient = await import('../src/lib/opencodeClient')
-  const ocChat = await import('../src/lib/opencodeChat')
   const gateway = await import('../src/lib/gateway')
   const packages = await import('../src/lib/linuxPackages')
   const distros = await import('../src/lib/linuxDistro')
@@ -689,32 +668,6 @@ async function main() {
         state.termProbeCalls === 1 &&
         gw.rpcCalls.some((c) => c.method === 'moch.opencode.ensure'),
       `res=${JSON.stringify(res)} downloads=${state.downloadCalls} termProbe=${state.termProbeCalls}`,
-    )
-  }
-
-  // ── 7. runOneShotTurn() auto-installs OpenCode before `opencode run` ─────
-  resetState({ bootstrapped: true, rootfsExists: true, tmpExists: true, opencodeInstalled: false })
-  {
-    const res = await ocChat.runOneShotTurn({ mapKey: 'chat_1', text: 'hello' })
-    check(
-      'runOneShotTurn() auto-installs OpenCode before running opencode run',
-      !res.failed &&
-        res.text === 'Hello from auto-installed opencode!' &&
-        state.downloadCalls === 1 &&
-        state.opencodeInstalled &&
-        state.execCalls.some((c) => c.includes('opencode run')),
-      `res=${JSON.stringify(res)} downloads=${state.downloadCalls}`,
-    )
-  }
-
-  // ── 8. ocModelsOneShot() auto-installs OpenCode before `opencode models` ─
-  resetState({ bootstrapped: true, rootfsExists: true, tmpExists: true, opencodeInstalled: false })
-  {
-    const models = await ocClient.ocModelsOneShot()
-    check(
-      'ocModelsOneShot() auto-installs OpenCode before listing models',
-      models.length === 1 && models[0].id === 'big-pickle' && state.downloadCalls === 1 && state.opencodeInstalled,
-      `models=${JSON.stringify(models)} downloads=${state.downloadCalls}`,
     )
   }
 

@@ -16,7 +16,7 @@ import { fetch as expoFetch } from 'expo/fetch'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { opencodePassword, opencodeBasicAuth, b64ascii, OC_PORT } from './opencodeSecret'
 import { hasNativeOpencodeEnsure, linuxTermProbe, linuxTermStart, linuxTermWrite, opencodeEnsureNative } from './mochiRuntime'
-import { ensureOpencodeInstalled, guestRun, stopOpencodeServer } from './thinker'
+import { ensureOpencodeInstalled, stopOpencodeServer } from './thinker'
 import { rpc } from './gateway'
 import { log } from './log'
 import { ocHistoryPageQuery, nextOcHistoryCursor } from './ocHistory'
@@ -348,33 +348,6 @@ export const ocFormCancel = (sessionId: string, formId: string, message?: string
 
 export const ocModels = () => ocFetch<OcModel[]>('/api/model', { timeoutMs: 30_000 })
 
-/**
- * Model inventory without a server: `opencode models` prints
- * `providerID/modelID` per line. Used in one-shot mode (and only there).
- */
-export async function ocModelsOneShot(): Promise<OcModel[]> {
-  const inst = await ensureOpencodeInstalled()
-  if (!inst.ok) {
-    throw new OcError(0, inst.stderr || 'OpenCode is not installed.')
-  }
-  const r = await guestRun('opencode models 2>/dev/null', 60_000)
-  if (!r.ok) throw new OcError(0, (r.stderr || 'Could not list OpenCode models.').trim().slice(-200))
-  const out: OcModel[] = []
-  for (const line of r.stdout.split('\n')) {
-    const t = line.trim()
-    if (!t || t.startsWith(' ') || !t.includes('/')) continue
-    const slash = t.indexOf('/')
-    const providerID = t.slice(0, slash)
-    const modelID = t.slice(slash + 1).split(/\s/)[0]
-    if (providerID && modelID)
-      // Ref id of a `provider/model` line is the bare model id. One-shot
-      // never POSTs it (picks ride `-m provider/model`), but the field is
-      // required on OcModel so the row shapes stay interchangeable.
-      out.push({ id: modelID, providerID, modelID, name: modelID })
-  }
-  return out
-}
-
 export const ocDefaultModel = () => ocFetch<OcModel | null>('/api/model/default', { timeoutMs: 15_000 })
 
 export const ocSetModel = (sessionId: string, providerID: string, modelId: string) =>
@@ -557,18 +530,22 @@ async function typeOpencodeLaunchHidden(password: string): Promise<boolean> {
   }
 }
 
+/** The native ensure's browser-MCP report (HermesBridgeModule.kt): the host
+ * runtime's moch-browser server port and whether opencode.json was seeded. */
+type BrowserMcpStatus = { ok?: boolean; port?: number; error?: string }
+
 async function ensureServerOnce(): Promise<{ ok: boolean; error?: string }> {
-  /** BUG-148: the python ensure path now also starts the host-side browser
-   * MCP adapter and seeds the guest's opencode.json (mcp → moch-browser).
-   * The port comes back here only for the LOG — the guest already has the
-   * config; TS never handles the relay token. */
-  const logBrowserMcp = (r?: { browser_mcp?: { ok?: boolean; port?: number; error?: string } } | null) => {
+  /** The ensure path also starts the host runtime's moch-browser MCP server
+   * and seeds the guest's opencode.json (mcp → moch-browser). Only the port
+   * comes back here, for the LOG — the guest already has the config, and TS
+   * never sees the server's token. */
+  const logBrowserMcp = (r?: { browser_mcp?: BrowserMcpStatus } | null) => {
     const m = r?.browser_mcp
     if (m?.port) {
       log('info', 'opencode',
         m.ok === false
-          ? `browser MCP adapter unavailable (${m.error ?? 'unknown reason'})`
-          : `browser MCP adapter on 127.0.0.1:${m.port}`)
+          ? `browser MCP server on 127.0.0.1:${m.port}, but seeding opencode.json failed (${m.error ?? 'unknown reason'})`
+          : `browser MCP server on 127.0.0.1:${m.port}`)
     }
   }
   try {
@@ -603,7 +580,7 @@ async function ensureServerOnce(): Promise<{ ok: boolean; error?: string }> {
     const pythonLaunches = probe !== 'ok' && !hasPty
     const r = hasNativeOpencodeEnsure()
       ? await opencodeEnsureNative(password, pythonLaunches)
-      : await rpc<{ ok?: boolean; error?: string; browser_mcp?: { ok?: boolean; port?: number; error?: string } }>(
+      : await rpc<{ ok?: boolean; error?: string; browser_mcp?: BrowserMcpStatus }>(
           'moch.opencode.ensure', { password, launch: pythonLaunches }, 90_000)
     logBrowserMcp(r)
     if (!r?.ok && launchTyped) log('warn', 'opencode', 'typed launch did not come up in time — retry later')

@@ -142,53 +142,11 @@ def _prepare_home(home: Path) -> None:
     scratch.mkdir(parents=True, exist_ok=True)
     os.environ["TMPDIR"] = str(scratch)
     os.environ.setdefault("HERMES_SCRATCH_DIR", str(scratch))
-    # Moch Browser: the Kotlin CdpRelay publishes its endpoint to
-    # <home>/browser/relay.json. When present, point the stock browser tools
-    # at it — no config edit, no schema change; the supervisor's
-    # Moch-Browser-Level probe picks per-page (WebView) mode automatically.
-    # Absent file ⇒ feature off, everything else unchanged (rollback = the
-    # Browser screen simply never starts the relay).
-    #
-    # BUG-105: the file OUTLIVES the process — stop() never deletes it (the
-    # token is deliberately stable per install) — so its presence only proves
-    # the relay ran at SOME point. Arm solely when its `pid` is THIS process:
-    # the relay is in-process (CdpRelay + this Python share the app pid), so
-    # a stale pid means the relay is DOWN right now. Arming on a stale file
-    # advertised the browser tools against a dead endpoint after every app
-    # restart, and every call died as "No browser page…" (the "the browser
-    # is dead" report). The live flip stays BrowserRelayModule →
-    # moch.browser_gate.activate on relay start: opening the Browser screen
-    # arms the tools mid-session with no restart, in either open order. A
-    # preset BROWSER_CDP_URL (manual PC runs) is left untouched here either
-    # way — this branch only ever arms FROM the file.
-    _arm_browser_gate_from_relay_file(home)
+    # Moch Browser: nothing to arm here any more. The browser is the host's
+    # `moch-browser` MCP server; the host starts it before this process is
+    # spawned and passes its URL in MOCH_BROWSER_MCP_URL, which the gateway
+    # applies right before it starts serving (moch.browser_gate.arm_from_env).
     tempfile.tempdir = None
-
-
-def _arm_browser_gate_from_relay_file(home) -> None:
-    """BUG-105/BUG-132: arm the browser gate from a live-process relay.json.
-
-    Idempotent and safe to call repeatedly — including LATE in boot (the
-    gateway re-invokes this right before start_server), which closes the
-    cold-start race where CdpRelay.start lands after this file was first
-    read: a relay started mid-boot then writes the CURRENT pid, and this
-    re-check picks it up instead of leaving the gateway serving an
-    un-armed catalog.
-    """
-    try:
-        relay_state = home / "browser" / "relay.json"
-        if relay_state.exists():
-            import json as _json
-
-            relay = _json.loads(relay_state.read_text(encoding="utf-8"))
-            _port, _token = int(relay.get("port") or 0), str(relay.get("token") or "")
-            _pid = int(relay.get("pid") or 0)
-            expected_pid = int(os.environ.get("MOCH_HOST_PID") or os.getpid())
-            if _port > 0 and _token and _pid == expected_pid:
-                os.environ["BROWSER_CDP_URL"] = f"http://127.0.0.1:{_port}/{_token}"
-                os.environ.setdefault("MOCH_BROWSER_RELAY", "1")
-    except Exception:  # noqa: BLE001 — never let the browser feature break boot
-        pass
 
 
 def _import_agent_tree(report: dict) -> None:

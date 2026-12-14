@@ -35,6 +35,7 @@ import {
   ValueChip,
 } from '../../src/components/ui'
 import { C, useStyles, setTheme, THEME_OPTIONS, themeId } from '../../src/lib/theme'
+import { runtimeLogTail } from '../../src/lib/mochiRuntime'
 import { LOCALE_OPTIONS, localeAtom, setLocale, useDir, useT, tr } from '../../src/lib/strings'
 import {
   connConfig,
@@ -66,11 +67,9 @@ import {
 import { distroIdFromName } from '../../src/lib/linuxDistro'
 import {
   thinkerAtom,
-  ocOneShotAtom,
   ensureOpencodeInstalled,
   startOpencodeServer,
   setThinker,
-  setOpencodeOneShot,
   stopOpencodeServer,
 } from '../../src/lib/thinker'
 import { parseAbout, readAbout, saveAbout, type AboutFields } from '../../src/lib/aboutMe'
@@ -194,7 +193,7 @@ function useLinuxGuest() {
 
 /** Embedded gateway / Mochi runtime status + battery-exemption request. */
 function useRuntimeInfo() {
-  const [gw, setGw] = React.useState<{ ready: boolean; port: number | null; hermesVersion?: string | null } | null>(null)
+  const [gw, setGw] = React.useState<{ ready: boolean; port: number | null; hermesVersion?: string | null; warning?: string | null } | null>(null)
   const [battery, setBattery] = React.useState<'idle' | 'already' | 'requested'>('idle')
   React.useEffect(() => {
     let alive = true
@@ -252,16 +251,13 @@ function SettingsInner() {
   // OpenCode mode hides the Hermes-only rows (Skills, Connectors, Fleet,
   // Crew) exactly as the shell hides their screens — SPEC-NEXT rule 8.
   const ocMode = thinker === 'opencode'
-  const ocOneShot = useStore(ocOneShotAtom)
   const activeTheme = useStore(themeId)
   const [aboutBusy, setAboutBusy] = React.useState(false)
   const [langOpen, setLangOpen] = React.useState(false)
   const [thinkerOpen, setThinkerOpen] = React.useState(false)
   const [thinkerBusy, setThinkerBusy] = React.useState(false)
-  const [retryingServer, setRetryingServer] = React.useState(false)
   const [thinkerStageMsg, setThinkerStageMsg] = React.useState<string | null>(null)
   const [thinkerErr, setThinkerErr] = React.useState<string | null>(null)
-  const [thinkerOneShotOffer, setThinkerOneShotOffer] = React.useState(false)
   const [aboutOpen, setAboutOpen] = React.useState(false)
   const [aboutForm, setAboutForm] = React.useState<AboutFields>({ name: '', work: '', extra: '' })
   const [aboutError, setAboutError] = React.useState<string | null>(null)
@@ -298,8 +294,8 @@ function SettingsInner() {
   // ── Thinker / models rows ───────────────────────────────────────────────
   const thinkerValue =
     thinker === 'moch' ? t('settings.thinker.moch')
-    : ocOneShot ? t('settings.thinker.oneshot')
     : t('settings.thinker.server')
+
 
   // ── Language picker ─────────────────────────────────────────────────────
   const currentNative = LOCALE_OPTIONS.find((l) => l.id === locale)?.native ?? locale
@@ -372,11 +368,10 @@ function SettingsInner() {
   }
 
   const openThinkerSheet = () => {
-    if (retryingServer || linux.busy) return
+    if (linux.busy) return
     if (!thinkerBusy) {
       setThinkerErr(null)
       setThinkerStageMsg(null)
-      setThinkerOneShotOffer(false)
     }
     setThinkerOpen(true)
   }
@@ -385,49 +380,16 @@ function SettingsInner() {
     if (!thinkerBusy) setThinkerOpen(false)
   }
 
-  const retryServerMode = () => {
-    if (retryingServer || thinkerBusy || linux.busy) return
-    setRetryingServer(true)
-    void (async () => {
-      try {
-        const inst = await ensureOpencodeInstalled({ autoInstallGuest: true })
-        void linux.refresh()
-        if (!inst.ok) {
-          showAlert(
-            t('settings.thinker.retryServer'),
-            inst.stderr || t('settings.thinker.installFailed'),
-            [{ text: t('chrome.alert.ok') }],
-          )
-          return
-        }
-        await setOpencodeOneShot(false)
-        showAlert(t('settings.thinker.serverMode.title'), t('settings.thinker.serverMode.body'), [
-          { text: t('chrome.alert.ok') },
-        ])
-      } catch (e) {
-        showAlert(
-          t('settings.thinker.retryServer'),
-          e instanceof Error ? e.message : String(e),
-          [{ text: t('chrome.alert.ok') }],
-        )
-      } finally {
-        setRetryingServer(false)
-      }
-    })()
-  }
-
   /**
    * Thinker switch: picker sheet instead of the old two-button alert. Picking
    * OpenCode ensures the Linux guest and OpenCode binary are installed and
-   * starts the server before switching, offering one-shot fallback if the
-   * server fails on-device.
+   * starts the server before switching.
    */
   const chooseThinker = (id: 'moch' | 'opencode') => {
-    if (id === thinker || thinkerBusy || retryingServer || linux.busy) return
+    if (id === thinker || thinkerBusy || linux.busy) return
     if (id === 'opencode') {
       setThinkerBusy(true)
       setThinkerErr(null)
-      setThinkerOneShotOffer(false)
       setThinkerStageMsg(t('settings.thinker.checking'))
       void (async () => {
         try {
@@ -454,10 +416,8 @@ function SettingsInner() {
           const up = await startOpencodeServer()
           if (!up.ok) {
             setThinkerErr(t('settings.thinker.serverFailed'))
-            setThinkerOneShotOffer(true)
             return
           }
-          await setOpencodeOneShot(false)
           await setThinker('opencode')
           setThinkerOpen(false)
           showAlert(t('settings.thinker.selected.title'), t('settings.thinker.selected.body'), [
@@ -474,12 +434,10 @@ function SettingsInner() {
     }
     setThinkerBusy(true)
     setThinkerErr(null)
-    setThinkerOneShotOffer(false)
     setThinkerStageMsg(t('settings.thinker.stopping'))
     void (async () => {
       try {
         await stopOpencodeServer().catch(() => {})
-        await setOpencodeOneShot(false)
         await setThinker('moch')
         setThinkerOpen(false)
       } catch (e) {
@@ -489,20 +447,6 @@ function SettingsInner() {
         setThinkerStageMsg(null)
       }
     })()
-  }
-
-  const continueThinkerOneShot = async () => {
-    if (thinkerBusy) return
-    setThinkerBusy(true)
-    try {
-      await setOpencodeOneShot(true)
-      await setThinker('opencode')
-      setThinkerOneShotOffer(false)
-      setThinkerErr(null)
-      setThinkerOpen(false)
-    } finally {
-      setThinkerBusy(false)
-    }
   }
 
   /** Open the editable About-me sheet, prefilled from the stored profile. */
@@ -657,16 +601,6 @@ function SettingsInner() {
             onPress={openThinkerSheet}
             accessibilityLabel={t('settings.thinker.switch')}
           />
-          {thinker === 'opencode' && ocOneShot ? (
-            <Row
-              style={s.rowTall}
-              lead={<IconTile name="refresh-cw" size="md" />}
-              title={t('settings.thinker.retryServer')}
-              end={retryingServer ? <Spinner size="small" color={C.accent} /> : undefined}
-              chevron={!retryingServer}
-              onPress={retryingServer || thinkerBusy || linux.busy ? undefined : retryServerMode}
-            />
-          ) : null}
           <Row
             style={s.rowTall}
             lead={<IconTile name="sparkles" size="md" />}
@@ -709,7 +643,7 @@ function SettingsInner() {
             title={linux.installed ? t('settings.linux.reinstall') : t('settings.linux.install')}
             end={linux.busy ? <Spinner size="small" color={C.accent} /> : undefined}
             onPress={
-              linux.busy || thinkerBusy || retryingServer
+              linux.busy || thinkerBusy
                 ? undefined
                 : () => {
                     // Any tree on disk gets a confirmation — but which one comes
@@ -727,7 +661,7 @@ function SettingsInner() {
               style={s.rowTall}
               lead={<IconTile name="trash-2" size="md" />}
               title={t('settings.linux.reset')}
-              onPress={linux.busy || thinkerBusy || retryingServer ? undefined : confirmLinuxReset}
+              onPress={linux.busy || thinkerBusy ? undefined : confirmLinuxReset}
             />
           ) : null}
           <Row
@@ -747,6 +681,33 @@ function SettingsInner() {
             lead={<IconTile name="power" size="md" />}
             title={t('settings.runtime.stop')}
             onPress={() => { void stopEmbeddedRuntime().then(() => { /* process exits shortly */ }).catch(() => {}) }}
+          />
+          {runtime.gw?.warning ? (
+            <Row
+              style={s.rowTall}
+              lead={<IconTile name="triangle-alert" size="md" />}
+              title={t('settings.runtime.warning')}
+              subtitle={runtime.gw.warning}
+              onPress={() => {
+                if (runtime.gw?.warning) showAlert(t('settings.runtime.warning'), runtime.gw.warning)
+              }}
+            />
+          ) : null}
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="file-text" size="md" />}
+            title={t('settings.runtime.log')}
+            subtitle={t('settings.runtime.log.sub')}
+            onPress={() => {
+              void (async () => {
+                const tail = await runtimeLogTail(30_000)
+                const text = tail.trim()
+                  ? tail
+                  : '(empty — the gateway log does not exist yet)'
+                await Clipboard.setStringAsync(text)
+                showAlert(t('settings.runtime.log'), text.slice(-3000), [{ text: 'OK' }])
+              })()
+            }}
           />
         </ListGroup>
 
@@ -835,6 +796,7 @@ function SettingsInner() {
             onPress={runtime.battery === 'already' ? undefined : runtime.requestExemption}
           />
         </ListGroup>
+
 
         {/* ── About ─────────────────────────────────────────────────────── */}
         <SectionLabel icon="info">{t('settings.section.about')}</SectionLabel>
@@ -1026,14 +988,6 @@ function SettingsInner() {
                 {thinkerErr}
               </Txt>
             ) : null}
-            {thinkerOneShotOffer && !thinkerBusy ? (
-              <PrimaryBtn
-                onPress={() => void continueThinkerOneShot()}
-                accessibilityLabel={t('settings.thinker.oneshot.a11y')}
-                label={t('settings.thinker.oneshot.cta')}
-                style={s.thinkerOneShotBtn}
-              />
-            ) : null}
           </SheetCard>
         </View>
       </Modal>
@@ -1168,7 +1122,6 @@ const makeS = () => StyleSheet.create({
   thinkerStatusRow: { alignItems: 'center', gap: 8, marginTop: 12 },
   thinkerStatusText: { flex: 1, lineHeight: 16 },
   thinkerError: { marginTop: 10, lineHeight: 16 },
-  thinkerOneShotBtn: { marginTop: 12 },
   // About-me sheet
   aboutForm: { marginTop: 4 },
   aboutLabel: { marginTop: 10, marginBottom: 4 },

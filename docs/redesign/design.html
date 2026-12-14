@@ -1654,8 +1654,8 @@
           { key: 'moch', label: 'Moch (hermes)' },
           { key: 'opencode', label: 'OpenCode + Diag' }
         ],
-        desc: 'Choose between native Moch (hermes) and OpenCode (which requires the Linux guest from Step 1), complete with server-start health check, expandable diagnostics log, and one-shot probe.',
-        ctas: ['Thinker cards', 'Expand diagnostics', 'Run probe', 'Continue']
+        desc: 'Choose between native Moch (hermes) and OpenCode (which requires the Linux guest from Step 1), complete with server-start health check and expandable diagnostics log.',
+        ctas: ['Thinker cards', 'Expand diagnostics', 'Continue']
       },
       {
         id: 18,
@@ -3133,8 +3133,7 @@
                 </div>
                 ${APP.thinkerDiagOpen ? `
                   <div class="mono" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--borderSoft);font-size:10.5px;color:var(--textDim);">
-                    loopback: 127.0.0.1:4310 OK<br/>
-                    one-shot probe: 142ms
+                    loopback: 127.0.0.1:4310 OK
                   </div>
                 ` : ''}
               </div>

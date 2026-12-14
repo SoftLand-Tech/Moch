@@ -187,10 +187,6 @@ export const setup: Catalog = {
     'setup.thinker.diag.copyHint':
       'Long-press the text to copy it and send it back — it says exactly which step failed.',
     'setup.thinker.diag.failed': 'Diagnostics failed: {why}',
-    'setup.thinker.probe': 'Test one-shot mode',
-    'setup.thinker.probe.busy': 'Asking the model (up to 2 min)…',
-    'setup.thinker.probe.a11y': 'Test one-shot mode',
-    'setup.thinker.probe.failed': 'Probe failed: {why}',
     'setup.thinker.progress.downloading': 'Downloading OpenCode…',
     'setup.thinker.progress.downloadingPct': 'Downloading OpenCode… {pct}%',
     'setup.thinker.progress.installedVersion': 'OpenCode {version}',
@@ -199,9 +195,7 @@ export const setup: Catalog = {
     'setup.thinker.err.guestFirst': 'OpenCode runs inside the Linux guest — install it first.',
     'setup.thinker.err.installFailed': 'OpenCode install failed.',
     'setup.thinker.err.serverFailed':
-      'The OpenCode server could not start on this phone. You can still use OpenCode in one-shot mode — same models, answers arrive whole instead of streaming.',
-    'setup.thinker.oneshot.cta': 'Continue in one-shot mode →',
-    'setup.thinker.oneshot.a11y': 'Continue in one-shot mode',
+      'The OpenCode server could not start on this phone. Retry, or check the Linux guest and OpenCode setup.',
     'setup.thinker.installLinux': 'Install Linux first →',
     'setup.thinker.continue': 'Continue',
 
@@ -447,10 +441,6 @@ export const setup: Catalog = {
     'setup.thinker.diag.copyHint':
       'اضغط مطولًا على النص لنسخه وإرساله إلينا — يوضّح أي خطوة فشلت بالضبط.',
     'setup.thinker.diag.failed': 'فشل التشخيص: {why}',
-    'setup.thinker.probe': 'اختبار الوضع لمرة واحدة',
-    'setup.thinker.probe.busy': 'جارٍ سؤال النموذج (حتى دقيقتين)…',
-    'setup.thinker.probe.a11y': 'اختبار الوضع لمرة واحدة',
-    'setup.thinker.probe.failed': 'فشل الاختبار: {why}',
     'setup.thinker.progress.downloading': 'جارٍ تنزيل OpenCode…',
     'setup.thinker.progress.downloadingPct': 'جارٍ تنزيل OpenCode… {pct}%',
     'setup.thinker.progress.installedVersion': 'OpenCode {version}',
@@ -459,9 +449,7 @@ export const setup: Catalog = {
     'setup.thinker.err.guestFirst': 'يعمل OpenCode داخل بيئة Linux — ثبّتها أولًا.',
     'setup.thinker.err.installFailed': 'فشل تثبيت OpenCode.',
     'setup.thinker.err.serverFailed':
-      'تعذّر تشغيل خادم OpenCode على هذا الهاتف. يمكنك مع ذلك استخدام OpenCode في الوضع لمرة واحدة — النماذج نفسها، لكن الإجابات تصل كاملة بدل أن تُبثّ.',
-    'setup.thinker.oneshot.cta': 'المتابعة في الوضع لمرة واحدة ←',
-    'setup.thinker.oneshot.a11y': 'المتابعة في الوضع لمرة واحدة',
+      'تعذّر تشغيل خادم OpenCode على هذا الهاتف. أعد المحاولة، أو تحقّق من إعداد ضيف لينكس وOpenCode.',
     'setup.thinker.installLinux': 'ثبّت Linux أولًا ←',
     'setup.thinker.continue': 'متابعة',
 
@@ -701,10 +689,6 @@ export const setup: Catalog = {
     'setup.thinker.diag.collecting': '正在收集…',
     'setup.thinker.diag.copyHint': '长按文本即可复制并发回——它会准确说明哪一步失败。',
     'setup.thinker.diag.failed': '诊断失败：{why}',
-    'setup.thinker.probe': '测试单次模式',
-    'setup.thinker.probe.busy': '正在询问模型（最多 2 分钟）…',
-    'setup.thinker.probe.a11y': '测试单次模式',
-    'setup.thinker.probe.failed': '测试失败：{why}',
     'setup.thinker.progress.downloading': '正在下载 OpenCode…',
     'setup.thinker.progress.downloadingPct': '正在下载 OpenCode… {pct}%',
     'setup.thinker.progress.installedVersion': 'OpenCode {version}',
@@ -713,9 +697,7 @@ export const setup: Catalog = {
     'setup.thinker.err.guestFirst': 'OpenCode 运行在 Linux 环境中——请先安装它。',
     'setup.thinker.err.installFailed': 'OpenCode 安装失败。',
     'setup.thinker.err.serverFailed':
-      'OpenCode 服务器无法在这台手机上启动。你仍可以使用单次模式的 OpenCode——模型相同，只是答案会整段返回而非流式。',
-    'setup.thinker.oneshot.cta': '以单次模式继续 →',
-    'setup.thinker.oneshot.a11y': '以单次模式继续',
+      'OpenCode 服务器无法在这台手机上启动。请重试，或检查 Linux 环境和 OpenCode 的设置。',
     'setup.thinker.installLinux': '先安装 Linux →',
     'setup.thinker.continue': '继续',
 
@@ -962,10 +944,6 @@ export const setup: Catalog = {
     'setup.thinker.diag.copyHint':
       "Appuyez longuement sur le texte pour le copier et nous l'envoyer — il indique exactement quelle étape a échoué.",
     'setup.thinker.diag.failed': 'Échec des diagnostics : {why}',
-    'setup.thinker.probe': 'Tester le mode unique',
-    'setup.thinker.probe.busy': 'Interrogation du modèle (jusqu’à 2 min)…',
-    'setup.thinker.probe.a11y': 'Tester le mode unique',
-    'setup.thinker.probe.failed': "Échec du test : {why}",
     'setup.thinker.progress.downloading': 'Téléchargement d’OpenCode…',
     'setup.thinker.progress.downloadingPct': 'Téléchargement d’OpenCode… {pct}%',
     'setup.thinker.progress.installedVersion': 'OpenCode {version}',
@@ -975,9 +953,7 @@ export const setup: Catalog = {
       "OpenCode s'exécute dans l'invité Linux — installez-le d'abord.",
     'setup.thinker.err.installFailed': "Échec de l'installation d'OpenCode.",
     'setup.thinker.err.serverFailed':
-      "Le serveur OpenCode n'a pas pu démarrer sur ce téléphone. Vous pouvez tout de même utiliser OpenCode en mode unique — mêmes modèles, réponses complètes au lieu d'un flux.",
-    'setup.thinker.oneshot.cta': 'Continuer en mode unique →',
-    'setup.thinker.oneshot.a11y': 'Continuer en mode unique',
+      "Le serveur OpenCode n'a pas pu démarrer sur ce téléphone. Réessayez ou vérifiez l'installation de l'invité Linux et d'OpenCode.",
     'setup.thinker.installLinux': "Installer Linux d'abord →",
     'setup.thinker.continue': 'Continuer',
 

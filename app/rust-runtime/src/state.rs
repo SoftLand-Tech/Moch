@@ -30,6 +30,9 @@ pub struct GatewayState {
     pub port: Option<u16>,
     pub token: Option<String>,
     pub error: Option<String>,
+    /// A non-fatal environment repair problem (e.g. the browser's MCP client
+    /// could not be installed). Reported to the UI without stopping the agent.
+    pub warning: Option<String>,
     #[serde(skip_serializing)]
     pub boot_gave_up: bool,
     #[serde(skip_serializing)]

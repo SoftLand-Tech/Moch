@@ -694,7 +694,15 @@ async function dial(c: ConnConfig, opts?: { isRetry?: boolean; plaintextConfirme
       } else {
         const latest = await getEmbeddedGateway().catch(() => null)
         if (latest !== null && !latest.ready) {
-          throw new Error('The on-phone agent is still starting — try again in a moment.')
+          // A recorded boot failure names its cause; without one the runtime is
+          // genuinely still starting. Say which, and keep it on gatewayError so
+          // the chat banner shows it rather than a permanent "Starting…".
+          const cause = latest.error ? String(latest.error).slice(0, 400) : ''
+          const msg = cause
+            ? `The on-phone agent failed to start: ${cause}`
+            : 'The on-phone agent is still starting — try again in a moment.'
+          gatewayError.set(`127.0.0.1 — ${msg}`)
+          throw new Error(msg)
         }
       }
     } finally {

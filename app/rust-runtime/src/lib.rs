@@ -1,4 +1,5 @@
 mod browser_mcp;
+mod mcp_server;
 mod control_server;
 mod hermes_sup;
 mod linux_env;

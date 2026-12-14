@@ -94,6 +94,34 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
     }
   }
 
+  /**
+   * The embedded gateway's own log tail (the runtime redirects the proot
+   * child's stdout/stderr there). A support surface needs it exactly when the
+   * guest will not start — so it reads the file directly, never through it.
+   */
+  @ReactMethod
+  fun runtimeLogTail(maxChars: Int, promise: Promise) {
+    Thread {
+      try {
+        ensureReady()
+        // Same home the runtime uses (lib.rs: filesDir/.hermes; $HERMES_HOME wins).
+        val homeEnv = System.getenv("HERMES_HOME")
+        val home = if (!homeEnv.isNullOrBlank()) java.io.File(homeEnv)
+                   else java.io.File(reactApplicationContext.filesDir, ".hermes")
+        val path = java.io.File(home, "logs/hermes-guest.log")
+        if (!path.exists()) {
+          promise.resolve("")
+          return@Thread
+        }
+        val text = path.readText()
+        val limit = maxChars.coerceIn(200, 200_000)
+        promise.resolve(if (text.length <= limit) text else text.takeLast(limit))
+      } catch (e: Throwable) {
+        promise.reject("runtime_log", e.message ?: e.javaClass.simpleName, e)
+      }
+    }.start()
+  }
+
   @ReactMethod
   fun linuxBootstrap(distro: String, promise: Promise) {
     Thread {

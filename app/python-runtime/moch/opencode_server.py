@@ -102,25 +102,6 @@ def _guest_alive(password: str) -> bool:
     return bool(info.get("ok"))
 
 
-def _start_browser_stack() -> dict:
-    """BUG-148: lazily start the host-side browser MCP adapter and seed the
-    guest's opencode.json with the moch-browser entry. Best-effort — an oc
-    chat must keep working when the relay is down, the guest lacks the
-    config dir, or anything here throws. Lives on the ensure path because
-    that is ONLY invoked from oc surfaces (turn runner, drawer list, model
-    sheet): hermes-only users never start the adapter thread.
-    """
-    try:
-        from moch import oc_browser_mcp
-
-        started = oc_browser_mcp.ensure_started()
-        if started.get("ok") and started.get("port"):
-            started["seed"] = oc_browser_mcp.seed_opencode_config(int(started["port"]))
-        return {"browser_mcp": started}
-    except Exception as e:  # noqa: BLE001 — never break the oc ensure for this
-        return {"browser_mcp": {"ok": False, "error": f"{type(e).__name__}: {e}"}}
-
-
 def _type_hidden_launch(password: str) -> bool:
     """Type the guest launch into the user's PTY without leaving it visible.
 
@@ -168,20 +149,16 @@ def ensure_server(password: str, launch: bool = True) -> dict:
     the server; this idempotent check re-launches on the next call.
     """
     if _guest_alive(password):
-        return {"ok": True, "started": False, **_start_browser_stack()}
+        return {"ok": True, "started": False}
     # Double-check the binary exists so the error is honest rather than a
     # silent 30 s wait.
     which = _guest_exec("command -v opencode || true", timeout_s=15)
     if not (which.get("stdout") or "").strip():
         return {"ok": False, "error": "OpenCode is not installed in the Linux guest — switch to OpenCode in Settings to install it."}
     if launch:
-        # BUG-148: start the adapter + seed the oc MCP config BEFORE typing
-        # the launch line — opencode reads its config at startup, so a seed
-        # typed first is picked up by THIS boot. (The health-wait-only path
-        # below seeds after the fact instead: the RN side typed the launch
-        # already, so that config lands on the next boot — one boot of lag
-        # on a cold first oc use, no clobber risk.)
-        _browser = _start_browser_stack()
+        # The moch-browser MCP server and the opencode.json entry pointing at
+        # it are the host runtime's job (rust-runtime browser_mcp.rs), seeded
+        # by the native ensure that precedes this legacy path.
         from moch import terminal as mterm
 
         global _last_launch_at
@@ -199,14 +176,10 @@ def ensure_server(password: str, launch: bool = True) -> dict:
                 _last_launch_at = now
                 if not _type_hidden_launch(password):
                     return {"ok": False, "error": "could not type the launch command into the terminal"}
-    else:
-        _browser = {}
     deadline = time.time() + 45
     while time.time() < deadline:
         if _guest_alive(password):
-            if not _browser:
-                _browser = _start_browser_stack()
-            return {"ok": True, "started": True, **_browser}
+            return {"ok": True, "started": True}
         time.sleep(1.5)
     tail = _guest_exec("tail -20 /root/opencode.log 2>/dev/null || true", timeout_s=15)
     return {"ok": False, "error": "OpenCode did not answer on 127.0.0.1:%d" % OC_PORT,

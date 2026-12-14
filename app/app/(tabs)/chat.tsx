@@ -82,8 +82,8 @@ import { shareInInbox, ackShareIn, applySharedToDraft, type SharedFile } from '.
 import { isConnected as isConnectedAtom, everConnected, connectionState, gatewayError, retryNow } from '../../src/lib/gateway'
 import { completeSlash, loadCatalog, runCommand, parseSlashCommand, canonicalName, interactiveTarget, describeCommand, subsFor, argumentModeFor, slashLabel, localCompleteSync, resolveSlashRoute, type CompletionItem, type SlashOutcome } from '../../src/lib/slash'
 import { liveModel, liveProvider, liveReasoning, liveReasoningDisplay, fetchReasoningDisplay } from '../../src/lib/modelState'
-import { thinkerAtom, ocOneShotAtom } from '../../src/lib/thinker'
-import { ocOneShotModelFor, readOcDefaultPick, rememberOcPick } from '../../src/lib/opencodeChat'
+import { thinkerAtom } from '../../src/lib/thinker'
+import { readOcDefaultPick, rememberOcPick } from '../../src/lib/opencodeChat'
 import { ocDefaultModel, ocEnsureServer } from '../../src/lib/opencodeClient'
 import { ModelPickerSheet } from '../../src/components/ModelPickerSheet'
 import { CommandOptionsSheet } from '../../src/components/CommandOptionsSheet'
@@ -230,9 +230,6 @@ export default function Chat() {
   // places.
   const thinker = useStore(thinkerAtom)
   const ocMode = thinker === 'opencode'
-  // One-shot mode (no server): chip says so, the sheet lists CLI models and
-  // picks are passed per turn (see rememberOcPick).
-  const ocOneShot = useStore(ocOneShotAtom)
   // The OpenCode permission ask blocking the ACTIVE chat (reactive mirror in
   // chat.ts; the sync accessor is ocActivePermission).
   const ocPerm = useStore(ocPermissionLive)
@@ -270,22 +267,11 @@ export default function Chat() {
   const [ocModel, setOcModel] = useState('')
   // Session-scoped picks: the chip must keep showing what THIS chat picked —
   // the server default would clobber it right after the sheet closes.
-  // In one-shot mode there IS no server default: hydrate from the persisted
-  // pick store so the chip survives restarts.
   const [ocPicks, setOcPicks] = useState<Record<string, string>>({})
   const ocModelForChip = (storedId && ocPicks[storedId]) || ocModel
   useEffect(() => {
     if (!ocMode) return
     let alive = true
-    if (ocOneShot) {
-      setOcModel('')
-      if (storedId) {
-        ocOneShotModelFor(storedId)
-          .then((m) => { if (alive && m) setOcPicks((p) => ({ ...p, [storedId]: m })) })
-          .catch(() => {})
-      }
-      return () => { alive = false }
-    }
     ocEnsureServer()
       .catch(() => {})
       .then(() => Promise.all([ocDefaultModel(), readOcDefaultPick()]))
@@ -297,7 +283,7 @@ export default function Chat() {
       })
       .catch(() => {})
     return () => { alive = false }
-  }, [ocMode, ocOneShot, modelPickerOpen, storedId, online])
+  }, [ocMode, modelPickerOpen, storedId, online])
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [optionSheet, setOptionSheet] = useState<{ command: string; allowText: boolean } | null>(null)
   const listRef = useRef<FlatList>(null)
@@ -1390,16 +1376,19 @@ export default function Chat() {
             <Pressable
               style={({ pressed }) => [s.banner, { flexDirection: dir.row }, pressed && s.btnPressed]}
               onPress={() => { void retryNow().catch(() => {}) }}
+              // A failed start names its cause here: the strip has room for one
+              // line, the dialog has room for the whole message.
+              onLongPress={gerr ? () => showAlert(t('chat.offline.plain'), gerr) : undefined}
               accessibilityRole="button"
               accessibilityLabel={t('chat.offline.reconnectA11y')}
             >
               <Text style={[s.bannerText, rtlText]} numberOfLines={2}>
                 {conn === 'connecting'
                   ? t('chat.offline.connecting')
-                  : !everOpen
-                    ? t('chat.offline.starting')
-                    : gerr
-                      ? t('chat.offline.retry')
+                  : gerr
+                    ? t('chat.offline.retry')
+                    : !everOpen
+                      ? t('chat.offline.starting')
                       : t('chat.offline.plain')}
                 {qb.length ? ` · ${t('chat.offline.queued', { n: qb.length })}` : ''}
               </Text>
@@ -2080,16 +2069,12 @@ export default function Chat() {
                       accessibilityRole="button"
                       accessibilityLabel={
                         ocModelForChip
-                          ? (ocOneShot
-                              ? t('chat.oc.a11yOneShot', { model: ocModelForChip })
-                              : t('chat.oc.a11yThinker', { model: ocModelForChip }))
-                          : (ocOneShot ? t('chat.oc.a11yOneShotDefault') : t('chat.oc.a11yThinkerDefault'))
+                          ? t('chat.oc.a11yThinker', { model: ocModelForChip })
+                          : t('chat.oc.a11yThinkerDefault')
                       }
                     >
                       <ModelChip maker="opencode">
-                        {ocOneShot
-                          ? (ocModelForChip ? t('chat.oc.oneShotModel', { model: ocModelForChip }) : t('chat.oc.oneShot'))
-                          : (ocModelForChip ? t('chat.oc.thinkerModel', { model: ocModelForChip }) : t('chat.oc.thinker'))}
+                        {ocModelForChip ? t('chat.oc.thinkerModel', { model: ocModelForChip }) : t('chat.oc.thinker')}
                       </ModelChip>
                     </Pressable>
                   ) : (
@@ -2191,7 +2176,6 @@ export default function Chat() {
             open={modelPickerOpen}
             onClose={() => setModelPickerOpen(false)}
             ocMode={ocMode}
-            ocOneShot={ocOneShot}
             ocSessionId={storedId || null}
             // The chip's label is the sheet's checked row — per-session picks
             // never reach /api/model/default, so the sheet must be told.

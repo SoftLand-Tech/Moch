@@ -49,7 +49,7 @@ Hermes mode adds Fleet/bots, Crew, Automations, Skills, Connectors and Inbox. Th
 
 ### OpenCode limits
 
-OpenCode mode keeps Chat, Projects/OpenCode sessions, Terminal, Browser and Settings. Its reduced one-shot fallback has no token streaming or interactive permission cards.
+OpenCode mode keeps Chat, Projects/OpenCode sessions, Terminal, Browser and Settings.
 
 ## Requirements
 

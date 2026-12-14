@@ -49,3 +49,6 @@ prompt_toolkit>=3.0.50
 aiohttp>=3.10.10
 edge-tts>=7.0.0
 Pillow>=11.0.0
+# Hermes' MCP client (tools/mcp_tool*.py) needs the SDK: without it every MCP
+# server, including Moch's own moch-browser, is silently ignored.
+mcp>=1.26.0
