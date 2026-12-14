@@ -106,6 +106,8 @@ function resetState(overrides?: Partial<GuestState>) {
   state.execCalls = []
   state.termProbeCalls = 0
   state.termWrites = []
+  // The OpenCode launch decision reads the time of the last typed launch.
+  asyncStorageBacking.delete('hermes.opencode.lastLaunch.v1')
   if (overrides) Object.assign(state, overrides)
 }
 
@@ -819,6 +821,155 @@ async function main() {
       res.ok && state.downloadCalls === 0 && state.execCalls.length === 0 && state.termProbeCalls === 0,
       `res=${JSON.stringify(res)} downloads=${state.downloadCalls} execs=${state.execCalls.length}`,
     )
+  }
+
+  // ── 12-15. ocEnsureServer() never starts a second server into a busy port ──
+  // The launch is typed into the terminal. A second launch while the first
+  // server is still starting fails with "port in use" and wipes its log, so
+  // the decision is made from what the probe sees and the last launch time.
+  {
+    const { OC_STARTUP_GRACE_MS } = await import('../src/lib/ocLaunch')
+    const LAST_LAUNCH = 'hermes.opencode.lastLaunch.v1'
+    type InfoMode = 'refused' | 'hang' | 'unauthorized'
+    let infoMode: InfoMode = 'refused'
+    let ensureResult: unknown = { ok: true, started: true }
+    let ensureCalls = 0
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/api/info')) {
+        if (infoMode === 'unauthorized') return new Response('no', { status: 401 })
+        if (infoMode === 'hang') {
+          // The port is held but nothing answers: only the probe's own
+          // timeout ends it, as on the phone.
+          return await new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new Error('Aborted')))
+          })
+        }
+      }
+      throw new Error('ECONNREFUSED')
+    }) as typeof fetch
+    ocClient._setOcProbeTimeoutForTests(150)
+
+    const launchesTyped = () => state.termWrites.filter((w) => w.includes('opencode serve')).length
+    const stops = () => state.execCalls.filter((c) => c.includes("pkill -f '[o]pencode serve'")).length
+    const ensure = async () => {
+      const gw = await startMockGateway({
+        'moch.opencode.ensure': async () => {
+          ensureCalls++
+          return ensureResult
+        },
+      })
+      mockGatewayInfo = {
+        running: true,
+        ready: true,
+        port: gw.port,
+        token: 'test-token',
+        workspace: '/workspace',
+        error: '',
+      }
+      await gateway.connect({ host: gw.host, token: 'test-token', tls: false })
+      const deadline = Date.now() + 4000
+      while (!gateway.isConnected.get() && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 15))
+      }
+      const res = await ocClient.ocEnsureServer()
+      gateway.disconnect()
+      mockGatewayInfo = null
+      await gw.close()
+      return res
+    }
+    const NO_ANSWER = { ok: false, error: 'OpenCode did not answer on 127.0.0.1:4096' }
+    const installed = { bootstrapped: true, rootfsExists: true, tmpExists: true, opencodeInstalled: true }
+
+    // 12. A launch that is still starting is waited for, never launched again.
+    resetState(installed)
+    infoMode = 'refused'
+    ensureResult = NO_ANSWER
+    const first = await ensure()
+    const afterFirst = { launches: launchesTyped(), stops: stops() }
+    check(
+      'a port with nothing on it is launched',
+      afterFirst.launches === 1 && afterFirst.stops === 0 && ensureCalls === 1 && first.ok === false,
+      `launches=${afterFirst.launches} stops=${afterFirst.stops} calls=${ensureCalls} res=${JSON.stringify(first)}`,
+    )
+    infoMode = 'hang' // the typed launch now holds the port but has not answered yet
+    // Model the real sequence: the runtime's own health wait has just given
+    // up (45 s) and the next attempt runs. That is well past the old 15 s
+    // cooldown, which is exactly when a second launch used to be typed.
+    asyncStorageBacking.set(LAST_LAUNCH, String(Date.now() - 46_000))
+    const second = await ensure()
+    check(
+      'a launch that is still starting is waited for: no second launch, no stop',
+      second.ok === false &&
+        launchesTyped() === afterFirst.launches &&
+        stops() === afterFirst.stops &&
+        ensureCalls === 2,
+      `launches=${launchesTyped()} (was ${afterFirst.launches}) stops=${stops()} calls=${ensureCalls}`,
+    )
+
+    // 13. A server that rejects this app's password cannot be fixed by
+    // relaunching into its port: it is stopped first.
+    resetState(installed)
+    asyncStorageBacking.set(LAST_LAUNCH, String(Date.now() - 10 * 60_000))
+    infoMode = 'unauthorized'
+    ensureResult = { ok: true, started: true }
+    const replaced = await ensure()
+    check(
+      'a server with another password is stopped and then replaced',
+      replaced.ok === true && stops() === 1 && launchesTyped() === 1,
+      `res=${JSON.stringify(replaced)} stops=${stops()} launches=${launchesTyped()}`,
+    )
+    ensureResult = NO_ANSWER
+    const stuck = await ensure()
+    check(
+      'a server with another password that survives is named in the error, not "did not answer"',
+      stuck.ok === false &&
+        /different password/.test(stuck.error ?? '') &&
+        !/did not answer/.test(stuck.error ?? '') &&
+        stops() === 1,
+      `error=${stuck.error} stops=${stops()}`,
+    )
+
+    // 14. A launch gets its whole startup grace; only then is a silent port replaced.
+    resetState(installed)
+    asyncStorageBacking.set(LAST_LAUNCH, String(Date.now()))
+    infoMode = 'hang'
+    ensureResult = NO_ANSWER
+    const young = await ensure()
+    check(
+      'a launch inside the startup grace is never replaced',
+      young.ok === false && stops() === 0 && launchesTyped() === 0,
+      `stops=${stops()} launches=${launchesTyped()}`,
+    )
+    asyncStorageBacking.set(LAST_LAUNCH, String(Date.now() - OC_STARTUP_GRACE_MS - 1_000))
+    ensureResult = { ok: true, started: true }
+    const hung = await ensure()
+    check(
+      'a launch that stopped answering after the grace is stopped and replaced',
+      hung.ok === true && stops() === 1 && launchesTyped() === 1,
+      `res=${JSON.stringify(hung)} stops=${stops()} launches=${launchesTyped()}`,
+    )
+
+    // 15. A server that crashes is launched again, but not at once.
+    resetState(installed)
+    asyncStorageBacking.set(LAST_LAUNCH, String(Date.now()))
+    infoMode = 'refused'
+    ensureResult = { ok: true, started: true }
+    const guarded = await ensure()
+    check(
+      'a server that crashed right after a launch is not relaunched at once',
+      stops() === 0 && launchesTyped() === 0,
+      `stops=${stops()} launches=${launchesTyped()}`,
+    )
+    asyncStorageBacking.set(LAST_LAUNCH, String(Date.now() - 20_000))
+    const relaunched = await ensure()
+    check(
+      'once the cooldown is over a crashed server is launched again, without a stop',
+      relaunched.ok === true && stops() === 0 && launchesTyped() === 1,
+      `stops=${stops()} launches=${launchesTyped()}`,
+    )
+
+    ocClient._setOcProbeTimeoutForTests(null)
   }
 
   console.log(`\nSummary: ${pass} passed, ${fail} failed`)
