@@ -26,9 +26,9 @@ set -euo pipefail
 # ── Licensing / corresponding source ────────────────────────────────────────
 # The bundle redistributes separately-built binaries (mere aggregation; Moch
 # links nothing against them and modifies none of them):
-#   • proot 5.1.107.104 — GPL-2.0-or-later (STMicroelectronics / Termux).
+#   • proot 5.1.107.105 — GPL-2.0-or-later (STMicroelectronics / Termux).
 #     License: embedded/licenses/proot-COPYING.
-#     Source: https://github.com/termux/proot/tree/v5.1.107.104
+#     Source: https://github.com/termux/proot/tree/v5.1.107.105
 #   • libtalloc 2.5.0 — LGPL-3.0-or-later (Samba team).
 #     License: embedded/licenses/LGPL-3.0.txt.
 #     Source: https://www.samba.org/ftp/talloc/talloc-2.5.0.tar.gz
@@ -47,8 +47,13 @@ CACHE="${MOCH_ALPINE_CACHE:-$ROOT/.alpine-guest-cache}"
 
 ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/alpine-minirootfs-3.22.8-aarch64.tar.gz"
 ALPINE_SHA256="36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4"
-PROOT_URL="https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.104_aarch64.deb"
-PROOT_SHA256="deecd14c8f2e05f2235d9edddc211ba288033091e10dbc06c0619a5af6f064db"
+# Termux keeps only the newest build of each package, so the proot pin starts
+# returning 404 the moment they rebuild it (5.1.107.104 replaced 103 the same
+# way). When it does, bump it here, in app/rust-runtime/src/linux_env.rs, in
+# app/python-runtime/moch/linux_env.py and in embedded/vendor-proot-loader.sh
+# together; the hash comes from Termux's own Packages index.
+PROOT_URL="https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.105_aarch64.deb"
+PROOT_SHA256="da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439"
 LIBTALLOC_URL="https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb"
 LIBTALLOC_SHA256="556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7"
 SHMEM_URL="https://packages.termux.dev/apt/termux-main/pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb"
