@@ -17,7 +17,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const PROOT_URL: &str =
-    "https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.104_aarch64.deb";
+    "https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.105_aarch64.deb";
 pub const LIBTALLOC_URL: &str =
     "https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb";
 pub const SHMEM_URL: &str =
@@ -28,7 +28,7 @@ pub const UBUNTU_URL: &str =
 pub const DEBIAN_URL: &str =
     "https://github.com/debuerreotype/docker-debian-artifacts/raw/dist-arm64v8/bookworm/oci/blobs/rootfs.tar.gz";
 
-pub const PROOT_SHA256: &str = "deecd14c8f2e05f2235d9edddc211ba288033091e10dbc06c0619a5af6f064db";
+pub const PROOT_SHA256: &str = "da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439";
 pub const LIBTALLOC_SHA256: &str = "556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7";
 pub const SHMEM_SHA256_REAL: &str = "0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6";
 pub const UBUNTU_SHA256: &str = "04207713ece899c3740823d33690441ad3a7f0ded1101aca744e2b0f37ac7ff2";
@@ -1348,6 +1348,34 @@ mod tests {
         assert_eq!(rootfs_action(true, Some(ubuntu), ALPINE_BUNDLE_STAMP, true, true, true), Rebuild);
         // No tree at all: rebuild.
         assert_eq!(rootfs_action(false, Some(ubuntu), ubuntu, false, true, true), Rebuild);
+    }
+
+    #[test]
+    fn proot_pin_is_the_same_in_every_file() {
+        // The proot pin lives in four files: here, the Python mirror, the
+        // Alpine bundle script and the loader script. Termux drops each old
+        // build when it publishes a new one, so the pin gets bumped under
+        // pressure, and a file left behind is a 404 in some later build. The
+        // expectations come from the constants here, so a bump never needs
+        // to touch this test.
+        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let deb = PROOT_URL.rsplit('/').next().expect("proot url ends in a file name");
+        for rel in [
+            "../python-runtime/moch/linux_env.py",
+            "../../scripts/package-alpine-guest.sh",
+            "../../embedded/vendor-proot-loader.sh",
+        ] {
+            let text = std::fs::read_to_string(crate_dir.join(rel))
+                .unwrap_or_else(|e| panic!("{rel}: {e}"));
+            assert!(text.contains(deb), "{rel} does not pin {deb}");
+        }
+        // The loader script verifies its own hash (of the loader, not the
+        // package), so only these two carry the package digest.
+        for rel in ["../python-runtime/moch/linux_env.py", "../../scripts/package-alpine-guest.sh"] {
+            let text = std::fs::read_to_string(crate_dir.join(rel))
+                .unwrap_or_else(|e| panic!("{rel}: {e}"));
+            assert!(text.contains(PROOT_SHA256), "{rel} does not carry the proot sha256");
+        }
     }
 
     #[test]
