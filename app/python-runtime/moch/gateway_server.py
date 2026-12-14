@@ -25,6 +25,7 @@ import json
 import os
 import secrets
 import socket
+import sys
 import threading
 import time
 import traceback
@@ -44,6 +45,28 @@ _STATE: dict[str, Any] = {
 }
 _LOCK = threading.Lock()
 _READY_TIMEOUT_S = 90.0  # first boot extracts/compiles; phone storage is slow
+_SERVER_LISTENING_EVENT = threading.Event()
+
+
+def _boot_timing(stage: str) -> None:
+    if os.environ.get("MOCH_BOOT_TIMING") == "1":
+        try:
+            t0 = float(os.environ.get("MOCH_BOOT_T0") or "")
+        except ValueError:
+            t0 = time.monotonic()
+        dt_ms = (time.monotonic() - t0) * 1000.0
+        print(f"[moch-boot-timing] py +{dt_ms:7.1f}ms {stage}", file=sys.stderr, flush=True)
+
+
+def _ready_poll_delay(waited: float) -> float:
+    """Adaptive readiness poll step: snappy right after spawn, gentler later."""
+    if waited < 1.0:
+        return 0.02
+    if waited < 3.0:
+        return 0.05
+    if waited < 8.0:
+        return 0.10
+    return 0.25
 
 # BH-000047 / GitHub #101 — the boot chain used to be single-shot: a failure
 # anywhere in ``_run_server`` landed in ``_STATE['error']`` and the gateway
@@ -208,6 +231,7 @@ def _run_server(port: int) -> None:
         # these; on Android that VM cannot boot (dalvik-cache permission),
         # so run the same worker logic in-process instead.
         from tui_gateway import server as _tg_server
+        _boot_timing("tui_gateway.server imported")
         from moch.slash_worker_bridge import InProcessSlashWorker
 
         _tg_server._SlashWorker = InProcessSlashWorker
@@ -319,11 +343,48 @@ def _run_server(port: int) -> None:
         except Exception:
             traceback.print_exc()
 
-        # Import warm-up on a daemon thread: first-import cost at boot, not
-        # mid-request, plus one catalog build.
-        threading.Thread(target=_warm_imports_and_catalog, name="moch-import-prewarm", daemon=True).start()
+        def _import_prewarm() -> None:
+            # Brief yield after bind so WS handshake, resolve_skin(), and initial
+            # hydration reads run without GIL contention from heavy imports.
+            try:
+                delay_s = float(os.environ.get("MOCH_PREWARM_DELAY_S", "0.5") or 0.5)
+            except (TypeError, ValueError):
+                delay_s = 0.5
+            if delay_s > 0:
+                time.sleep(delay_s)
+            try:
+                from moch import hermes_boot as _hb
+
+                _hb.preload_agent()
+            except Exception:
+                pass
+            try:
+                from hermes_cli.web_server_lifecycle import _warm_gateway_module
+
+                _warm_gateway_module()
+            except Exception:
+                pass
+            _warm_imports_and_catalog()
+            _boot_timing("post-bind prewarm done")
+
+        _prewarm_started = False
+        _prewarm_lock = threading.Lock()
+
+        def _start_post_bind_prewarm() -> None:
+            nonlocal _prewarm_started
+            with _prewarm_lock:
+                if _prewarm_started:
+                    return
+                _prewarm_started = True
+            threading.Thread(target=_import_prewarm, name="moch-import-prewarm", daemon=True).start()
+            # No browser warm-up loop or warming notes: the moch-browser MCP
+            # server exists before Hermes boots (its URL arrived in the
+            # environment and was applied above via browser_gate.arm_from_env),
+            # so there is no relay window to re-arm or heal.
+
 
         from hermes_cli.web_server import app as _web_app, start_server
+        _boot_timing("web_server imported")
 
         # BUG-120/#67: strip the headless root shim's token page BEFORE the
         # first request can arrive (never raises; see the neutralizer).
@@ -355,7 +416,25 @@ def _run_server(port: int) -> None:
         except Exception:
             pass
 
-        start_server(host="127.0.0.1", port=port, open_browser=False, headless=True)
+        def _on_server_listening() -> None:
+            _boot_timing("uvicorn listening")
+            _SERVER_LISTENING_EVENT.set()
+            _start_post_bind_prewarm()
+
+        try:
+            start_server(
+                host="127.0.0.1",
+                port=port,
+                open_browser=False,
+                headless=True,
+                start_mcp_discovery_after_bind=True,
+                on_started=_on_server_listening,
+            )
+        except TypeError:
+            # Compatibility fallback if a test or shim wraps start_server with
+            # the legacy parameter list.
+            _start_post_bind_prewarm()
+            start_server(host="127.0.0.1", port=port, open_browser=False, headless=True)
     except BaseException:  # noqa: BLE001 — thread boundary; recorded in state
         _STATE["error"] = traceback.format_exc(limit=12)
 
@@ -427,9 +506,19 @@ def start(port: int = 0) -> dict:
         _STATE["error"] = None
         _STATE["boot_gave_up"] = False
 
+    _SERVER_LISTENING_EVENT.clear()
+
     from moch import hermes_boot
 
-    boot = hermes_boot.boot()
+    prev_defer = os.environ.get("MOCH_DEFER_AGENT_BOOT")
+    if prev_defer is None:
+        os.environ["MOCH_DEFER_AGENT_BOOT"] = "1"
+    try:
+        boot = hermes_boot.boot()
+    finally:
+        if prev_defer is None:
+            os.environ.pop("MOCH_DEFER_AGENT_BOOT", None)
+    _boot_timing("hermes_boot.boot returned")
     if not boot.get("ok"):
         _STATE["error"] = "hermes boot failed: " + "; ".join(boot.get("errors") or ["unknown"])
         with _LOCK:
@@ -441,6 +530,7 @@ def start(port: int = 0) -> dict:
 
     # Must precede the web_server import: module-level resolution.
     token = _load_or_mint_token()
+    _boot_timing("token loaded")
     os.environ["HERMES_DASHBOARD_SESSION_TOKEN"] = token
     os.environ.setdefault("HERMES_SERVE_HEADLESS", "1")
 
@@ -454,8 +544,8 @@ def start(port: int = 0) -> dict:
         daemon=True,
     ).start()
 
-    waited = 0.0
-    while waited < _READY_TIMEOUT_S:
+    wait_t0 = time.monotonic()
+    while (waited := time.monotonic() - wait_t0) < _READY_TIMEOUT_S:
         # Only a TERMINAL error ends the wait early: a per-attempt failure is
         # about to be retried by the supervisor (BH-000047), and returning it
         # as final would re-introduce the single-shot behavior.
@@ -464,12 +554,19 @@ def start(port: int = 0) -> dict:
                 _STATE["starting"] = False
             return info()
         if _port_accepts(port):
+            if os.environ.get("MOCH_BOOT_TIMING") == "1":
+                try:
+                    import urllib.request
+
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2.0) as resp:
+                        _boot_timing(f"first /api/health response status={resp.status}")
+                except Exception as exc:
+                    _boot_timing(f"first /api/health probe error={type(exc).__name__}")
             with _LOCK:
                 _STATE["starting"] = False
                 _STATE["started"] = True
             return info()
-        time.sleep(0.25)
-        waited += 0.25
+        _SERVER_LISTENING_EVENT.wait(timeout=_ready_poll_delay(waited))
 
     with _LOCK:
         _STATE["starting"] = False

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { View, Text, StyleSheet, Pressable, ActivityIndicator, Animated, Platform } from 'react-native'
+import { View, Text, StyleSheet, Pressable, ActivityIndicator, Animated } from 'react-native'
 // The maintained fork. The original `react-native-markdown-display` pins
 // markdown-it 10, which does `require('punycode')` — a Node builtin that
 // Metro's Hermes runtime does not provide, so it breaks the Android bundle.
@@ -11,7 +11,7 @@ import * as Speech from 'expo-speech'
 import { Icon } from './Icon'
 import { MochiMark } from './MochiMark'
 import { speakText, stopTts } from '../lib/voice'
-import { C, useStyles } from '../lib/theme'
+import { C, FF, S, useStyles } from '../lib/theme'
 import { formatThinkMeta, type ChatMessage, type ChatSegment, type ToolItem } from '../lib/chat'
 import { MediaSegmentView } from './media/MediaSegmentView'
 import { useReduceMotion } from './useReduceMotion'
@@ -68,10 +68,10 @@ function fmtTime(ts: number): string {
 
 /**
  * Markdown type scale for assistant prose — the redesign's compact chat scale
- * (12.5 px body, 19 px leading) instead of the old 16/24 dashboard scale.
+ * (12.5 px body, 18.5 px leading) instead of the old 16/24 dashboard scale.
  */
 const makeMdBase = () => ({
-  body: { color: C.text, fontSize: 12.5, lineHeight: 19 },
+  body: { color: C.text, fontSize: 12.5, lineHeight: 18.5, fontFamily: FF.regular },
   paragraph: { marginTop: 0, marginBottom: 8 },
   code_inline: { color: C.accent, backgroundColor: C.accentSoft, borderRadius: 4, paddingHorizontal: 4, fontSize: 11.5 },
   fence: { color: C.text, backgroundColor: C.bgCard, borderRadius: 9, padding: 10, fontSize: 11, fontFamily: 'monospace' },
@@ -238,9 +238,10 @@ export const MessageBubble = React.memo(function MessageBubble({
     }
   }
 
-  // Assistant replies are the mockup's Mochi-mark card; user messages are the
-  // cream bubble on the right. Command outputs render as the card family, not
-  // as prose — a terminal write-once row (no segments, no streaming tail).
+  // Assistant replies are a bare MochiMark beside unboxed prose; user messages
+  // are the raised bubble on the reading-end side. Command outputs render as
+  // the card family, not as prose — a terminal write-once row (no segments, no
+  // streaming tail).
   if (!isUser) {
     if (m.cmd) {
       return <CommandCard m={m} onInsert={onCommandInsert} onOpenCatalog={onOpenCatalog} />
@@ -258,9 +259,9 @@ export const MessageBubble = React.memo(function MessageBubble({
     return (
       <View style={[s.botWrap, { flexDirection: dir.row }]}>
         <View style={s.avatarWrap}>
-          <MochiMark size={26} />
+          <MochiMark size={22} />
         </View>
-        <View style={[s.botCard, dir.rtl && s.botCardRtl]}>
+        <View style={s.botBody}>
         {segs.map((seg, i) =>
           seg.kind === 'media' ? (
             <MediaSegmentView key={i} seg={seg} />
@@ -391,12 +392,12 @@ export const MessageBubble = React.memo(function MessageBubble({
 })
 
 /**
- * One reasoning segment of an assistant message — the redesign's dashed
- * thinking pill. Collapsed it shows only the pill (blush dot + elapsed meta),
- * so even long transcripts with reasoning stay cheap; the text mounts only
- * while expanded, below the pill.
+ * One reasoning segment of an assistant message — a quiet inline row:
+ * chevron, a live/done label and the mono elapsed/token meta. Collapsed it is
+ * just that row, so even long transcripts with reasoning stay cheap; the text
+ * mounts only while expanded, below the row.
  *
- * While `live` (this block is the message's actively growing tail) the header
+ * While `live` (this block is the message's actively growing tail) the row
  * runs its own 1 Hz heartbeat so the elapsed counter keeps counting through
  * silent stretches — tool calls, gateway clumping — instead of only advancing
  * when a chunk happens to land. The tok/s estimate still tracks real chars.
@@ -429,15 +430,17 @@ export const ThinkingBlock = React.memo(function ThinkingBlock({
     <View style={s.thinkWrap}>
       <Pressable
         onPress={() => setOpen(!open)}
+        hitSlop={8}
         accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
         accessibilityLabel={open ? t('chat.think.collapseA11y') : t('chat.think.expandA11y')}
         style={({ pressed }) => [
-          s.thinkPill,
-          { alignSelf: dir.rtl ? 'flex-end' : 'flex-start' },
+          s.thinkRow,
+          { flexDirection: dir.row, alignSelf: dir.rtl ? 'flex-end' : 'flex-start' },
           pressed && s.iconPressed,
         ]}
       >
-        <View style={s.thinkDot} />
+        <Icon name={open ? 'chevron-up' : 'chevron-down'} size={14} color={C.textFaint} />
         {live ? <ThinkingDots /> : null}
         <Text style={s.thinkLabel}>
           {live ? t('chat.think.live') : t('chat.think.done')}
@@ -487,33 +490,33 @@ export const ToolRow = React.memo(function ToolRow({ t: tool }: { t: ToolItem })
         : t('chat.tool.status.done')
   const expandable = !!tool.preview
   const head = (
-    <View style={[s.toolHead, { flexDirection: dir.row }]}>
-      {tool.status === 'running' ? (
-        <ActivityIndicator size="small" color={color} style={s.toolSpinner} />
-      ) : (
-        <Icon name={tool.status === 'failed' ? 'close' : 'checkmark'} size={12} color={color} />
-      )}
-      <Text style={[s.toolName, s.mono]} numberOfLines={1}>{tool.name}</Text>
+    <View style={[s.toolChip, { flexDirection: dir.row, alignSelf: dir.rtl ? 'flex-end' : 'flex-start' }]}>
+      <Icon
+        name={tool.status === 'running' ? 'timer' : tool.status === 'failed' ? 'close' : 'checkmark'}
+        size={14}
+        color={color}
+      />
+      <Text style={s.toolName} numberOfLines={1}>{tool.name}</Text>
       {tool.durationS != null ? (
-        <Text style={[s.toolDur, s.mono]}>{(tool.durationS).toFixed(1)}s</Text>
+        <Text style={s.toolDur}>{(tool.durationS).toFixed(1)}s</Text>
       ) : null}
       {expandable ? (
-        <Icon
-          name={open ? 'chevron-up' : 'chevron-down'}
-          size={11}
-          color={C.textFaint}
-          style={s.toolChevron}
-        />
+        <Icon name={open ? 'chevron-up' : 'chevron-down'} size={11} color={C.textFaint} />
       ) : null}
     </View>
   )
   const detail = open && tool.preview ? (
-    <View style={s.toolDetail}>
-      <Text style={[s.toolDetailText, s.mono]} numberOfLines={12}>{tool.preview}</Text>
-    </View>
+    <Text style={s.toolDetailText} numberOfLines={12}>{tool.preview}</Text>
   ) : null
   if (!expandable) {
-    return <View style={s.toolCard} accessibilityLabel={t('chat.tool.a11y', { name: tool.name, status: statusLabel })}>{head}</View>
+    return (
+      <View
+        style={[s.toolWrap, dir.rtl && s.toolWrapRtl]}
+        accessibilityLabel={t('chat.tool.a11y', { name: tool.name, status: statusLabel })}
+      >
+        {head}
+      </View>
+    )
   }
   return (
     <Pressable
@@ -524,7 +527,7 @@ export const ToolRow = React.memo(function ToolRow({ t: tool }: { t: ToolItem })
           ? t('chat.tool.collapseA11y', { name: tool.name })
           : t('chat.tool.expandA11y', { name: tool.name })
       }
-      style={({ pressed }) => [s.toolCard, pressed && s.iconPressed]}
+      style={({ pressed }) => [s.toolWrap, dir.rtl && s.toolWrapRtl, pressed && s.iconPressed]}
     >
       {head}
       {detail}
@@ -533,35 +536,16 @@ export const ToolRow = React.memo(function ToolRow({ t: tool }: { t: ToolItem })
 })
 
 const makeS = () => StyleSheet.create({
-  mono: { fontFamily: Platform.select({ android: 'monospace', ios: 'Menlo', default: 'monospace' }) },
-  // ── Assistant row: MochiMark 26 + the bgCard message card ────────────────
+  // ── Assistant row: bare MochiMark 22 + unboxed prose ─────────────────────
   botWrap: {
     alignItems: 'flex-start',
-    gap: 8,
+    gap: 6,
     paddingVertical: 5,
   },
-  avatarWrap: { width: 26, height: 26, marginTop: 2, flexShrink: 0 },
-
-  botCard: {
-    flex: 1,
-    minWidth: 0,
-    backgroundColor: C.bgCard,
-    borderWidth: 1,
-    borderColor: C.borderSoft,
-    borderTopLeftRadius: 4,
-    borderTopRightRadius: 16,
-    borderBottomLeftRadius: 16,
-    borderBottomRightRadius: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  // RTL mirror: the 4px tail corner moves to the reading-end corner.
-  botCardRtl: {
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 4,
-  },
-  streamText: { color: C.text, fontSize: 12.5, lineHeight: 19 },
-  dotsRow: { flexDirection: 'row', alignItems: 'center', gap: 3, height: 12, marginTop: 2 },
+  avatarWrap: { width: 22, height: 22, marginTop: 1, flexShrink: 0 },
+  botBody: { flex: 1, minWidth: 0 },
+  streamText: { color: C.text, fontSize: 12.5, lineHeight: 18.5, fontFamily: FF.regular },
+  dotsRow: { flexDirection: 'row', alignItems: 'center', gap: 3, height: 12 },
   dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: C.blush },
   botActions: { alignItems: 'center', gap: 2, marginTop: 6 },
   iconBtn: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderRadius: 14 },
@@ -583,71 +567,62 @@ const makeS = () => StyleSheet.create({
   },
   retryText: { color: C.text, fontSize: 11.5, fontWeight: '700' },
 
-  // ── User bubble: cream, right-aligned, 16/16/4/16 ────────────────────────
+  // ── User bubble: raised block, end side, 12/12/4/12 ──────────────────────
   userWrap: { alignItems: 'flex-end', paddingVertical: 5 },
   userTime: { color: C.textFaint, fontSize: 10.5, alignSelf: 'flex-end', marginTop: 3 },
   userBubble: {
     alignSelf: 'flex-end',
-    maxWidth: '82%',
-    backgroundColor: C.userBubble,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    borderBottomRightRadius: 4,
-    borderBottomLeftRadius: 16,
-    paddingHorizontal: 13,
-    paddingVertical: 9,
-    shadowColor: '#000',
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 3,
+    maxWidth: '84%',
+    backgroundColor: C.bgRaised,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderTopLeftRadius: S.radiusBubble,
+    borderTopRightRadius: S.radiusBubble,
+    borderBottomRightRadius: S.radiusBubbleTail,
+    borderBottomLeftRadius: S.radiusBubble,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
   },
-  // RTL mirror of the bubble tail.
+  // RTL mirror: the tail corner follows the sender to the start side.
   userBubbleRtl: {
-    borderBottomRightRadius: 16,
-    borderBottomLeftRadius: 4,
+    borderBottomRightRadius: S.radiusBubble,
+    borderBottomLeftRadius: S.radiusBubbleTail,
   },
   // Media rows: the photo/doc sits flush inside the bubble like ChatGPT's —
   // tighter padding, no double-inset around the media tiles.
   userBubbleMedia: { paddingHorizontal: 6, paddingVertical: 6, gap: 6 },
-  userText: { color: C.userText, fontSize: 12.5, fontWeight: '500', lineHeight: 18 },
+  userText: { color: C.userText, fontSize: 12.5, lineHeight: 17.75, fontFamily: FF.regular },
 
-  // ── Dashed thinking pill ─────────────────────────────────────────────────
+  // ── Thinking: one quiet inline row ───────────────────────────────────────
   thinkWrap: { marginBottom: 6 },
-  thinkPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: C.thinkBorder,
-    backgroundColor: C.bgCard,
-  },
-  thinkDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: C.blush, flexShrink: 0 },
-  thinkLabel: { color: C.textDim, fontSize: 11, fontWeight: '400' },
+  thinkRow: { alignItems: 'center', gap: 4 },
+  thinkLabel: { color: C.textFaint, fontSize: 10.5, fontFamily: FF.mono },
   thinkText: { color: C.textDim, fontSize: 12.5, lineHeight: 18, marginTop: 6 },
   effortChip: { backgroundColor: C.bgHover, borderRadius: 10, paddingHorizontal: 7, paddingVertical: 2 },
-  effortChipText: { color: C.textFaint, fontSize: 10, fontWeight: '700' },
+  effortChipText: { color: C.textFaint, fontSize: 10, fontFamily: FF.mono },
 
-  // ── Tool rows: tappable cards ────────────────────────────────────────────
-  toolCard: {
-    backgroundColor: C.bgCard,
-    borderWidth: 1,
-    borderColor: C.border,
-    borderRadius: 11,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    marginVertical: 3,
+  // ── Tool calls: one quiet mono chip per call ─────────────────────────────
+  toolWrap: { alignSelf: 'flex-start', maxWidth: '100%', marginVertical: 2 },
+  toolWrapRtl: { alignSelf: 'flex-end' },
+  toolChip: {
+    alignItems: 'center',
+    gap: 5,
+    height: 24,
+    maxWidth: '100%',
+    paddingHorizontal: 7,
+    borderRadius: S.radiusChip,
+    backgroundColor: C.border,
+    alignSelf: 'flex-start',
   },
-  toolHead: { alignItems: 'center', gap: 6 },
-  toolSpinner: { width: 12, height: 12 },
-  toolName: { color: C.textDim, fontSize: 11, fontWeight: '600', flexShrink: 1 },
-  toolDur: { color: C.textFaint, fontSize: 10, marginLeft: 'auto' },
-  toolChevron: { marginLeft: 2 },
-  toolDetail: { marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: C.borderSoft },
-  toolDetailText: { color: C.textDim, fontSize: 10.5, lineHeight: 15 },
+  toolName: { color: C.textDim, fontSize: 10.5, fontFamily: FF.monoMedium, flexShrink: 1 },
+  toolDur: { color: C.textFaint, fontSize: 10.5, fontFamily: FF.mono },
+  toolDetailText: {
+    color: C.textDim,
+    fontSize: 10.5,
+    lineHeight: 15,
+    fontFamily: FF.mono,
+    marginTop: 4,
+    writingDirection: 'ltr',
+    textAlign: 'left',
+  },
 })

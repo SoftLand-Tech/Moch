@@ -256,6 +256,71 @@ export function refreshProjects(opts?: { force?: boolean }): Promise<void> {
   return run
 }
 
+// ── Boot grace ──────────────────────────────────────────────────────────────
+// `everConnected` flips true the INSTANT the socket opens, but the gateway's
+// request side can still be settling for a beat — so the first `projects.tree`
+// of a run can fail once and paint the red tap-to-retry notice until a later
+// refresh happens to succeed (the on-device "failed to load" flash at boot).
+// Anchor the first connect of this run; a load that fails inside the grace
+// window is retried quietly instead of surfacing. Pure Date/setTimeout only —
+// this module is imported by a plain-Node suite (no React Native imports).
+export const BOOT_GRACE_MS = 10_000
+const BOOT_GRACE_RETRIES = 3
+const BOOT_GRACE_RETRY_MS = 1_800
+
+let firstConnectAtMs: number | null = null
+let bootClock: () => number = () => Date.now()
+/** Scripts inject a fake clock here; real apps never call this. */
+export function _useBootGraceClockForTests(now: (() => number) | null): void {
+  bootClock = now ?? (() => Date.now())
+}
+/** Drop the per-run anchor (tests); the app has one boot per process. */
+export function _resetBootGraceForTests(): void {
+  firstConnectAtMs = null
+}
+
+/** Anchor the first connect of this run. Idempotent — the earliest wins. */
+export function markFirstConnect(): void {
+  if (firstConnectAtMs == null) firstConnectAtMs = bootClock()
+}
+
+/** True while a load failing because the agent just came up should be retried
+ *  rather than surfaced. No connect yet → no anchor → no grace. */
+export function inBootGrace(): boolean {
+  return firstConnectAtMs != null && bootClock() - firstConnectAtMs <= BOOT_GRACE_MS
+}
+
+/**
+ * Boot-grace project load: after the first connect of this run, retry a
+ * `projects.tree` that fails (up to {@link BOOT_GRACE_RETRIES} times, ~1.8s
+ * apart) while inside the grace window, so the red retry notice never flashes
+ * while the gateway comes up. Returns true once a load lands without error;
+ * false once the retry budget is spent (the caller then lets the normal red
+ * notice show). Outside the grace window it is just one ordinary refresh.
+ *
+ * Non-forced on purpose: the first attempt shares the concurrent drawer load's
+ * `inflight`, and a settled failure clears `inflight`, so each retry is a fresh
+ * fetch without an extra pre-mutation wait.
+ */
+export async function refreshProjectsWithBootGrace(): Promise<boolean> {
+  const loaded = () => projectsErrorAtom.get() == null
+  if (!inBootGrace()) {
+    await refreshProjects()
+    return loaded()
+  }
+  for (let retry = 0; retry <= BOOT_GRACE_RETRIES; retry++) {
+    if (retry > 0) {
+      await new Promise<void>((r) => setTimeout(r, BOOT_GRACE_RETRY_MS))
+      // The grace can lapse mid-loop (slow RPCs) — stop and let the caller
+      // surface the real failure instead of retrying past the window.
+      if (!inBootGrace()) break
+    }
+    await refreshProjects()
+    if (loaded()) return true
+  }
+  return loaded()
+}
+
 /**
  * Select a project (`null` = Personal). Optimistic so the drawer highlight
  * follows the tap, with a rollback if the gateway refuses — a selection that

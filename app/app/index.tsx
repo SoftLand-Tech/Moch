@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { View, StyleSheet, AppState } from 'react-native'
+import { View, StyleSheet, ScrollView, AppState } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { router } from 'expo-router'
+import { useStore } from '@nanostores/react'
 import * as Clipboard from 'expo-clipboard'
-import { MochiMark } from '../src/components/MochiMark'
-import { Card, GhostBtn, PrimaryBtn, Txt } from '../src/components/ui'
+import { GhostBtn, Hero, PrimaryBtn, Txt } from '../src/components/ui'
 import { C, useStyles } from '../src/lib/theme'
 import { useDir, useT } from '../src/lib/strings'
 import { connectThisPhone, loadSavedConfig, type ConnConfig } from '../src/lib/gateway'
@@ -13,7 +13,7 @@ import { logText } from '../src/lib/log'
 import { loadOnboarded, onboardedAtom } from '../src/lib/aboutMe'
 
 /**
- * Entry screen (mockup 14) — local only (2026-11-15).
+ * Entry screen (showcase #entry) — local only (2026-11-15).
  *
  * Boots the embedded runtime and then either resumes chat (returning user) or
  * starts the four-step onboarding: environment → thinker → providers → about
@@ -31,6 +31,9 @@ export default function Onboarding() {
   const [copiedDiag, setCopiedDiag] = useState(false)
   const [legacy, setLegacy] = useState<ConnConfig | null>(null)
   const mounted = useRef(true)
+  // Populated before the root layout's first commit (it awaits loadOnboarded
+  // alongside the fonts), so this is already final on the very first render.
+  const onboarded = useStore(onboardedAtom)
 
   useEffect(() => {
     mounted.current = true
@@ -56,7 +59,7 @@ export default function Onboarding() {
       if (st?.bootstrapped) {
         void connectThisPhone().catch(() => {})
       }
-      if (onboardedAtom.get()) router.replace('/(tabs)/chat')
+      if (onboardedAtom.get()) router.replace('/(tabs)/projects')
       else router.replace('/onboarding/environment')
     } catch (e) {
       if (!mounted.current) return
@@ -76,7 +79,7 @@ export default function Onboarding() {
     void loadOnboarded().then(() => {
       if (!alive) return
       if (onboardedAtom.get()) {
-        router.replace('/(tabs)/chat')
+        router.replace('/(tabs)/projects')
         void connectThisPhone().catch(() => {})
       } else {
         void openAgent()
@@ -96,68 +99,68 @@ export default function Onboarding() {
     return () => sub.remove()
   }, [phase, openAgent])
 
+  // Returning users are redirected by the effect above. Render nothing until
+  // then, so the first-run "starting" copy never flashes before Projects.
+  if (onboarded) return <View style={{ flex: 1, backgroundColor: C.bg }} />
+
   const retry = () => {
     void openAgent()
   }
 
   const legacyName = legacy ? legacy.name || legacy.host : ''
 
+  // A legacy config can surface before the boot already failed — the notice is
+  // not tied to the error phase.
+  const legacyNotice = legacy ? (
+    <View style={s.legacy}>
+      <Txt size={11.5} weight="700" color={C.amber} center style={s.legacyTitle}>
+        {t('setup.entry.legacy.title')}
+      </Txt>
+      <Txt size={11} color={C.textDim} center>
+        {t('setup.entry.legacy.body', { name: legacyName })}
+      </Txt>
+    </View>
+  ) : null
+
   return (
     <SafeAreaView style={s.safe} edges={['top', 'bottom']}>
-      <View style={s.body}>
-        <MochiMark size={112} mood={phase === 'error' ? 'sleepy' : 'happy'} />
-        <Txt
-          size={10.5}
-          weight="800"
-          color={C.accent}
-          center
-          style={[s.kicker, { letterSpacing: dir.rtl ? 0 : 1.26 }]}
-        >
-          {t('setup.entry.kicker')}
-        </Txt>
-        <Txt size={32} weight="800" center style={[s.title, { letterSpacing: dir.rtl ? 0 : -0.96 }]}>
-          Moch
-        </Txt>
+      <ScrollView
+        style={s.scroll}
+        contentContainerStyle={s.body}
+        showsVerticalScrollIndicator={false}
+      >
+        <Hero title="Moch" sub={[t('setup.entry.kicker')]} />
 
         {phase === 'starting' ? (
-          <>
-            <View style={[s.pill, { flexDirection: dir.row }]}>
-              <View style={s.pillDot} />
-              <Txt size={12.5} weight="600">{t('setup.entry.starting')}</Txt>
+          <View style={s.status}>
+            <Txt size={12.5} color={C.textDim} center>
+              {t('setup.entry.starting')}
+            </Txt>
+            <View style={[s.progress, { flexDirection: dir.row }]}>
+              <View style={s.progressFill} />
             </View>
             <Txt size={11.5} color={C.textFaint} center style={s.hint}>
               {t('setup.entry.hint')}
             </Txt>
-          </>
+          </View>
         ) : (
-          <>
-            <Card style={s.errCard}>
-              <Txt size={13} weight="700" color={C.red} style={s.errTitle}>
-                {t('setup.entry.gatewayFailed')}
+          <View style={s.actions}>
+            <Txt size={14} weight="600" center>
+              {t('setup.entry.gatewayFailed')}
+            </Txt>
+            {detail ? (
+              <Txt size={11.5} color={C.textFaint} center numberOfLines={4} style={s.detail}>
+                {detail}
               </Txt>
-              {detail ? (
-                <Txt size={11.5} color={C.textDim} numberOfLines={4}>
-                  {detail}
-                </Txt>
-              ) : null}
-            </Card>
-            {legacy ? (
-              <Card style={s.legacyCard}>
-                <Txt size={11.5} weight="700" color={C.amber} style={s.legacyTitle}>
-                  {t('setup.entry.legacy.title')}
-                </Txt>
-                <Txt size={11} color={C.textDim}>
-                  {t('setup.entry.legacy.body', { name: legacyName })}
-                </Txt>
-              </Card>
             ) : null}
+            {legacyNotice}
             <PrimaryBtn
               onPress={() => void retry()}
               label={t('setup.entry.tryAgain')}
               style={s.primary}
             />
             <GhostBtn
-              onPress={() => router.replace('/(tabs)/chat')}
+              onPress={() => router.replace('/(tabs)/projects')}
               label={t('setup.entry.openAnyway')}
               style={s.ghost}
             />
@@ -173,69 +176,59 @@ export default function Onboarding() {
               label={copiedDiag ? t('common.copied') : t('settings.about.copyDiagnostics')}
               style={s.diagBtn}
             />
-          </>
+          </View>
         )}
 
-        {/* A legacy config can surface before the boot already failed — the
-            notice is not tied to the error phase. */}
         {phase === 'starting' && legacy ? (
-          <Card style={[s.legacyCard, s.legacyStandalone]}>
-            <Txt size={11.5} weight="700" color={C.amber} style={s.legacyTitle}>
-              {t('setup.entry.legacy.title')}
-            </Txt>
-            <Txt size={11} color={C.textDim}>
-              {t('setup.entry.legacy.body', { name: legacyName })}
-            </Txt>
-          </Card>
+          <View style={s.legacyStandalone}>{legacyNotice}</View>
         ) : null}
-      </View>
+      </ScrollView>
     </SafeAreaView>
   )
 }
 
 const makeS = () => StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
+  scroll: { flex: 1 },
   body: {
-    flex: 1,
+    flexGrow: 1,
     padding: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  kicker: {
-    textTransform: 'uppercase',
+  status: {
+    alignItems: 'center',
+    marginTop: 18,
+  },
+  progress: {
+    width: 120,
+    height: 3,
+    borderRadius: 999,
+    overflow: 'hidden',
+    backgroundColor: C.borderStrong,
     marginTop: 14,
   },
-  title: {
-    marginTop: 2,
-    marginBottom: 14,
-  },
-  pill: {
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 999,
-    backgroundColor: C.bgCard,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  pillDot: { width: 9, height: 9, borderRadius: 4.5, backgroundColor: C.accent },
+  progressFill: { width: '62%', height: '100%', borderRadius: 999, backgroundColor: C.accent },
   hint: { marginTop: 12, maxWidth: 240 },
-  errCard: {
+  actions: {
     width: '100%',
-    backgroundColor: C.redSoft,
-    borderColor: 'rgba(255,90,90,0.35)',
+    alignItems: 'stretch',
+    gap: 8,
+    marginTop: 18,
   },
-  errTitle: { marginBottom: 3 },
-  legacyCard: {
+  detail: { marginTop: 6 },
+  legacy: {
     width: '100%',
     backgroundColor: C.amberSoft,
-    borderColor: 'rgba(245,165,36,0.3)',
-    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 12,
+    padding: 10,
+    marginTop: 4,
   },
-  legacyStandalone: { marginTop: 18, marginBottom: 0 },
+  legacyStandalone: { width: '100%', marginTop: 18 },
   legacyTitle: { marginBottom: 3 },
-  primary: { width: '100%', marginBottom: 8, marginTop: 2 },
+  primary: { width: '100%' },
   ghost: { width: '100%' },
-  diagBtn: { width: '100%', marginTop: 8 },
+  diagBtn: { width: '100%' },
 })

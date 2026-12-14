@@ -6,11 +6,13 @@ import { Icon } from '../../src/components/Icon'
 import {
   Card,
   Elev,
+  GhostBtn,
   Kicker,
   PrimaryBtn,
   ScreenScroll,
   Txt,
 } from '../../src/components/ui'
+import { showAlert } from '../../src/components/AlertDialog'
 import { C, useStyles } from '../../src/lib/theme'
 import { useDir, useT } from '../../src/lib/strings'
 import {
@@ -23,8 +25,8 @@ import {
   withRequirements,
   type PackageResult,
 } from '../../src/lib/linuxPackages'
-import { linuxBootstrap, linuxStatus, type LinuxGuestStatus } from '../../src/lib/mochiRuntime'
-import { DEFAULT_DISTRO, type DistroId } from '../../src/lib/linuxDistro'
+import { bootstrapDefaultDistro, bootstrapDistroSwitch, linuxBootstrap, linuxStatus, type LinuxGuestStatus } from '../../src/lib/mochiRuntime'
+import { DEFAULT_DISTRO, distroIdFromName, type DistroId } from '../../src/lib/linuxDistro'
 
 /**
  * Onboarding step 1 — the environment (mockup 16).
@@ -112,6 +114,7 @@ export default function Environment() {
   const [installingPackages, setInstallingPackages] = useState(false)
   const [stage, setStage] = useState<InstallStage | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [selected, setSelected] = useState<string[]>(defaultsPackageIds())
   const [results, setResults] = useState<Record<string, PackageResult>>({})
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ languages: true, build: true })
@@ -137,13 +140,22 @@ export default function Environment() {
         setInstalled(st)
         // Returning to Step 1 with an already-installed guest shouldn't keep
         // defaults ticked and trap the primary button on "Install selected".
-        if (st?.bootstrapped) setSelected([])
+        // Reflect the guest that is actually installed, so the tiles never
+        // show Alpine selected above a ready card naming Ubuntu.
+        if (st?.bootstrapped) {
+          setSelected([])
+          setDistro(distroIdFromName(st.distro))
+        }
       })
       .catch(() => {})
   }, [])
 
   const guestReady = !!installed?.bootstrapped
   const busy = installing || installingPackages
+  // The tiles double as a switch: a ready guest plus another tile means the
+  // primary action re-provisions (bootstrap removes the old rootfs on a stamp
+  // mismatch, so next() confirms before calling runInstall()).
+  const distroSwitch = guestReady && distro !== distroIdFromName(installed?.distro)
   const toggle = (id: string) => {
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
   }
@@ -186,21 +198,85 @@ export default function Environment() {
     }
   }
 
-  const runInstall = async () => {
+  const runInstall = async (opts: { confirmed?: boolean } = {}) => {
     if (installing) return
     setInstalling(true)
     setError(null)
+    setNotice(null)
     setResults({})
     setStage({ kind: 'download' })
     try {
-      const r = await linuxBootstrap(distro)
+      // guestReady comes from the last mount poll; it can still be null here
+      // (poll in flight or failed). Resolve the real status before choosing a
+      // bootstrap: guessing could hand the native side a different distro id
+      // than the installed guest, which is a switch — it deletes the old
+      // rootfs and everything in it.
+      let cur = installed
+      if (!cur) cur = await linuxStatus().catch(() => null)
+      const curReady = !!cur?.bootstrapped
+      const curId = cur?.distro ? distroIdFromName(cur.distro) : null
+      // A tree on disk that cannot run (an interrupted reset: rootfs/etc is
+      // there, bin/proot is not) is still a guest. Treat it exactly like a
+      // ready one, so picking another tile confirms a switch and the current
+      // tile repairs that guest in place rather than switching distros.
+      const curGuest = curReady || !!cur?.guestTree
+      if (curReady && cur !== installed) setInstalled(cur)
+      if (curGuest && curId !== distro && !opts.confirmed) {
+        // Only when the mount poll had not landed yet (next() confirms its own
+        // switch and passes confirmed:true). Same destructive copy either way.
+        const picked = await showAlert(
+          t('setup.env.switch.title'),
+          t('setup.env.switch.body', {
+            current: distroName(curId),
+            next: distroName(distro),
+          }),
+          [
+            { text: t('common.cancel'), style: 'cancel' },
+            { text: t('setup.env.switch.confirm'), style: 'destructive' },
+          ],
+        )
+        if (picked.style === 'cancel') return
+      }
+      // Three distinct intents:
+      //  - guest on disk, same tile → re-bootstrap in place (never switch)
+      //  - guest on disk, other tile → confirmed switch (wipes old rootfs)
+      //  - no guest → fresh install; the default tile keeps the OTA fallback
+      const r: { ok: boolean; steps: string; error?: string; fallback?: boolean } | null = curGuest
+        ? curId === distro
+          ? await bootstrapDefaultDistro()
+          : await bootstrapDistroSwitch(distro)
+        : distro !== DEFAULT_DISTRO
+          ? await linuxBootstrap(distro)
+          : await bootstrapDefaultDistro()
       if (!r || r.ok === false) {
         const detail = r?.error || (r?.steps && r.steps !== '[]' ? r.steps : '')
         setError(detail ? `${t('setup.env.installFailed')}\n${detail}` : t('setup.env.installFailed'))
+        // A failed switch has already deleted the old rootfs on the native
+        // side (bootstrap removes it before downloading). Re-read the real
+        // status so the ready card, the tiles and the primary label stop
+        // claiming a guest that is no longer on disk.
+        const after = await linuxStatus().catch(() => null)
+        setInstalled(after)
+        // Only follow a guest that is really on disk. With nothing installed
+        // there is no distro to follow, and a null/`"null"` distro would map
+        // to Ubuntu — turning a failed Alpine install into an Ubuntu download
+        // on the next tap.
+        if ((after?.bootstrapped || after?.guestTree) && after?.distro) {
+          setDistro(distroIdFromName(after.distro))
+        }
         return
       }
       const st = await linuxStatus().catch(() => null)
       setInstalled(st)
+      // An older native can reject the bundled Alpine guest, in which case
+      // bootstrapDefaultDistro installs Ubuntu. Follow the guest that actually
+      // installed so the tiles and primary button never claim Alpine is
+      // selected above an Ubuntu guest (and never offer a switch that would
+      // just repeat the fallback).
+      if (st?.bootstrapped) {
+        setDistro(distroIdFromName(st.distro))
+        setNotice(r?.fallback ? t('setup.env.fallback.ubuntu') : null)
+      }
       let allOk = true
       if (selected.length) {
         const res = await installSelected()
@@ -220,14 +296,35 @@ export default function Environment() {
   }
 
   const next = async () => {
-    // A live install must finish (it swallows the screen otherwise); a done
-    // guest with newly ticked packages installs just those, then advances if
-    // all succeeded (failures stay on screen so the user can inspect/retry).
+    // A live install must finish (it swallows the screen otherwise). A ready
+    // guest with another distro tile picked re-provisions — the bootstrap
+    // stamp mismatch removes the old rootfs, so confirm first. Otherwise a
+    // ready guest with newly ticked packages installs just those, then
+    // advances if all succeeded (failures stay on screen so the user can
+    // inspect/retry, with "Continue anyway" below as the explicit escape).
     if (installing) return
-    if (guestReady && selected.length) {
-      const res = await installSelected()
-      if (!res.length || res.some((item) => !item.ok)) return
-    } else if (!guestReady) {
+    if (guestReady) {
+      if (distroSwitch) {
+        const picked = await showAlert(
+          t('setup.env.switch.title'),
+          t('setup.env.switch.body', {
+            current: distroName(distroIdFromName(installed?.distro)),
+            next: distroName(distro),
+          }),
+          [
+            { text: t('common.cancel'), style: 'cancel' },
+            { text: t('setup.env.switch.confirm'), style: 'destructive' },
+          ],
+        )
+        if (picked.style === 'cancel') return
+        await runInstall({ confirmed: true })
+        return
+      }
+      if (selected.length) {
+        const res = await installSelected()
+        if (!res.length || res.some((item) => !item.ok)) return
+      }
+    } else {
       await runInstall()
       return
     }
@@ -275,9 +372,11 @@ export default function Environment() {
   const primaryLabel = busy
     ? t('setup.env.btn.installing')
     : guestReady
-      ? selected.length
-        ? t('setup.env.btn.installSelected')
-        : t('common.continue')
+      ? distroSwitch
+        ? t('setup.env.btn.switchDistro', { distro: distroName(distro) })
+        : selected.length
+          ? t('setup.env.btn.installSelected')
+          : t('common.continue')
       : t('setup.env.btn.installContinue')
 
   return (
@@ -308,6 +407,10 @@ export default function Environment() {
               </Txt>
             </View>
           </View>
+        ) : null}
+
+        {notice ? (
+          <Txt size={11.5} color={C.amber} style={s.notice}>{notice}</Txt>
         ) : null}
 
         <Kicker style={s.kickerFirst}>{t('setup.env.distro.kicker')}</Kicker>
@@ -486,6 +589,13 @@ export default function Environment() {
               {primaryLabel}
             </Txt>
           </PrimaryBtn>
+          {guestReady && failures.length ? (
+            <GhostBtn
+              label={t('setup.env.btn.continueAnyway')}
+              onPress={() => router.push('/onboarding/thinker')}
+              disabled={busy}
+            />
+          ) : null}
         </View>
       </ScreenScroll>
     </SafeAreaView>
@@ -508,6 +618,7 @@ const makeS = () => StyleSheet.create({
     marginBottom: 10,
   },
   readySub: { marginTop: 2 },
+  notice: { marginBottom: 10, lineHeight: 16 },
   kickerFirst: { marginTop: 2 },
   tiles: { gap: 6, marginBottom: 10 },
   tile: {

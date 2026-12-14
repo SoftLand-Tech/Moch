@@ -42,6 +42,10 @@ let mockGw: {
   token: string | null
   workspace: string | null
   error: string | null
+  /** The Moch gateway (docs/RUST-GATEWAY.md §6); absent on an older runtime. */
+  mochPort?: number | null
+  mochReady?: boolean
+  mochError?: string | null
 } | null = {
   running: true,
   ready: false,
@@ -276,6 +280,78 @@ async function main() {
     gw.connConfig.get()?.host === `127.0.0.1:${bootGateway.port}` && gw.connConfig.get()?.token === 'tok-abc',
   )
   gw.disconnect()
+
+  // ── 1b. The Moch gateway as the dial target (docs/RUST-GATEWAY.md §7) ────
+  // bootGateway plays Hermes, the identity host; mochServer plays the Moch
+  // gateway. The socket must go to mochPort while `host` keeps Hermes' port.
+  const { httpBase } = require_('../src/lib/http') as typeof import('../src/lib/http')
+  const { backendIdentityOf } = require_('../src/lib/backendIdentity') as typeof import('../src/lib/backendIdentity')
+  const mochServer = await startReadyGateway()
+  const mochHost = `127.0.0.1:${mochServer.port}`
+  const mochUrl = `ws://${mochHost}/api/ws`
+  const hermesHost = `127.0.0.1:${bootGateway.port}`
+  const mochInfo = {
+    running: true, ready: true, port: bootGateway.port, token: 'tok-abc', workspace: '/tmp/ws', error: null,
+    mochPort: mochServer.port, mochReady: true,
+  }
+
+  await resetGateway()
+  kv.set('hermes.connection.host.v2', hermesHost)
+  kv.set('hermes.connection.tls.v2', '0')
+  kv.set('hermes.gateway.token', 'stale-token')
+  mockGw = mochInfo
+  dialUrls.length = 0
+  await gw.retryNow().catch(() => {})
+  check(
+    'a ready Moch gateway receives the socket while host keeps Hermes\' port',
+    gw.connectionState.get() === 'open' && dialUrls[0] === mochUrl &&
+      gw.connConfig.get()?.host === hermesHost && gw.connConfig.get()?.wsHost === mochHost,
+    `url=${dialUrls.join(',')} host=${gw.connConfig.get()?.host}`,
+  )
+  check(
+    'wsHost is never persisted: the saved host still names Hermes',
+    kv.get('hermes.connection.host.v2') === hermesHost && ![...kv.values()].some((v) => v.includes(mochHost)),
+  )
+  check('REST stays on Hermes\' port', httpBase(gw.connConfig.get()!) === `http://${hermesHost}`)
+  check(
+    'the backend fingerprint ignores wsHost',
+    backendIdentityOf(gw.connConfig.get()!) === backendIdentityOf({ host: hermesHost, token: 'tok-abc', tls: false }),
+  )
+  gw.disconnect()
+
+  // The target is read again AFTER the readiness wait: a dial that begins
+  // while the native runtime is still initialising sees no gateway info at
+  // first, and must still land on the Moch gateway once the wait ends. This
+  // needs the retry path (a saved config dials directly); without a saved
+  // token retryNow takes the boot path, which waits before dialing at all.
+  await resetGateway()
+  kv.set('hermes.connection.host.v2', hermesHost)
+  kv.set('hermes.connection.tls.v2', '0')
+  kv.set('hermes.gateway.token', 'stale-token')
+  let probes = 0
+  onGatewayProbe = () => { probes++; mockGw = probes === 1 ? null : mochInfo }
+  dialUrls.length = 0
+  await gw.retryNow().catch(() => {})
+  onGatewayProbe = null
+  check(
+    'the dial target comes from the readiness probe, not from before the wait',
+    gw.connectionState.get() === 'open' && probes === 2 && dialUrls.length === 1 && dialUrls[0] === mochUrl,
+    `probes=${probes} url=${dialUrls.join(',')}`,
+  )
+  gw.disconnect()
+
+  // A stale target must not survive: when the gateway stops being ready the
+  // next dial falls back to Hermes and drops wsHost.
+  mockGw = { ...mochInfo, mochReady: false }
+  dialUrls.length = 0
+  await gw.retryNow().catch(() => {})
+  check(
+    'a stale wsHost is dropped when the gateway is not ready',
+    gw.connectionState.get() === 'open' && dialUrls[0] === embeddedUrl && !('wsHost' in (gw.connConfig.get() ?? {})),
+    `url=${dialUrls.join(',')}`,
+  )
+  gw.disconnect()
+  await closeServer(mochServer.wss)
   await closeServer(bootGateway.wss)
   globalThis.WebSocket = originalWebSocket
 

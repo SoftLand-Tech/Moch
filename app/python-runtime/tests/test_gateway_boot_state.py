@@ -235,5 +235,102 @@ class SupervisedBootTests(unittest.TestCase):
         self.assertFalse(gs._STATE["boot_gave_up"])
 
 
+class FastBootDeferAndTimingTests(unittest.TestCase):
+    """Deferred agent boot, adaptive polling, and MOCH_BOOT_TIMING gating."""
+
+    def test_ready_poll_delay_scales_up(self):
+        self.assertEqual(gs._ready_poll_delay(0.0), 0.02)
+        self.assertEqual(gs._ready_poll_delay(0.9), 0.02)
+        self.assertEqual(gs._ready_poll_delay(1.0), 0.05)
+        self.assertEqual(gs._ready_poll_delay(3.0), 0.10)
+        self.assertEqual(gs._ready_poll_delay(8.0), 0.25)
+
+    def test_hermes_boot_defers_run_agent_when_flag_set(self):
+        import io
+        import os
+        import tempfile
+        import types
+        import moch.hermes_boot as hb
+
+        saved_report = hb._BOOT_REPORT
+        saved_preloaded = hb._AGENT_PRELOADED
+        saved_defer = os.environ.get("MOCH_DEFER_AGENT_BOOT")
+        saved_timing = os.environ.get("MOCH_BOOT_TIMING")
+        saved_home = os.environ.get("HERMES_HOME")
+        saved_ws = os.environ.get("MOCH_WORKSPACE")
+        saved_tmp = os.environ.get("TMPDIR")
+        saved_run_agent = sys.modules.get("run_agent")
+        imported = []
+
+        fake_run_agent = types.ModuleType("run_agent")
+
+        class _TrackingLoader:
+            pass
+
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                os.environ["HERMES_HOME"] = str(Path(td) / ".hermes")
+                os.environ["MOCH_DEFER_AGENT_BOOT"] = "1"
+                os.environ["MOCH_BOOT_TIMING"] = "1"
+                hb._BOOT_REPORT = None
+                hb._AGENT_PRELOADED = False
+
+                def fail_import(*args, **kwargs):
+                    imported.append(args)
+                    raise AssertionError("run_agent must not import during deferred boot()")
+
+                # Prove boot() succeeds without importing run_agent at all.
+                sys.modules.pop("run_agent", None)
+                stderr_buf = io.StringIO()
+                with mock.patch("sys.stderr", stderr_buf):
+                    report = hb.boot()
+                self.assertTrue(report["ok"])
+                self.assertTrue(report.get("deferred"))
+                self.assertNotIn("run_agent", sys.modules)
+                self.assertIn("[moch-boot-timing]", stderr_buf.getvalue())
+
+                # Now preload_agent() imports run_agent and flips deferred=False.
+                sys.modules["run_agent"] = fake_run_agent
+                stderr_buf = io.StringIO()
+                with mock.patch("sys.stderr", stderr_buf):
+                    pre = hb.preload_agent()
+                self.assertFalse(pre.get("deferred"))
+                self.assertIn("[moch-boot-timing]", stderr_buf.getvalue())
+                # Second call is idempotent.
+                self.assertIs(hb.preload_agent(), pre)
+        finally:
+            hb._BOOT_REPORT = saved_report
+            hb._AGENT_PRELOADED = saved_preloaded
+            if saved_run_agent is None:
+                sys.modules.pop("run_agent", None)
+            else:
+                sys.modules["run_agent"] = saved_run_agent
+            for k, v in (
+                ("MOCH_DEFER_AGENT_BOOT", saved_defer),
+                ("MOCH_BOOT_TIMING", saved_timing),
+                ("HERMES_HOME", saved_home),
+                ("MOCH_WORKSPACE", saved_ws),
+                ("TMPDIR", saved_tmp),
+            ):
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_boot_timing_quiet_by_default(self):
+        import io
+        import os
+
+        saved = os.environ.pop("MOCH_BOOT_TIMING", None)
+        try:
+            buf = io.StringIO()
+            with mock.patch("sys.stderr", buf):
+                gs._boot_timing("should-not-appear")
+            self.assertEqual(buf.getvalue(), "")
+        finally:
+            if saved is not None:
+                os.environ["MOCH_BOOT_TIMING"] = saved
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

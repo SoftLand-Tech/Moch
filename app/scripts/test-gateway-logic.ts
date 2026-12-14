@@ -5,6 +5,8 @@
 // AsyncStorage/SecureStore/react-native at module scope and cannot be imported
 // in plain node.
 type D = typeof import('../src/lib/dialTransport')
+/** The dial-target shape (host/token/tls + the optional Moch `wsHost`). */
+type DialTarget = import('../src/lib/dialTransport').DialTarget
 
 let d: D
 
@@ -77,6 +79,137 @@ async function main() {
     d.redactedUrl(target) === 'ws://127.0.0.1:9119/api/ws?token=***' &&
       d.redactedUrl(targetTls) === 'wss://box.tailnet.ts.net/api/ws?token=***' &&
       !d.redactedUrl({ ...target, token: '' } as typeof target & { token: string }).includes('sekret'),
+  )
+
+  // ── wsHost: the Moch gateway dial target (docs/RUST-GATEWAY.md §7) ──────
+  // `wsHost` is a SEPARATE dial target — REST and the backend fingerprint
+  // keep keying on `host`. Only the URL builders read it, as `wsHost ?? host`;
+  // the checks above pin the exact URLs of a dial without one.
+  const mochTarget: DialTarget = { ...target, wsHost: '127.0.0.1:9120' }
+  check(
+    'header dial with wsHost goes to the Moch gateway',
+    d.buildDialUrl(mochTarget, 'headers', null, 'salt') === 'ws://127.0.0.1:9120/api/ws',
+  )
+  check(
+    'query dial with wsHost goes to the Moch gateway',
+    d.buildDialUrl(mochTarget, 'query', null, 'salt') === 'ws://127.0.0.1:9120/api/ws?token=sekret-token',
+  )
+  check(
+    'a dial without wsHost (absent or explicitly undefined) keeps its exact URL — the fallback',
+    d.buildDialUrl(target, 'headers', null, 'salt') === 'ws://127.0.0.1:9119/api/ws' &&
+      d.buildDialUrl(target, 'query', null, 'salt') === 'ws://127.0.0.1:9119/api/ws?token=sekret-token' &&
+      d.buildDialUrl({ ...target, wsHost: undefined }, 'headers', null, 'salt') === 'ws://127.0.0.1:9119/api/ws' &&
+      d.buildDialUrl({ ...target, wsHost: undefined }, 'query', null, 'salt') === 'ws://127.0.0.1:9119/api/ws?token=sekret-token',
+  )
+  check(
+    'redactedUrl with wsHost names the Moch gateway and still hides the token',
+    d.redactedUrl(mochTarget) === 'ws://127.0.0.1:9120/api/ws?token=***',
+  )
+
+  // ── mochWsHost: live runtime info → dial host, or the fallback ──────────
+  // Every branch: no info at all, not ready, port missing / wrong type / not
+  // positive. Only "ready AND a positive numeric port" yields a dial host.
+  const noMoch: Array<[string, Parameters<typeof d.mochWsHost>[0]]> = [
+    ['undefined', undefined],
+    ['null', null],
+    ['{}', {}],
+    ['{ mochPort: 9120 }', { mochPort: 9120 }],
+    ['{ mochReady: true }', { mochReady: true }],
+    ['{ mochPort: 0, mochReady: true }', { mochPort: 0, mochReady: true }],
+    ['{ mochPort: null, mochReady: true }', { mochPort: null, mochReady: true }],
+    ['{ mochPort: 9120, mochReady: false }', { mochPort: 9120, mochReady: false }],
+    ["{ mochPort: '9120', mochReady: true }", { mochPort: '9120', mochReady: true }],
+    ["{ mochPort: 9120, mochReady: 'true' }", { mochPort: 9120, mochReady: 'true' }],
+  ]
+  for (const [label, gw] of noMoch) check(`mochWsHost(${label}) is undefined — no wsHost, dial Hermes directly`, d.mochWsHost(gw) === undefined)
+  check(
+    'mochWsHost is 127.0.0.1:<mochPort> exactly when the gateway is ready on a positive port',
+    d.mochWsHost({ mochPort: 9120, mochReady: true }) === '127.0.0.1:9120',
+  )
+
+  // ── withWsHost: the live value replaces a stale one on every dial ───────
+  const fresh: DialTarget = { ...target }
+  const set = d.withWsHost(fresh, '127.0.0.1:9120')
+  check('withWsHost sets wsHost on a config that had none', set.wsHost === '127.0.0.1:9120' && 'wsHost' in set)
+  check(
+    'withWsHost leaves the input untouched when setting',
+    !('wsHost' in fresh) && set !== fresh && set.host === fresh.host && set.token === fresh.token,
+  )
+  const stale: DialTarget = { ...target, wsHost: '127.0.0.1:9999' }
+  const replaced = d.withWsHost(stale, '127.0.0.1:9120')
+  check(
+    'withWsHost replaces an existing wsHost and keeps the rest of the config',
+    replaced.wsHost === '127.0.0.1:9120' && replaced.host === '127.0.0.1:9119' && replaced.token === 'sekret-token' && replaced.tls === false,
+  )
+  const removed = d.withWsHost(stale, undefined)
+  check(
+    'withWsHost removes the property entirely when the live value is undefined',
+    !('wsHost' in removed) && removed.wsHost === undefined && removed.host === '127.0.0.1:9119',
+  )
+  check(
+    'withWsHost never mutates its input, whichever way it goes',
+    stale.wsHost === '127.0.0.1:9999' && 'wsHost' in stale && replaced !== stale && removed !== stale,
+  )
+
+  // ── sanitizeWsHost: validateConfig keeps wsHost only when loopback ──────
+  check('sanitizeWsHost keeps a loopback wsHost', d.sanitizeWsHost('127.0.0.1:9120') === '127.0.0.1:9120')
+  check(
+    'sanitizeWsHost drops a non-loopback wsHost and undefined',
+    d.sanitizeWsHost('box.tailnet.ts.net:443') === undefined && d.sanitizeWsHost(undefined) === undefined,
+  )
+
+  // The dial() sequence, composed from the pure helpers (gateway.ts itself
+  // cannot load in plain node): whatever an earlier dial left on the config,
+  // the LIVE info decides the next one — replaced while the Moch gateway is
+  // up, gone when the runtime is older or the gateway is not ready.
+  const nextUp = d.withWsHost(stale, d.mochWsHost({ mochPort: 9121, mochReady: true }))
+  const nextDown = d.withWsHost(stale, d.mochWsHost({ mochPort: 9121, mochReady: false }))
+  const nextOldRuntime = d.withWsHost(stale, d.mochWsHost(null))
+  check('a stale wsHost is replaced by the live port on the next dial', nextUp.wsHost === '127.0.0.1:9121')
+  check(
+    'a stale wsHost is removed when the gateway is not ready or the runtime is older',
+    !('wsHost' in nextDown) && !('wsHost' in nextOldRuntime),
+  )
+  check(
+    'the fallback config dials host exactly as before',
+    d.buildDialUrl(nextDown, 'headers', null, 'salt') === 'ws://127.0.0.1:9119/api/ws' &&
+      d.buildDialUrl(nextOldRuntime, 'query', null, 'salt') === 'ws://127.0.0.1:9119/api/ws?token=sekret-token' &&
+      d.redactedUrl(nextDown) === 'ws://127.0.0.1:9119/api/ws?token=***',
+  )
+
+  // ── wsHost validation: only a real loopback port is a dial target ──────
+  // A port no socket can dial must fall back to `host`, not fail the dial.
+  const badPorts: Array<[string, unknown]> = [
+    ['NaN', NaN],
+    ['-1', -1],
+    ['Infinity', Infinity],
+    ['9120.5', 9120.5],
+    ['65536', 65536],
+    ['70000', 70000],
+  ]
+  for (const [label, mochPort] of badPorts) {
+    check(`mochWsHost refuses a port that is ${label}`, d.mochWsHost({ mochPort, mochReady: true }) === undefined)
+  }
+  check(
+    'mochWsHost accepts the first and the last real port',
+    d.mochWsHost({ mochPort: 1, mochReady: true }) === '127.0.0.1:1' &&
+      d.mochWsHost({ mochPort: 65535, mochReady: true }) === '127.0.0.1:65535',
+  )
+  check(
+    'sanitizeWsHost returns the normalized host',
+    d.sanitizeWsHost('http://127.0.0.1:9120/foo') === '127.0.0.1:9120' &&
+      d.sanitizeWsHost(' 127.0.0.1:9120 ') === '127.0.0.1:9120',
+  )
+  for (const bad of ['127.0.0.1:70000', '127.0.0.1:0', '127.0.0.1:9120.5', '127.0.0.1', 'box.tailnet.ts.net:443', '']) {
+    check(`sanitizeWsHost drops ${JSON.stringify(bad)}`, d.sanitizeWsHost(bad) === undefined)
+  }
+  check(
+    'an unusable port falls back to host instead of failing the dial',
+    (() => {
+      const cfg = d.withWsHost({ ...target, wsHost: '127.0.0.1:9999' }, d.mochWsHost({ mochPort: 70000, mochReady: true }))
+      const kept = d.sanitizeWsHost(cfg.wsHost)
+      return kept === undefined && d.buildDialUrl({ ...cfg, ...(kept ? { wsHost: kept } : {}) }, 'headers', null, 'salt') === 'ws://127.0.0.1:9119/api/ws'
+    })(),
   )
 
   // ── local-only retry host gate ───────────────────────────────────────────

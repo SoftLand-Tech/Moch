@@ -32,6 +32,7 @@ export default function TabsLayout() {
         tabBarHideOnKeyboard: true,
       }}
     >
+      <Tabs.Screen name="projects" />
       <Tabs.Screen name="chat" />
       <Tabs.Screen name="crew" options={ocHidden} />
       <Tabs.Screen name="fleet" options={ocHidden} />

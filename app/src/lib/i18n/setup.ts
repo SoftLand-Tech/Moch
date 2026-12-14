@@ -88,6 +88,8 @@ export const setup: Catalog = {
     'setup.env.linuxFallback': 'Linux',
     'setup.env.ready.title': 'Linux is ready',
     'setup.env.ready.sub': '{distro} · {size} MB — you can add packages below.',
+    'setup.env.fallback.ubuntu':
+      'This build predates the bundled Alpine guest, so Ubuntu 24.04 was installed instead. Update the app to get Alpine.',
     'setup.env.packages.kicker': 'Categorised Packages (One-Tap)',
     'setup.env.collapse': 'Collapse {name}',
     'setup.env.expand': 'Expand {name}',
@@ -149,6 +151,12 @@ export const setup: Catalog = {
     'setup.env.btn.installing': 'Installing…',
     'setup.env.btn.installSelected': 'Install selected packages',
     'setup.env.btn.installContinue': 'Install & Continue',
+    'setup.env.btn.switchDistro': 'Switch to {distro}',
+    'setup.env.btn.continueAnyway': 'Continue anyway',
+    'setup.env.switch.title': 'Replace the Linux guest?',
+    'setup.env.switch.body':
+      'Switching from {current} to {next} removes the installed guest — packages and files inside it are lost. The {next} guest installs now.',
+    'setup.env.switch.confirm': 'Replace guest',
 
     // ── Onboarding 2 · thinker (mockup 17) ───────────────────────────────
     'setup.thinker.kicker': 'STEP 2 OF 4',
@@ -250,6 +258,7 @@ export const setup: Catalog = {
     'setup.boot.connectionFailed': 'Connection failed',
     'setup.boot.retryCount': 'Retry #{n} — auto-retrying…',
     'setup.boot.connecting': 'Connecting to your agent…',
+    'setup.boot.startingAgent': 'Starting your agent — you can browse meanwhile',
     'setup.boot.connectingTry': 'Connecting to your agent… (try {n})',
     'setup.error.title': 'Something went wrong',
     'setup.error.body': 'Unexpected render error',
@@ -336,6 +345,8 @@ export const setup: Catalog = {
     'setup.env.linuxFallback': 'Linux',
     'setup.env.ready.title': 'Linux جاهز',
     'setup.env.ready.sub': '{distro} · {size} ميغابايت — يمكنك إضافة حزم أدناه.',
+    'setup.env.fallback.ubuntu':
+      'هذا الإصدار أقدم من ضيف Alpine المضمّن، لذا تم تثبيت Ubuntu 24.04 بدلاً منه. حدّث التطبيق للحصول على Alpine.',
     'setup.env.packages.kicker': 'حزم مصنّفة (بنقرة واحدة)',
     'setup.env.collapse': 'طيّ {name}',
     'setup.env.expand': 'توسيع {name}',
@@ -394,6 +405,12 @@ export const setup: Catalog = {
     'setup.env.btn.installing': 'جارٍ التثبيت…',
     'setup.env.btn.installSelected': 'تثبيت الحزم المحددة',
     'setup.env.btn.installContinue': 'تثبيت ومتابعة',
+    'setup.env.btn.switchDistro': 'التبديل إلى {distro}',
+    'setup.env.btn.continueAnyway': 'المتابعة على أي حال',
+    'setup.env.switch.title': 'استبدال ضيف Linux؟',
+    'setup.env.switch.body':
+      'التبديل من {current} إلى {next} يحذف الضيف المثبّت — ستفقد الحزم والملفات الموجودة داخله. سيتم تثبيت ضيف {next} الآن.',
+    'setup.env.switch.confirm': 'استبدال الضيف',
 
     // ── التهيئة 2 · المفكّر ─────────────────────────────────────────────
     'setup.thinker.kicker': 'الخطوة 2 من 4',
@@ -495,6 +512,7 @@ export const setup: Catalog = {
     'setup.boot.connectionFailed': 'فشل الاتصال',
     'setup.boot.retryCount': 'المحاولة #{n} — إعادة تلقائية…',
     'setup.boot.connecting': 'جارٍ الاتصال بوكيلك…',
+    'setup.boot.startingAgent': 'جارٍ تشغيل وكيلك — يمكنك التصفح في هذه الأثناء',
     'setup.boot.connectingTry': 'جارٍ الاتصال بوكيلك… (المحاولة {n})',
     'setup.error.title': 'حدث خطأ ما',
     'setup.error.body': 'خطأ عرض غير متوقّع',
@@ -578,6 +596,8 @@ export const setup: Catalog = {
     'setup.env.linuxFallback': 'Linux',
     'setup.env.ready.title': 'Linux 已就绪',
     'setup.env.ready.sub': '{distro} · {size} MB —— 你可以在下方添加软件包。',
+    'setup.env.fallback.ubuntu':
+      '此版本早于内置的 Alpine 客户机，因此改为安装 Ubuntu 24.04。更新应用即可获得 Alpine。',
     'setup.env.packages.kicker': '分类软件包（一键安装）',
     'setup.env.collapse': '收起{name}',
     'setup.env.expand': '展开{name}',
@@ -636,6 +656,12 @@ export const setup: Catalog = {
     'setup.env.btn.installing': '正在安装…',
     'setup.env.btn.installSelected': '安装所选软件包',
     'setup.env.btn.installContinue': '安装并继续',
+    'setup.env.btn.switchDistro': '切换到 {distro}',
+    'setup.env.btn.continueAnyway': '仍然继续',
+    'setup.env.switch.title': '替换 Linux 客户机？',
+    'setup.env.switch.body':
+      '从 {current} 切换到 {next} 会删除已安装的客户机——其中的软件包和文件将丢失。现在将安装 {next} 客户机。',
+    'setup.env.switch.confirm': '替换客户机',
 
     // ── 新手引导 2 · 思考器 ──────────────────────────────────────────────
     'setup.thinker.kicker': '第 2 步，共 4 步',
@@ -729,6 +755,7 @@ export const setup: Catalog = {
     'setup.boot.connectionFailed': '连接失败',
     'setup.boot.retryCount': '第 {n} 次重试——正在自动重连…',
     'setup.boot.connecting': '正在连接你的智能体…',
+    'setup.boot.startingAgent': '正在启动你的智能体 — 期间可以正常浏览',
     'setup.boot.connectingTry': '正在连接你的智能体…（第 {n} 次尝试）',
     'setup.error.title': '出了点问题',
     'setup.error.body': '意外的渲染错误',
@@ -819,6 +846,8 @@ export const setup: Catalog = {
     'setup.env.linuxFallback': 'Linux',
     'setup.env.ready.title': 'Linux est prêt',
     'setup.env.ready.sub': '{distro} · {size} Mo — vous pouvez ajouter des paquets ci-dessous.',
+    'setup.env.fallback.ubuntu':
+      'Cette version est antérieure à l’invité Alpine intégré ; Ubuntu 24.04 a donc été installé à la place. Mettez l’application à jour pour obtenir Alpine.',
     'setup.env.packages.kicker': 'Paquets classés (en un geste)',
     'setup.env.collapse': 'Réduire {name}',
     'setup.env.expand': 'Développer {name}',
@@ -878,6 +907,12 @@ export const setup: Catalog = {
     'setup.env.btn.installing': 'Installation…',
     'setup.env.btn.installSelected': 'Installer les paquets sélectionnés',
     'setup.env.btn.installContinue': 'Installer et continuer',
+    'setup.env.btn.switchDistro': 'Passer à {distro}',
+    'setup.env.btn.continueAnyway': 'Continuer quand même',
+    'setup.env.switch.title': 'Remplacer l’invité Linux ?',
+    'setup.env.switch.body':
+      'Passer de {current} à {next} supprime l’invité installé — les paquets et fichiers qu’il contient sont perdus. L’invité {next} s’installe maintenant.',
+    'setup.env.switch.confirm': 'Remplacer l’invité',
 
     // ── Onboarding 2 · penseur ───────────────────────────────────────────
     'setup.thinker.kicker': 'ÉTAPE 2 SUR 4',
@@ -983,6 +1018,7 @@ export const setup: Catalog = {
     'setup.boot.connectionFailed': 'Échec de la connexion',
     'setup.boot.retryCount': 'Nouvelle tentative #{n} — reconnexion automatique…',
     'setup.boot.connecting': 'Connexion à votre agent…',
+    'setup.boot.startingAgent': 'Démarrage de votre agent — vous pouvez naviguer en attendant',
     'setup.boot.connectingTry': 'Connexion à votre agent… (essai {n})',
     'setup.error.title': 'Une erreur est survenue',
     'setup.error.body': 'Erreur de rendu inattendue',

@@ -1,3 +1,5 @@
+use crate::hermes_sup;
+use crate::opencode_sup;
 use crate::state::{get_config, jni_download_file, RuntimeConfig};
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
@@ -7,13 +9,15 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const PROOT_URL: &str =
-    "https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.104_aarch64.deb";
+    "https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.105_aarch64.deb";
 pub const LIBTALLOC_URL: &str =
     "https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb";
 pub const SHMEM_URL: &str =
@@ -24,7 +28,7 @@ pub const UBUNTU_URL: &str =
 pub const DEBIAN_URL: &str =
     "https://github.com/debuerreotype/docker-debian-artifacts/raw/dist-arm64v8/bookworm/oci/blobs/rootfs.tar.gz";
 
-pub const PROOT_SHA256: &str = "deecd14c8f2e05f2235d9edddc211ba288033091e10dbc06c0619a5af6f064db";
+pub const PROOT_SHA256: &str = "da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439";
 pub const LIBTALLOC_SHA256: &str = "556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7";
 pub const SHMEM_SHA256_REAL: &str = "0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6";
 pub const UBUNTU_SHA256: &str = "04207713ece899c3740823d33690441ad3a7f0ded1101aca744e2b0f37ac7ff2";
@@ -54,9 +58,28 @@ pub const GUEST_PATH_PREFIX: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/u
 const DNS_RESOLV: &str = "nameserver 8.8.8.8\nnameserver 1.1.1.1\n";
 
 static SIZE_MB_CACHE: OnceLock<Mutex<Option<f64>>> = OnceLock::new();
+const SIZE_CACHE_FILE: &str = ".rootfs-size-mb";
 
 fn size_cache() -> &'static Mutex<Option<f64>> {
     SIZE_MB_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn read_size_cache_file(linux_dir: &Path) -> Option<f64> {
+    fs::read_to_string(linux_dir.join(SIZE_CACHE_FILE))
+        .ok()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+}
+
+fn write_size_cache_file(linux_dir: &Path, mb: f64) {
+    let _ = fs::write(linux_dir.join(SIZE_CACHE_FILE), format!("{mb:.1}\n"));
+}
+
+pub(crate) fn invalidate_size_cache(linux_dir: &Path) {
+    if let Ok(mut c) = size_cache().lock() {
+        *c = None;
+    }
+    let _ = fs::remove_file(linux_dir.join(SIZE_CACHE_FILE));
 }
 
 pub fn pinned_sha256(url: &str) -> Option<&'static str> {
@@ -412,6 +435,70 @@ struct ProvisionStamp {
     rootfs: Option<String>,
 }
 
+/// What to do with an existing rootfs on the bundled path.
+#[derive(Debug, PartialEq, Eq)]
+enum RootfsAction {
+    /// Leave the tree alone: it matches the bundle and is complete.
+    Keep,
+    /// The tree is current but proot or a shim library vanished: copy just
+    /// those files back from the bundle. Packages stay installed.
+    RepairInPlace,
+    /// Different or unknown tree, or a rootfs that cannot be repaired:
+    /// replace it wholesale.
+    Rebuild,
+}
+
+fn bundled_rootfs_action(
+    stamp_rootfs: Option<&str>,
+    expected: &str,
+    rootfs_ok: bool,
+    proot_ok: bool,
+    libs_ok: bool,
+) -> RootfsAction {
+    if stamp_rootfs != Some(expected) {
+        // Different distro (a switch) or no stamp at all — not salvageable.
+        return RootfsAction::Rebuild;
+    }
+    // A half-deleted tree (an interrupted reset can leave bin/proot and the
+    // shims while rootfs/etc is gone) must be REPLACED, never overlaid: the
+    // bundle would unpack on top of stale files, and a venv that kept
+    // bin/python3 plus its marker still passes the installed check. This must
+    // come before the completeness check — both Keep and RepairInPlace assume
+    // a live tree.
+    if !rootfs_ok {
+        return RootfsAction::Rebuild;
+    }
+    if proot_ok && libs_ok {
+        return RootfsAction::Keep;
+    }
+    // Matching stamp and a real tree: only the launcher/shim files are gone,
+    // so restore them without touching what the user installed.
+    RootfsAction::RepairInPlace
+}
+
+/// What bootstrap() will do to the tree on disk. ONE decision function, so
+/// status()'s `reinstall_replaces` warning can never disagree with the action
+/// an actual reinstall takes.
+fn rootfs_action(
+    bundled: bool,
+    stamp_rootfs: Option<&str>,
+    expected: &str,
+    rootfs_ok: bool,
+    proot_ok: bool,
+    libs_ok: bool,
+) -> RootfsAction {
+    if bundled {
+        return bundled_rootfs_action(stamp_rootfs, expected, rootfs_ok, proot_ok, libs_ok);
+    }
+    // A download guest keeps a stamp-less tree (the Python mirror's rule);
+    // only a *different* stamp or a missing tree is rebuilt.
+    if !rootfs_ok || (stamp_rootfs.is_some() && stamp_rootfs != Some(expected)) {
+        RootfsAction::Rebuild
+    } else {
+        RootfsAction::Keep
+    }
+}
+
 fn read_stamp(linux_dir: &Path) -> ProvisionStamp {
     let path = linux_dir.join(STAMP_NAME);
     fs::read_to_string(path)
@@ -623,9 +710,103 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
     // 4. rootfs — BEFORE the shims, so ensure_shims sees the extracted tree
     // and picks the right guest shell (bash on Ubuntu/Debian, /bin/sh on
     // Alpine; a stock minirootfs has no bash).
-    if stamp.rootfs.is_some() && stamp.rootfs.as_deref() != Some(rootfs_id.as_str()) && rootfs.exists()
+    // A tree that never got its stamp (a partially extracted Alpine bundle,
+    // or a leftover download whose stamp write died) would pass the
+    // os-release probe below and only fail later at the completeness check
+    // with "reinstall from Settings". For the bundled path decide on the
+    // stamp instead: the bundle is local and cheap, so re-extract rather
+    // than leave a mis-sized tree. The decision itself lives in rootfs_action
+    // so status()'s reinstall warning cannot drift from it.
+    let rootfs_ok = rootfs.join("etc").join("os-release").exists();
+    let proot_ok = proot_bin.exists();
+    let libs_ok =
+        lib_dir.join("libtalloc.so.2").exists() && lib_dir.join("libandroid-shmem.so").exists();
+    // The bundled guest is complete only when proot AND both shim libs are
+    // present — os-release alone is not a guest (BUG-123's lesson). An
+    // interrupted reset can leave exactly this state with a matching stamp;
+    // status() then reports "not installed" and Settings offers Install, so
+    // repair from the local bundle instead of dead-ending on "reinstall from
+    // Settings" (which hits this same check).
+    let action = rootfs_action(
+        bundled,
+        stamp.rootfs.as_deref(),
+        rootfs_id.as_str(),
+        rootfs_ok,
+        proot_ok,
+        libs_ok,
+    );
+    // The bundled image is local: prove it is there BEFORE anything is deleted,
+    // otherwise a build that shipped without it turns "switch to Alpine" into
+    // "no guest at all" (the old rootfs was already removed by then).
+    if bundled && !cfg.guest_bundle_tar.exists() {
+        let e = format!(
+            "bundled Alpine image missing ({ALPINE_ASSET_NAME}) — this build was made without scripts/package-alpine-guest.sh output"
+        );
+        steps.push(format!("alpine bundle: FAILED {e}"));
+        let _ = fs::remove_dir_all(&tmp_base);
+        return json!({ "ok": false, "error": e, "steps": steps });
+    }
+    // Repair in place: the guest tree is intact and current, only proot or a
+    // shim library vanished (an interrupted reset can leave this). Re-extract
+    // just those files from the bundle — deleting the rootfs here would throw
+    // away every package the user installed, which the Settings dialog does
+    // not promise.
+    if bundled && rootfs.exists() && action == RootfsAction::RepairInPlace
     {
-        let _ = fs::remove_dir_all(&rootfs);
+        let staging = tmp_base.join("alpine_bundle");
+        let res = extract_tar_auto(&cfg.guest_bundle_tar, &staging).and_then(|_| {
+            for rel in ["bin/proot", "bin/lib/libtalloc.so.2", "bin/lib/libandroid-shmem.so"] {
+                let src = staging.join(rel);
+                if !src.exists() {
+                    continue;
+                }
+                let dst = cfg.linux_dir.join(rel);
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+                }
+                fs::copy(&src, &dst).map_err(|e| format!("copy {rel}: {e}"))?;
+            }
+            Ok(())
+        });
+        if let Err(e) = res {
+            steps.push(format!("alpine bundle: FAILED {e}"));
+            let _ = fs::remove_dir_all(&tmp_base);
+            return json!({ "ok": false, "error": e, "steps": steps });
+        }
+        if proot_bin.exists() {
+            let _ = fs::set_permissions(&proot_bin, fs::Permissions::from_mode(0o755));
+        }
+        if !proot_bin.exists() || !lib_dir.join("libtalloc.so.2").exists() || !lib_dir.join("libandroid-shmem.so").exists() {
+            let e = format!("{ALPINE_ASSET_NAME} could not repair bin/proot or the shim libraries");
+            steps.push(format!("alpine bundle: FAILED {e}"));
+            let _ = fs::remove_dir_all(&tmp_base);
+            return json!({ "ok": false, "error": e, "steps": steps });
+        }
+        steps.push("alpine bundle: repaired in place (offline)".to_string());
+    }
+    if rootfs.exists() && action == RootfsAction::Rebuild
+    {
+        // Processes may still be running inside the old tree (a distro
+        // switch): stop the guest services and let the Hermes supervisor exit
+        // before its rootfs disappears. Otherwise the old gateway keeps
+        // serving a deleted tree, and the supervisor respawns into a venv
+        // that no longer exists and gives up — leaving the gateway down until
+        // the app restarts.
+        if !hermes_sup::stop_gateway_and_wait(Duration::from_secs(15)) {
+            let e = "the old Linux guest is still shutting down — try again in a moment".to_string();
+            steps.push(format!("rootfs: FAILED {e}"));
+            let _ = fs::remove_dir_all(&tmp_base);
+            return json!({ "ok": false, "error": e, "steps": steps });
+        }
+        let _ = opencode_sup::stop_server();
+        if let Err(e) = fs::remove_dir_all(&rootfs) {
+            // Fail closed: a half-removed tree can still have etc/os-release,
+            // and proceeding would write the new stamp over stale files.
+            let e = format!("removing the old Linux guest: {e}");
+            steps.push(format!("rootfs: FAILED {e}"));
+            let _ = fs::remove_dir_all(&tmp_base);
+            return json!({ "ok": false, "error": e, "steps": steps });
+        }
     }
     if !rootfs.join("etc").join("os-release").exists() {
         if bundled {
@@ -665,13 +846,6 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
             }
             steps.push("rootfs: ok".to_string());
         }
-    } else if bundled && !proot_bin.exists() {
-        // os-release alone is not a guest (BUG-123's lesson): a tree whose
-        // proot went missing must fail loudly here, not at first exec.
-        let e = "bundled Alpine tree is incomplete (bin/proot missing) — reinstall from Settings".to_string();
-        steps.push(format!("alpine bundle: FAILED {e}"));
-        let _ = fs::remove_dir_all(&tmp_base);
-        return json!({ "ok": false, "error": e, "steps": steps });
     }
     let _ = fs::remove_dir_all(&tmp_base);
 
@@ -693,9 +867,11 @@ pub fn bootstrap(distro: &str) -> serde_json::Value {
     }
     steps.push("stamp: ok".to_string());
 
+    let mb = rootfs_size_mb(&rootfs);
     if let Ok(mut c) = size_cache().lock() {
-        *c = Some(rootfs_size_mb(&rootfs));
+        *c = Some(mb);
     }
+    write_size_cache_file(&cfg.linux_dir, mb);
 
     json!({
         "ok": true,
@@ -849,6 +1025,27 @@ pub fn build_guest_launch(
 }
 
 pub fn exec_in_guest(command: &str, timeout_s: u64) -> serde_json::Value {
+    exec_in_guest_inner(command, timeout_s, None)
+}
+
+/// Like `exec_in_guest`, but aborts — killing the guest command — when
+/// `cancel` flips true. The Hermes supervisor uses this so a guest-tree
+/// replacement can interrupt a long venv install instead of waiting for the
+/// 20-minute timeout; the venv marker is only written on success, so a retry
+/// re-runs the setup.
+pub fn exec_in_guest_cancellable(
+    command: &str,
+    timeout_s: u64,
+    cancel: &AtomicBool,
+) -> serde_json::Value {
+    exec_in_guest_inner(command, timeout_s, Some(cancel))
+}
+
+fn exec_in_guest_inner(
+    command: &str,
+    timeout_s: u64,
+    cancel: Option<&AtomicBool>,
+) -> serde_json::Value {
     let cfg = match get_config() {
         Ok(c) => c,
         Err(e) => return json!({ "ok": false, "error": e }),
@@ -865,11 +1062,19 @@ pub fn exec_in_guest(command: &str, timeout_s: u64) -> serde_json::Value {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // A cancellable child gets its own process group so cancelling kills
+    // proot AND the guest processes it traces. Killing only proot would
+    // detach its tracees (pip and friends), which would keep running against
+    // a guest tree that is being replaced.
+    if cancel.is_some() {
+        cmd.process_group(0);
+    }
 
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return json!({ "ok": false, "error": format!("spawn failed: {e}") }),
     };
+    let child_pid = child.id();
 
     let stdout_handle = child.stdout.take().map(|mut s| {
         std::thread::spawn(move || {
@@ -887,10 +1092,22 @@ pub fn exec_in_guest(command: &str, timeout_s: u64) -> serde_json::Value {
     });
 
     let deadline = Instant::now() + Duration::from_secs(timeout_s.max(1));
+    let mut cancelled = false;
     let exit_status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break Some(st),
             Ok(None) => {
+                if cancel.map(|c| c.load(Ordering::SeqCst)).unwrap_or(false) {
+                    cancelled = true;
+                    // Negative pid targets the whole process group, so the
+                    // guest command proot was tracing dies too. Fall back to
+                    // the direct child if the group is already gone.
+                    if unsafe { libc::kill(-(child_pid as i32), libc::SIGKILL) } != 0 {
+                        let _ = child.kill();
+                    }
+                    let _ = child.wait();
+                    break None;
+                }
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -910,7 +1127,11 @@ pub fn exec_in_guest(command: &str, timeout_s: u64) -> serde_json::Value {
             if let Some(h) = stderr_handle {
                 let _ = h.join();
             }
-            json!({ "ok": false, "error": "timeout" })
+            if cancelled {
+                json!({ "ok": false, "error": "cancelled" })
+            } else {
+                json!({ "ok": false, "error": "timeout" })
+            }
         }
         Some(st) => {
             let stdout = stdout_handle.and_then(|h| h.join().ok()).unwrap_or_default();
@@ -954,19 +1175,83 @@ pub fn status(walk: bool) -> serde_json::Value {
     let loader_ok = cfg.native_lib_dir.join(LOADER_LIB_NAME).exists();
     let size_mb = {
         let mut guard = size_cache().lock().unwrap();
-        if walk || guard.is_none() {
-            *guard = Some(rootfs_size_mb(&rootfs));
+        if walk {
+            let mb = rootfs_size_mb(&rootfs);
+            *guard = Some(mb);
+            write_size_cache_file(&cfg.linux_dir, mb);
+        } else if guard.is_none() {
+            // Serve the persisted size on cold start so app-launch status
+            // probes don't walk and stat() the entire rootfs + venv.
+            if let Some(cached) = read_size_cache_file(&cfg.linux_dir) {
+                *guard = Some(cached);
+            } else {
+                let mb = rootfs_size_mb(&rootfs);
+                *guard = Some(mb);
+                write_size_cache_file(&cfg.linux_dir, mb);
+            }
         }
         guard.unwrap_or(0.0)
     };
-    let installed = proot.exists() && os_release.exists();
+    // A tree on disk that cannot run: an interrupted reset can leave
+    // rootfs/etc/os-release without bin/proot. It is still the guest the user
+    // installed — a same-distro reinstall repairs it in place, a distro swap
+    // or a stale stamp replaces it — so callers must not treat it as blank.
+    let guest_tree = os_release.exists();
+    let installed = proot.exists() && guest_tree;
+    // Report whether reinstalling would REPLACE the tree. This must mirror
+    // bootstrap()'s decision exactly, or the destructive copy is a lie:
+    //  - bundled Alpine rebuilds on a missing or different stamp;
+    //  - a download guest (Ubuntu/Debian) keeps a stamp-less tree and only
+    //    rebuilds when the stamp names a *different* rootfs or the tree is gone.
+    // That covers a distro switch, a bundle bump (ALPINE_BUNDLE_STAMP changed
+    // with a new image, which this PR's release notes tell releasers to make)
+    // and a changed download pin — every case that takes the packages and the
+    // Hermes venv inside the guest with it. Gated on the TREE, not on
+    // `installed`: an incomplete tree is exactly the case that gets replaced.
+    let stamp = read_stamp(&cfg.linux_dir);
+    let expected = expected_rootfs_stamp(distro.as_deref());
+    let bundled_guest = expected == Some(ALPINE_BUNDLE_STAMP);
+    let reinstall_replaces = guest_tree
+        && match expected {
+            Some(want) => matches!(
+                rootfs_action(
+                    bundled_guest,
+                    stamp.rootfs.as_deref(),
+                    want,
+                    guest_tree,
+                    proot.exists(),
+                    cfg.linux_dir.join("bin").join("lib").join("libtalloc.so.2").exists()
+                        && cfg.linux_dir.join("bin").join("lib").join("libandroid-shmem.so").exists(),
+                ),
+                RootfsAction::Rebuild
+            ),
+            // Unknown guest: never cry wolf.
+            None => false,
+        };
     json!({
         "bootstrapped": installed,
-        "rootfs_exists": installed,
+        "rootfs_exists": guest_tree,
+        "guest_tree": guest_tree,
         "distro": distro,
         "loader_ok": loader_ok,
-        "size_mb": size_mb
+        "size_mb": size_mb,
+        "reinstall_replaces": reinstall_replaces
     })
+}
+
+/// The rootfs stamp a freshly-provisioned guest of this PRETTY_NAME would get:
+/// the bundle constant for Alpine, the pinned URL for a download.
+fn expected_rootfs_stamp(pretty_name: Option<&str>) -> Option<&'static str> {
+    let name = pretty_name.unwrap_or_default().to_ascii_lowercase();
+    if name.contains("alpine") {
+        Some(ALPINE_BUNDLE_STAMP)
+    } else if name.contains("ubuntu") {
+        Some(UBUNTU_URL)
+    } else if name.contains("debian") {
+        Some(DEBIAN_URL)
+    } else {
+        None
+    }
 }
 
 pub fn reset() -> serde_json::Value {
@@ -977,6 +1262,7 @@ pub fn reset() -> serde_json::Value {
         Ok(c) => c,
         Err(e) => return json!({ "ok": false, "error": e }),
     };
+    invalidate_size_cache(&cfg.linux_dir);
     if !cfg.linux_dir.exists() {
         return json!({ "ok": true, "removed": true, "leftovers": [] });
     }
@@ -1042,6 +1328,87 @@ mod tests {
     }
 
     #[test]
+    fn rootfs_action_matches_the_python_mirror_for_downloads() {
+        use RootfsAction::*;
+        let ubuntu = "https://example/ubuntu.tar.gz";
+        // A download guest keeps a stamp-less tree — the rule the Python
+        // mirror (test_linux_exec.py) pins, and the one status() must report
+        // so a plain Ubuntu/Debian reinstall does not warn about data loss.
+        assert_eq!(rootfs_action(false, None, ubuntu, true, true, true), Keep);
+        assert_eq!(rootfs_action(true, None, ALPINE_BUNDLE_STAMP, true, true, true), Rebuild);
+        // Matching stamp: keep, and still repairable in place when incomplete.
+        assert_eq!(rootfs_action(false, Some(ubuntu), ubuntu, true, true, true), Keep);
+        assert_eq!(rootfs_action(false, Some(ubuntu), ubuntu, true, false, false), Keep);
+        assert_eq!(
+            rootfs_action(true, Some(ALPINE_BUNDLE_STAMP), ALPINE_BUNDLE_STAMP, true, false, true),
+            RepairInPlace
+        );
+        // A different stamp is a switch/bundle bump: rebuild either way.
+        assert_eq!(rootfs_action(false, Some(ALPINE_BUNDLE_STAMP), ubuntu, true, true, true), Rebuild);
+        assert_eq!(rootfs_action(true, Some(ubuntu), ALPINE_BUNDLE_STAMP, true, true, true), Rebuild);
+        // No tree at all: rebuild.
+        assert_eq!(rootfs_action(false, Some(ubuntu), ubuntu, false, true, true), Rebuild);
+    }
+
+    #[test]
+    fn proot_pin_is_the_same_in_every_file() {
+        // The proot pin lives in four files: here, the Python mirror, the
+        // Alpine bundle script and the loader script. Termux drops each old
+        // build when it publishes a new one, so the pin gets bumped under
+        // pressure, and a file left behind is a 404 in some later build. The
+        // expectations come from the constants here, so a bump never needs
+        // to touch this test.
+        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let deb = PROOT_URL.rsplit('/').next().expect("proot url ends in a file name");
+        for rel in [
+            "../python-runtime/moch/linux_env.py",
+            "../../scripts/package-alpine-guest.sh",
+            "../../embedded/vendor-proot-loader.sh",
+        ] {
+            let text = std::fs::read_to_string(crate_dir.join(rel))
+                .unwrap_or_else(|e| panic!("{rel}: {e}"));
+            assert!(text.contains(deb), "{rel} does not pin {deb}");
+        }
+        // The loader script verifies its own hash (of the loader, not the
+        // package), so only these two carry the package digest.
+        for rel in ["../python-runtime/moch/linux_env.py", "../../scripts/package-alpine-guest.sh"] {
+            let text = std::fs::read_to_string(crate_dir.join(rel))
+                .unwrap_or_else(|e| panic!("{rel}: {e}"));
+            assert!(text.contains(PROOT_SHA256), "{rel} does not carry the proot sha256");
+        }
+    }
+
+    #[test]
+    fn expected_rootfs_stamp_matches_each_guest() {
+        assert_eq!(expected_rootfs_stamp(Some("Alpine Linux v3.22")), Some(ALPINE_BUNDLE_STAMP));
+        assert_eq!(expected_rootfs_stamp(Some("Ubuntu 24.04.4 LTS")), Some(UBUNTU_URL));
+        assert_eq!(expected_rootfs_stamp(Some("Debian GNU/Linux 12 (bookworm)")), Some(DEBIAN_URL));
+        assert_eq!(expected_rootfs_stamp(None), None);
+        assert_eq!(expected_rootfs_stamp(Some("Something Else")), None);
+    }
+
+    #[test]
+    fn bundled_rootfs_action_repairs_in_place_instead_of_wiping() {
+        use RootfsAction::*;
+        // Matching stamp, complete tree: nothing to do.
+        assert_eq!(bundled_rootfs_action(Some("s"), "s", true, true, true), Keep);
+        // Matching stamp, rootfs intact, proot/shim gone: repair, never wipe —
+        // the user's packages must survive a "reinstall".
+        assert_eq!(bundled_rootfs_action(Some("s"), "s", true, false, true), RepairInPlace);
+        assert_eq!(bundled_rootfs_action(Some("s"), "s", true, true, false), RepairInPlace);
+        assert_eq!(bundled_rootfs_action(Some("s"), "s", true, false, false), RepairInPlace);
+        // No tree left: rebuild from the bundle.
+        assert_eq!(bundled_rootfs_action(Some("s"), "s", false, false, false), Rebuild);
+        // Half-deleted tree (bin/proot + shims survived, rootfs/etc gone): an
+        // interrupted reset. Must be REPLACED, not overlaid.
+        assert_eq!(bundled_rootfs_action(Some("s"), "s", false, true, true), Rebuild);
+        assert_eq!(bundled_rootfs_action(Some("s"), "s", false, true, false), Rebuild);
+        // Another distro's stamp (a switch) or no stamp: rebuild.
+        assert_eq!(bundled_rootfs_action(Some("other"), "s", true, true, true), Rebuild);
+        assert_eq!(bundled_rootfs_action(None, "s", true, true, true), Rebuild);
+    }
+
+    #[test]
     fn resolve_guest_cwd_maps_workspace() {
         let tmp = std::env::temp_dir().join("moch-cwd-test");
         let proj = tmp.join("myproj");
@@ -1055,6 +1422,19 @@ mod tests {
             resolve_guest_cwd(Some("/workspace/../etc"), &tmp),
             ("/workspace".into(), None)
         );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rootfs_size_disk_cache_roundtrip_and_invalidate() {
+        let tmp = std::env::temp_dir().join(format!("moch-size-cache-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        assert_eq!(read_size_cache_file(&tmp), None);
+        write_size_cache_file(&tmp, 123.4);
+        assert_eq!(read_size_cache_file(&tmp), Some(123.4));
+        invalidate_size_cache(&tmp);
+        assert_eq!(read_size_cache_file(&tmp), None);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -12,7 +12,7 @@
  */
 
 import { NativeModules } from 'react-native'
-import { DEFAULT_DISTRO } from './linuxDistro'
+import { DEFAULT_DISTRO, distroIdFromName } from './linuxDistro'
 
 export interface MochiRuntimeStatus {
   running: boolean
@@ -27,6 +27,18 @@ export interface EmbeddedGatewayInfo {
   token: string | null
   workspace: string | null
   error: string | null
+  /**
+   * The Moch gateway (Rust, in-process — docs/RUST-GATEWAY.md §6): the app's
+   * WebSocket dial target once it is up. `port`, `ready`, `token` and `error`
+   * above keep their meaning — Hermes' gateway. Optional because an older
+   * native build reports none of them; absent means "not available", and the
+   * app dials Hermes directly (dialTransport.ts mochWsHost).
+   */
+  mochPort?: number | null
+  /** True once the Moch gateway's port is bound and accepts a connection. */
+  mochReady?: boolean
+  /** Why the Moch gateway failed to start, when it did. */
+  mochError?: string | null
   /** A non-fatal repair problem (e.g. the browser's MCP client). */
   warning?: string | null
 }
@@ -44,8 +56,8 @@ interface HermesBridgeModule {
    * (native default 30s) rather than omitted.
    */
   linuxExec(command: string, timeoutSec: number | null): Promise<LinuxExecResult>
-  linuxStatus(): Promise<{ bootstrapped: boolean; sizeMb: number; distro: string }>
-  linuxStatusLive(): Promise<{ bootstrapped: boolean; sizeMb: number; distro: string }>
+  linuxStatus(): Promise<{ bootstrapped: boolean; sizeMb: number; distro: string; reinstallReplaces?: boolean; guestTree?: boolean }>
+  linuxStatusLive(): Promise<{ bootstrapped: boolean; sizeMb: number; distro: string; reinstallReplaces?: boolean; guestTree?: boolean }>
   linuxReset(): Promise<boolean>
   linuxTermProbe(): Promise<{ pty: boolean; guest: boolean; shell: boolean; error?: string }>
   linuxTermStart(cols: number, rows: number): Promise<{ ok: boolean; alreadyRunning: boolean; error?: string }>
@@ -134,6 +146,19 @@ export interface LinuxGuestStatus {
   bootstrapped: boolean
   sizeMb: number
   distro: string
+  /**
+   * True when reinstalling would REPLACE the guest tree (a distro switch, or a
+   * bundle/download pin change), not just repair it. Everything installed
+   * inside the guest is lost, so confirm before bootstrapping.
+   */
+  reinstallReplaces?: boolean
+  /**
+   * True when a guest tree exists on disk even if it cannot run (an
+   * interrupted reset can leave etc/os-release without bin/proot). bootstrap
+   * repairs that tree in place or replaces it depending on the stamp, but it
+   * is never a blank slate: treat it as the installed guest.
+   */
+  guestTree?: boolean
 }
 
 // Serialize guest-mutating filesystem operations (bootstrap / reset) so two
@@ -167,11 +192,65 @@ export function linuxBootstrap(distro: string): Promise<{ ok: boolean; steps: st
  * DEFAULT_DISTRO first and fall back to ubuntu-24.04 on exactly that error.
  * A native that old has no bundled Alpine tree anyway; the user still gets a
  * working guest instead of a dead end.
+ *
+ * Fail closed on an existing guest: a bootstrap with a different distro id is
+ * a *switch*, and the native side re-provisions by deleting the old rootfs —
+ * every package and file inside it. Callers here only mean "make sure a guest
+ * exists" (Settings while its status is still loading, the thinker steps), so
+ * pin to the installed guest instead of silently replacing an Ubuntu/Debian
+ * install with Alpine. An explicit switch goes through the Environment screen,
+ * which confirms it first.
  */
-export async function bootstrapDefaultDistro(): Promise<{ ok: boolean; steps: string; error?: string } | null> {
+export async function bootstrapDefaultDistro(): Promise<{
+  ok: boolean
+  steps: string
+  error?: string
+  /** True when an older native rejected Alpine and Ubuntu was installed instead. */
+  fallback?: boolean
+  /** True when an installed guest was re-bootstrapped in place (no switch). */
+  existing?: boolean
+} | null> {
+  return bootstrapDistroInner({})
+}
+
+/**
+ * Explicit, user-confirmed distro switch. Skips the installed-guest pin above
+ * — callers must have shown a destructive confirmation first, because the
+ * native side deletes the old rootfs (and everything installed in it).
+ */
+export async function bootstrapDistroSwitch(distro: string): Promise<{
+  ok: boolean
+  steps: string
+  error?: string
+} | null> {
+  return bootstrapDistroInner({ switchTo: distro })
+}
+
+async function bootstrapDistroInner(opts: { switchTo?: string }): Promise<{
+  ok: boolean
+  steps: string
+  error?: string
+  fallback?: boolean
+  existing?: boolean
+} | null> {
+  if (opts.switchTo) return linuxBootstrap(opts.switchTo)
+  // If this throws, propagate: bootstrapping blind could wipe a guest we
+  // could not see. Callers surface the error and the user retries.
+  const st = await linuxStatus()
+  // `bootstrapped` needs a runnable guest; `guestTree` is any rootfs on disk.
+  // An interrupted reset leaves the tree (and every package in it) without
+  // bin/proot, which the native side then repairs (or rebuilds, if the stamp
+  // is stale). Pinning to the tree's distro keeps that a reinstall of the same
+  // guest; falling through to DEFAULT_DISTRO would switch the user to Alpine.
+  const onDisk = st?.distro ? distroIdFromName(st.distro) : null
+  if (st?.bootstrapped || st?.guestTree) {
+    const pinned = await linuxBootstrap(onDisk ?? DEFAULT_DISTRO)
+    return pinned ? { ...pinned, existing: true } : pinned
+  }
   const first = await linuxBootstrap(DEFAULT_DISTRO)
   if (!first || first.ok !== false || !/unsupported distro/i.test(first.error ?? '')) return first
-  return linuxBootstrap('ubuntu-24.04')
+  const second = await linuxBootstrap('ubuntu-24.04')
+  return second ? { ...second, fallback: true } : second
 }
 
 export function hasNativeOpencodeEnsure(): boolean {

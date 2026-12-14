@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react'
-import { View, Pressable, StyleSheet, Modal, ScrollView } from 'react-native'
+import { View, Pressable, StyleSheet, Modal, ScrollView, Linking } from 'react-native'
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { computed } from 'nanostores'
@@ -9,26 +9,32 @@ import * as Clipboard from 'expo-clipboard'
 import * as Haptics from 'expo-haptics'
 import { router } from 'expo-router'
 import { Icon } from '../../src/components/Icon'
+import { MochiMark } from '../../src/components/MochiMark'
 import { ScreenShell } from '../../src/components/ScreenShell'
 import { showAlert } from '../../src/components/AlertDialog'
 import {
   Card,
-  Divider,
+  DataChip,
+  Field,
   GhostBtn,
   HeaderButton,
-  Kicker,
-  Pill,
+  IconTile,
+  ListGroup,
+  PrimaryBtn,
+  Row,
   ScreenScroll,
+  SectionLabel,
   SheetBackdrop,
   SheetCard,
   SheetGrabber,
+  SheetHeader,
   Spinner,
+  Tag,
   Toggle,
   Txt,
-  Field,
-  PrimaryBtn,
+  ValueChip,
 } from '../../src/components/ui'
-import { C, useStyles, setTheme, THEME_OPTIONS, themeId, type ThemeId } from '../../src/lib/theme'
+import { C, useStyles, setTheme, THEME_OPTIONS, themeId } from '../../src/lib/theme'
 import { runtimeLogTail } from '../../src/lib/mochiRuntime'
 import { LOCALE_OPTIONS, localeAtom, setLocale, useDir, useT, tr } from '../../src/lib/strings'
 import {
@@ -69,11 +75,9 @@ import {
 import { parseAbout, readAbout, saveAbout, type AboutFields } from '../../src/lib/aboutMe'
 import { checkForMochUpdate, otaSupported, reloadIntoUpdate } from '../../src/lib/updates'
 
-/** Appearance cards: human captions owned by i18n, not by theme.ts. */
-const THEME_CAPTION_KEY: Record<ThemeId, string> = {
-  mocheme: 'settings.theme.mocheme.caption',
-  relay: 'settings.theme.relay.caption',
-}
+/** Where the footer links go — the app's own site and the project's issues. */
+const SETUP_GUIDE_URL = 'https://moch.softland.tech/setup.html'
+const ISSUES_URL = 'https://github.com/SoftLand-Tech/Moch/issues'
 
 export default function Settings() {
   const s = useStyles(makeS)
@@ -120,8 +124,20 @@ function useLinuxGuest() {
       // wipe that guest — and the fresh install goes through
       // bootstrapDefaultDistro so an OTA JS on a pre-Alpine native (which
       // rejects 'alpine' with "unsupported distro") falls back to ubuntu.
-      const r = await (st?.bootstrapped
-        ? linuxBootstrap(distroIdFromName(st.distro))
+      //
+      // `st` is null until the first poll lands, and "Install" is tappable in
+      // that window — so re-read the real status. The poll is also up to 60 s
+      // stale, so a Reset in that window leaves st saying "installed" for a
+      // directory that is already gone. Never fall back to the cached value:
+      // if this read fails, the outer catch reports it instead of guessing at
+      // a distro and re-provisioning (deleting) a guest.
+      // bootstrapDefaultDistro also pins to an installed guest, so this is
+      // belt-and-braces.
+      const fresh = await linuxStatus()
+      if (fresh) setSt(fresh)
+      const known = fresh
+      const r = await (known?.bootstrapped
+        ? linuxBootstrap(distroIdFromName(known.distro))
         : bootstrapDefaultDistro())
       if (!r || r.ok === false) {
         showAlert(
@@ -130,6 +146,11 @@ function useLinuxGuest() {
           [{ text: tr('chrome.alert.ok') }],
         )
         return
+      }
+      await refresh()
+      // An old native rejects Alpine and installs Ubuntu instead; say so.
+      if ((r as { fallback?: boolean }).fallback) {
+        showAlert(tr('setup.env.fallback.ubuntu'), undefined, [{ text: tr('chrome.alert.ok') }])
       }
     } catch (e) {
       showAlert(
@@ -154,6 +175,9 @@ function useLinuxGuest() {
         )
         return
       }
+      // The poll is 60 s: without this the row keeps claiming the guest is
+      // installed and the next Install would target the distro it just lost.
+      await refresh()
     } catch (e) {
       showAlert(
         tr('linux.reset.failed', { why: e instanceof Error ? e.message : String(e) }),
@@ -187,93 +211,6 @@ function useRuntimeInfo() {
     void requestBatteryExemption().then((r) => { if (r) setBattery(r) }).catch(() => {})
   }
   return { gw, battery, requestExemption }
-}
-
-// ── Small building blocks in the mockup's row-card language ─────────────────
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <View>
-      <Kicker>{title}</Kicker>
-      {children}
-    </View>
-  )
-}
-
-/** m-card as a settings group: zero padding, 1px soft separators between rows. */
-function Group({ children }: { children: React.ReactNode }) {
-  const s = useStyles(makeS)
-  const items = React.Children.toArray(children).filter(Boolean)
-  return (
-    <Card style={s.group}>
-      {items.map((child, i) => (
-        <React.Fragment key={i}>
-          {i > 0 ? <Divider /> : null}
-          {child}
-        </React.Fragment>
-      ))}
-    </Card>
-  )
-}
-
-interface RowProps {
-  label: string
-  sub?: string
-  /** Trailing value (mockup: accent links / textFaint muted values). */
-  value?: string
-  valueColor?: string
-  onPress?: () => void
-  danger?: boolean
-  chevron?: boolean
-  right?: React.ReactNode
-  disabled?: boolean
-  a11y?: string
-}
-
-function Row({ label, sub, value, valueColor, onPress, danger, chevron, right, disabled, a11y }: RowProps) {
-  const s = useStyles(makeS)
-  const dir = useDir()
-  const body = (
-    <View style={[s.rowInner, { flexDirection: dir.row }]}>
-      <View style={s.rowText}>
-        <Txt
-          size={12.5}
-          weight="700"
-          color={danger ? C.red : disabled ? C.textDim : C.text}
-          numberOfLines={2}
-        >
-          {label}
-        </Txt>
-        {sub ? (
-          <Txt size={10.5} color={C.textDim} style={s.rowSub}>
-            {sub}
-          </Txt>
-        ) : null}
-      </View>
-      {right}
-      {value ? (
-        <Txt size={12.5} weight="600" color={valueColor ?? C.textFaint} numberOfLines={1} style={s.rowValue}>
-          {value}
-        </Txt>
-      ) : null}
-      {chevron ? <Icon name={dir.icon.forward} size={14} color={C.textFaint} /> : null}
-    </View>
-  )
-  if (!onPress) {
-    return <View style={disabled ? s.rowDisabled : undefined}>{body}</View>
-  }
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      accessibilityRole="button"
-      accessibilityLabel={a11y ?? label}
-      accessibilityState={disabled ? { disabled: true } : undefined}
-      style={({ pressed }) => [pressed && s.pressed, disabled && s.rowDisabled]}
-    >
-      {body}
-    </Pressable>
-  )
 }
 
 /** Installed app version (#66 / BUG-119): native first, expo config fallback. */
@@ -311,6 +248,9 @@ function SettingsInner() {
   const msgCount = useStore(useMemo(() => computed(messages, (m) => m.length), []))
   const notifOn = useStore(notificationsEnabled)
   const thinker = useStore(thinkerAtom)
+  // OpenCode mode hides the Hermes-only rows (Skills, Connectors, Fleet,
+  // Crew) exactly as the shell hides their screens — SPEC-NEXT rule 8.
+  const ocMode = thinker === 'opencode'
   const activeTheme = useStore(themeId)
   const [aboutBusy, setAboutBusy] = React.useState(false)
   const [langOpen, setLangOpen] = React.useState(false)
@@ -337,8 +277,7 @@ function SettingsInner() {
     : connecting ? t('settings.conn.connecting')
     : state === 'error' ? t('settings.conn.error')
     : t('settings.conn.offline')
-  const pillKind = connected ? 'green' as const : connecting ? 'amber' as const : 'red' as const
-  const heroTone = connected ? s.heroConnected : connecting ? s.heroConnecting : s.heroDown
+  const stateKind = connected ? 'green' as const : connecting ? 'amber' as const : 'red' as const
   const heroSub = cfg
     ? cfg.tls ? t('settings.conn.secure') : t('settings.conn.plain')
     : t('settings.conn.noneSub')
@@ -347,23 +286,16 @@ function SettingsInner() {
   const runtimeValue = runtime.gw?.ready
     ? t('settings.runtime.running')
     : runtime.gw ? t('settings.runtime.starting') : t('settings.runtime.unavailable')
-  const runtimeColor = runtime.gw?.ready ? C.greenSoft : runtime.gw ? C.amber : C.textFaint
-  const embeddedSub = runtime.gw?.port
-    ? `Mochi ${runtime.gw.hermesVersion ?? '—'} · 127.0.0.1:${runtime.gw.port}`
-    : t('settings.runtime.embedded.sub')
+  const runtimeKind = runtime.gw?.ready ? 'green' as const : runtime.gw ? 'amber' as const : 'gray' as const
   const linuxValue = linux.installed
     ? `${linux.st?.distro ?? 'guest'} · ${linux.st?.sizeMb ?? 0} MB`
     : linux.st?.sizeMb ? t('settings.linux.settingUp') : t('settings.linux.notInstalled')
-  const linuxColor = linux.installed ? C.greenSoft : C.textFaint
-  const linuxSub = linux.installed ? t('settings.linux.subInstalled') : t('settings.linux.subNone')
 
-  // ── Thinker rows ────────────────────────────────────────────────────────
+  // ── Thinker / models rows ───────────────────────────────────────────────
   const thinkerValue =
     thinker === 'moch' ? t('settings.thinker.moch')
     : t('settings.thinker.server')
-  const thinkerSub =
-    thinker === 'moch' ? t('settings.thinker.moch.sub')
-    : t('settings.thinker.server.sub')
+
 
   // ── Language picker ─────────────────────────────────────────────────────
   const currentNative = LOCALE_OPTIONS.find((l) => l.id === locale)?.native ?? locale
@@ -416,9 +348,22 @@ function SettingsInner() {
   }
 
   const confirmLinuxReinstall = () => {
-    showAlert(t('settings.linux.reinstall.title'), t('settings.linux.reinstall.body'), [
+    // A stale stamp (a bundle bump) or a different distro makes bootstrap
+    // rebuild the tree: every package and the venv inside is lost. Say that
+    // instead of promising the contents are kept. reinstall_replaces comes
+    // from the same rootfs_action bootstrap() runs, so it is accurate for an
+    // incomplete tree too (proot missing + live rootfs = repaired in place).
+    const replaces = !!linux.st?.reinstallReplaces
+    const body = replaces
+      ? t('settings.linux.reinstall.replaceBody')
+      : t('settings.linux.reinstall.body')
+    showAlert(t('settings.linux.reinstall.title'), body, [
       { text: t('common.cancel'), style: 'cancel' },
-      { text: t('settings.linux.reinstall.confirm'), onPress: () => { void linux.runInstall() } },
+      {
+        text: t('settings.linux.reinstall.confirm'),
+        style: replaces ? 'destructive' : 'default',
+        onPress: () => { void linux.runInstall() },
+      },
     ])
   }
 
@@ -575,19 +520,25 @@ function SettingsInner() {
     setLangOpen(false)
   }
 
+  const openExternal = (url: string) => {
+    void Linking.openURL(url).catch(() => {})
+  }
+
+  const updateLabel = t('settings.updates.check')
+
   return (
     <ScreenShell title={t('settings.title')} showBrand>
       <ScreenScroll contentContainerStyle={s.content}>
-        {/* Connection hero (mockup screen 12): tinted Card, mono host:port,
-            real gateway state/error, no fake "secure" while disconnected. */}
-        <Card style={[s.hero, heroTone]}>
+        {/* Connection card (mockup hero): tinted Card, mono host:port, real
+            gateway state/error, no fake "secure" while disconnected. */}
+        <Card style={[s.hero, connected ? s.heroConnected : connecting ? s.heroConnecting : s.heroDown]}>
           <View style={[s.heroTop, { flexDirection: dir.row }]}>
             <Txt size={13} weight="700" mono ltr numberOfLines={1} style={s.heroHost}>
               {cfg ? cfg.host : t('settings.conn.none')}
             </Txt>
-            <Pill kind={pillKind}>{stateLabel}</Pill>
+            <Tag kind={stateKind}>{stateLabel}</Tag>
           </View>
-          <Txt size={11.5} color={C.textDim} style={s.heroSub} numberOfLines={2}>
+          <Txt size={11} color={C.textDim} style={s.heroSub} numberOfLines={2}>
             {heroSub}
           </Txt>
           {err ? (
@@ -595,245 +546,324 @@ function SettingsInner() {
               {err}
             </Txt>
           ) : null}
+          <View style={[s.heroActions, { flexDirection: dir.row }]}>
+            <GhostBtn label={t('settings.phone.reconnect')} onPress={reconnect} small style={s.heroBtn} />
+          </View>
         </Card>
 
-        {/* Appearance — live theme switcher (Mocheme / Relay). */}
-        <Section title={t('settings.section.appearance')}>
-          <View style={[s.themeRow, { flexDirection: dir.row }]}>
-            {THEME_OPTIONS.map((opt) => {
-              const active = activeTheme === opt.id
-              return (
-                <Card
-                  key={opt.id}
-                  onPress={() => {
-                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-                    void setTheme(opt.id)
-                  }}
-                  accessibilityLabel={t(
-                    active ? 'settings.theme.cardActiveA11y' : 'settings.theme.cardA11y',
-                    { name: opt.name },
-                  )}
-                  style={[s.themeCard, active && s.themeCardOn]}
-                >
-                  <View style={[s.themeHead, { flexDirection: dir.row }]}>
-                    <View style={[s.themeSwatch, { backgroundColor: opt.swatches[1] }]} />
-                    <Txt size={12.5} weight="700">
-                      {opt.name}
-                    </Txt>
-                  </View>
-                  <Txt size={10.5} color={C.textDim} numberOfLines={2} style={s.themeCaption}>
-                    {t(THEME_CAPTION_KEY[opt.id])}
-                  </Txt>
-                </Card>
-              )
-            })}
-          </View>
-        </Section>
-
-        {/* Language — four locales, applied instantly via setLocale(). */}
-        <Section title={t('settings.section.language')}>
-          <Group>
-            <Row
-              label={t('settings.language.label')}
-              value={currentNative}
-              chevron
-              onPress={() => setLangOpen(true)}
-              a11y={t('settings.language.rowA11y', { name: currentNative })}
-            />
-          </Group>
-        </Section>
-
-        {/* Runtime & agent — embedded runtime, Linux guest, maintenance, links. */}
-        <Section title={t('settings.section.runtime')}>
-          <Group>
-            <Row
-              label={t('settings.runtime.embedded')}
-              sub={embeddedSub}
-              value={runtimeValue}
-              valueColor={runtimeColor}
-            />
-            <Row
-              label={t('settings.linux.title')}
-              sub={linuxSub}
-              value={linuxValue}
-              valueColor={linuxColor}
-            />
-            <Row
-              label={linux.installed ? t('settings.linux.reinstall') : t('settings.linux.install')}
-              onPress={() => {
-                if (linux.installed) confirmLinuxReinstall()
-                else void linux.runInstall()
-              }}
-              disabled={linux.busy || thinkerBusy}
-              right={linux.busy ? <Spinner size="small" color={C.accent} /> : undefined}
-            />
-            {linux.installed ? (
-              <Row
-                label={t('settings.linux.reset')}
-                danger
-                disabled={linux.busy || thinkerBusy}
-                onPress={confirmLinuxReset}
-              />
-            ) : null}
-            <Row
-              label={t('settings.runtime.restart')}
-              onPress={() => { void restartEmbeddedRuntime().catch(() => {}) }}
-            />
-            {runtime.gw?.warning ? (
-              <Row
-                label={t('settings.runtime.warning')}
-                sub={runtime.gw.warning}
+        {/* ── Appearance ────────────────────────────────────────────────── */}
+        <SectionLabel icon="palette">{t('settings.section.appearance')}</SectionLabel>
+        <View style={[s.themeRow, { flexDirection: dir.row }]}>
+          {THEME_OPTIONS.map((opt) => {
+            const active = activeTheme === opt.id
+            return (
+              <Card
+                key={opt.id}
                 onPress={() => {
-                  if (runtime.gw?.warning) showAlert(t('settings.runtime.warning'), runtime.gw.warning)
+                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+                  void setTheme(opt.id)
                 }}
-              />
-            ) : null}
+                accessibilityLabel={t(
+                  active ? 'settings.theme.cardActiveA11y' : 'settings.theme.cardA11y',
+                  { name: opt.name },
+                )}
+                style={[s.themeCard, active && s.themeCardOn]}
+              >
+                <View style={[s.themeHead, { flexDirection: dir.row }]}>
+                  <View style={[s.themeSwatch, { backgroundColor: opt.swatches[1] }]} />
+                  <Txt size={12} weight="700">{opt.name}</Txt>
+                </View>
+              </Card>
+            )
+          })}
+        </View>
+        <ListGroup>
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="languages" size="md" />}
+            title={t('settings.language.label')}
+            end={<ValueChip icon="globe">{currentNative}</ValueChip>}
+            chevron
+            onPress={() => setLangOpen(true)}
+            accessibilityLabel={t('settings.language.rowA11y', { name: currentNative })}
+          />
+        </ListGroup>
+
+        {/* ── Agent ─────────────────────────────────────────────────────── */}
+        <SectionLabel icon="cpu">{t('settings.section.agent')}</SectionLabel>
+        <ListGroup>
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="bot" size="md" />}
+            title={t('settings.row.thinker')}
+            end={<DataChip>{thinkerValue}</DataChip>}
+            chevron
+            onPress={openThinkerSheet}
+            accessibilityLabel={t('settings.thinker.switch')}
+          />
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="sparkles" size="md" />}
+            title={t('settings.row.models')}
+            chevron
+            onPress={() => router.push('/(tabs)/agent')}
+          />
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="key" size="md" />}
+            title={t('settings.thinker.providers')}
+            chevron
+            onPress={() => router.push('/onboarding/providers')}
+          />
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="terminal" size="md" />}
+            title={t('settings.agent.skills')}
+            chevron
+            onPress={() => router.push('/(tabs)/skills')}
+          />
+          {!ocMode ? (
             <Row
-              label={t('settings.runtime.log')}
-              sub={t('settings.runtime.log.sub')}
+              style={s.rowTall}
+              lead={<IconTile name="plug" size="md" />}
+              title={t('settings.row.connectors')}
+              chevron
+              onPress={() => router.push('/(tabs)/connectors')}
+            />
+          ) : null}
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="hard-drive" size="md" />}
+            title={t('settings.row.linux')}
+            end={<DataChip>{linuxValue}</DataChip>}
+          />
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="download" size="md" />}
+            title={linux.installed ? t('settings.linux.reinstall') : t('settings.linux.install')}
+            end={linux.busy ? <Spinner size="small" color={C.accent} /> : undefined}
+            onPress={
+              linux.busy || thinkerBusy
+                ? undefined
+                : () => {
+                    // Any tree on disk gets a confirmation — but which one comes
+                    // from reinstall_replaces, which native computes with the same
+                    // rootfs_action bootstrap() uses. An interrupted reset that
+                    // only lost bin/proot is repaired in place (packages kept, no
+                    // replacement), so forcing the destructive copy would be a lie.
+                    if (linux.installed || linux.st?.guestTree) confirmLinuxReinstall()
+                    else void linux.runInstall()
+                  }
+            }
+          />
+          {linux.installed ? (
+            <Row
+              style={s.rowTall}
+              lead={<IconTile name="trash-2" size="md" />}
+              title={t('settings.linux.reset')}
+              onPress={linux.busy || thinkerBusy ? undefined : confirmLinuxReset}
+            />
+          ) : null}
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="cpu" size="md" />}
+            title={t('settings.runtime.embedded')}
+            end={<Tag kind={runtimeKind}>{runtimeValue}</Tag>}
+          />
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="refresh-cw" size="md" />}
+            title={t('settings.runtime.restart')}
+            onPress={() => { void restartEmbeddedRuntime().catch(() => {}) }}
+          />
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="power" size="md" />}
+            title={t('settings.runtime.stop')}
+            onPress={() => { void stopEmbeddedRuntime().then(() => { /* process exits shortly */ }).catch(() => {}) }}
+          />
+          {runtime.gw?.warning ? (
+            <Row
+              style={s.rowTall}
+              lead={<IconTile name="triangle-alert" size="md" />}
+              title={t('settings.runtime.warning')}
+              subtitle={runtime.gw.warning}
               onPress={() => {
-                void (async () => {
-                  const tail = await runtimeLogTail(30_000)
-                  const text = tail.trim()
-                    ? tail
-                    : '(empty — the gateway log does not exist yet)'
-                  await Clipboard.setStringAsync(text)
-                  showAlert(t('settings.runtime.log'), text.slice(-3000), [{ text: 'OK' }])
-                })()
+                if (runtime.gw?.warning) showAlert(t('settings.runtime.warning'), runtime.gw.warning)
               }}
             />
-            <Row
-              label={t('settings.runtime.battery')}
-              value={runtime.battery === 'already' ? t('settings.runtime.battery.exempted') : undefined}
-              valueColor={C.greenSoft}
-              disabled={runtime.battery === 'already'}
-              onPress={runtime.requestExemption}
-            />
-            <Row
-              label={t('settings.runtime.stop')}
-              danger
-              onPress={() => { void stopEmbeddedRuntime().then(() => { /* process exits shortly */ }).catch(() => {}) }}
-            />
-            <Row
-              label={t('settings.agent.skills')}
-              chevron
-              onPress={() => router.push('/(tabs)/skills')}
-            />
-            <Row
-              label={t('settings.agent.models')}
-              chevron
-              onPress={() => router.push('/(tabs)/agent')}
-            />
-          </Group>
-        </Section>
+          ) : null}
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="file-text" size="md" />}
+            title={t('settings.runtime.log')}
+            subtitle={t('settings.runtime.log.sub')}
+            onPress={() => {
+              void (async () => {
+                const tail = await runtimeLogTail(30_000)
+                const text = tail.trim()
+                  ? tail
+                  : '(empty — the gateway log does not exist yet)'
+                await Clipboard.setStringAsync(text)
+                showAlert(t('settings.runtime.log'), text.slice(-3000), [{ text: 'OK' }])
+              })()
+            }}
+          />
+        </ListGroup>
 
-        {/* Thinker & memory — active brain, switch, providers, about me. */}
-        <Section title={t('settings.section.thinker')}>
-          <Group>
+        {/* ── Automation ────────────────────────────────────────────────── */}
+        <SectionLabel icon="users">{t('settings.section.automation')}</SectionLabel>
+        <ListGroup>
+          {/* Fleet + Crew are Hermes-only; OpenCode's automation scheduler
+              keeps the Automations row alive in oc mode (item: blocked
+              features are hidden, not dead-ended). */}
+          {!ocMode ? (
             <Row
-              label={t('settings.thinker.active')}
-              sub={thinkerSub}
-              value={thinkerValue}
-              valueColor={C.accent}
+              style={s.rowTall}
+              lead={<IconTile name="bot" size="md" />}
+              title={t('fleet.title')}
+              external
+              onPress={() => router.push('/(tabs)/fleet')}
             />
+          ) : null}
+          {!ocMode ? (
             <Row
-              label={t('settings.thinker.switch')}
+              style={s.rowTall}
+              lead={<IconTile name="users" size="md" />}
+              title={t('crew.title')}
+              external
+              onPress={() => router.push('/(tabs)/crew')}
+            />
+          ) : null}
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="timer" size="md" />}
+            title={t('automations.title')}
+            external
+            onPress={() => router.push('/(tabs)/automations')}
+          />
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="bell" size="md" />}
+            title={t('settings.notifications.title')}
+            end={
+              <Toggle
+                value={notifOn}
+                onChange={(v) => { void setNotificationsEnabled(v) }}
+                accessibilityLabel={t('settings.notifications.toggleA11y')}
+              />
+            }
+          />
+          {/* #7: once permission is granted the row disappears — the atom
+              updates right after ensureNotificationPermission() resolves. */}
+          {notifPerm !== 'granted' ? (
+            <Row
+              style={s.rowTall}
+              lead={<IconTile name="bell" size="md" />}
+              title={t('settings.notifications.enable')}
               chevron
-              disabled={linux.busy}
-              onPress={openThinkerSheet}
+              onPress={() => { void ensureNotificationPermission().catch(() => {}) }}
             />
-            <Row
-              label={t('settings.thinker.providers')}
-              chevron
-              onPress={() => router.push('/onboarding/providers')}
-            />
-            <Row
-              label={t('settings.memory.about')}
-              value={t('common.edit')}
-              chevron
-              onPress={openAbout}
-            />
-          </Group>
-        </Section>
+          ) : null}
+        </ListGroup>
 
-        {/* Notifications — background toggle + permission request. */}
-        <Section title={t('settings.section.notifications')}>
-          <Group>
+        {/* ── Memory & phone ────────────────────────────────────────────── */}
+        <SectionLabel icon="user">{t('settings.section.memory')}</SectionLabel>
+        <ListGroup>
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="user" size="md" />}
+            title={t('settings.memory.about')}
+            external
+            onPress={openAbout}
+          />
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="shield-check" size="md" />}
+            title={t('settings.phone.local')}
+            end={<Tag kind="green">{t('settings.row.onDevice')}</Tag>}
+          />
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="circle-check" size="md" />}
+            title={t('settings.phone.approvals')}
+          />
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="battery-medium" size="md" />}
+            title={t('settings.row.battery')}
+            end={runtime.battery === 'already' ? <Tag kind="green">{t('settings.runtime.battery.exempted')}</Tag> : undefined}
+            onPress={runtime.battery === 'already' ? undefined : runtime.requestExemption}
+          />
+        </ListGroup>
+
+
+        {/* ── About ─────────────────────────────────────────────────────── */}
+        <SectionLabel icon="info">{t('settings.section.about')}</SectionLabel>
+        <ListGroup>
+          {otaSupported() ? (
             <Row
-              label={t('settings.notifications.title')}
-              right={
-                <Toggle
-                  value={notifOn}
-                  onChange={(v) => { void setNotificationsEnabled(v) }}
-                  accessibilityLabel={t('settings.notifications.toggleA11y')}
-                />
+              style={s.rowTall}
+              lead={<IconTile name="download" size="md" />}
+              title={updateLabel}
+              end={
+                updateState === 'checking' ? (
+                  <Spinner size="small" color={C.accent} />
+                ) : updateState === 'uptodate' ? (
+                  <Tag kind="green">{t('settings.updates.uptodate')}</Tag>
+                ) : updateState === 'ready' ? (
+                  <Tag kind="accent">{t('settings.updates.ready.row')}</Tag>
+                ) : undefined
               }
+              chevron={updateState === 'idle'}
+              onPress={updateState === 'idle' ? runUpdateCheck : undefined}
+              accessibilityLabel={t('settings.updates.a11y')}
             />
-            {/* #7: once permission is granted the row disappears — the atom
-                updates right after ensureNotificationPermission() resolves. */}
-            {notifPerm !== 'granted' ? (
-              <Row
-                label={t('settings.notifications.enable')}
-                onPress={() => { void ensureNotificationPermission().catch(() => {}) }}
-              />
-            ) : null}
-          </Group>
-        </Section>
+          ) : null}
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="copy" size="md" />}
+            title={t('settings.about.copyDiagnostics')}
+            onPress={() => { void copyDiagnostics() }}
+          />
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="file-text" size="md" />}
+            title={t('settings.about.export')}
+            external
+            onPress={() => { void exportTranscript() }}
+          />
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="info" size="md" />}
+            title={t('settings.row.version')}
+            end={<Txt size={11} mono color={C.textFaint}>{`${appVersion()} · ${appBuild()}`}</Txt>}
+          />
+        </ListGroup>
+        <Txt size={10.5} color={C.textFaint} style={s.aboutCounts}>
+          {t('settings.about.counts', { logs: logs.length, msgs: msgCount })}
+        </Txt>
 
-        {/* This phone — local-only facts + reconnect action (local-only build
-            has no pairing screen, so Disconnect is intentionally omitted). */}
-        <Section title={t('settings.section.phone')}>
-          <Group>
-            <Row label={t('settings.phone.local')} />
-            <Row label={t('settings.phone.approvals')} />
-          </Group>
-          <View style={[s.btnPair, { flexDirection: dir.row }]}>
-            <GhostBtn label={t('settings.phone.reconnect')} onPress={reconnect} style={s.btnPairItem} />
+        {/* ── Footer ────────────────────────────────────────────────────── */}
+        <Card style={s.footer}>
+          <View style={[s.footerBrand, { flexDirection: dir.row }]}>
+            <MochiMark size={28} />
+            <Txt size={14.5} weight="700">{t('core.wordmark')}</Txt>
+            <Tag kind="gray">{`v${appVersion()}`}</Tag>
           </View>
-        </Section>
-
-        {/* About — build info, diagnostics/transcript export, counts. */}
-        <Section title={t('settings.section.about')}>
-          <Group>
-            <Row
-              label={`Moch v${appVersion()} (${appBuild()})`}
-              disabled
-            />
-            {otaSupported() ? (
-              <Row
-                label={
-                  updateState === 'checking'
-                    ? t('settings.updates.checking')
-                    : updateState === 'uptodate'
-                      ? t('settings.updates.uptodate')
-                      : updateState === 'ready'
-                        ? t('settings.updates.ready.row')
-                        : t('settings.updates.check')
-                }
-                chevron={updateState === 'idle'}
-                right={updateState === 'checking' ? <Spinner size="small" color={C.accent} /> : undefined}
-                onPress={updateState === 'idle' ? runUpdateCheck : undefined}
-                disabled={updateState !== 'idle'}
-                a11y={t('settings.updates.a11y')}
-              />
-            ) : null}
-          </Group>
-          <View style={[s.btnPair, { flexDirection: dir.row }]}>
-            <GhostBtn
-              label={t('settings.about.copyDiagnostics')}
-              onPress={() => { void copyDiagnostics() }}
-              style={s.btnPairItem}
-            />
-            <GhostBtn
-              label={t('settings.about.export')}
-              onPress={() => { void exportTranscript() }}
-              style={s.btnPairItem}
-            />
-          </View>
-          <Txt size={10.5} color={C.textFaint} style={s.aboutCounts}>
-            {t('settings.about.counts', { logs: logs.length, msgs: msgCount })}
+          <Txt size={11.5} color={C.textFaint} center style={s.footerSub}>
+            {t('settings.footer.tagline')}
           </Txt>
-        </Section>
+          <View style={[s.footerLinks, { flexDirection: dir.row }]}>
+            <Pressable onPress={() => openExternal(SETUP_GUIDE_URL)} accessibilityRole="link" hitSlop={6}>
+              <Txt size={11.5} color={C.textDim}>{t('settings.footer.setupGuide')}</Txt>
+            </Pressable>
+            <View style={s.footerBar} />
+            <Pressable onPress={() => openExternal(ISSUES_URL)} accessibilityRole="link" hitSlop={6}>
+              <Txt size={11.5} color={C.textDim}>{t('settings.footer.reportIssue')}</Txt>
+            </Pressable>
+          </View>
+        </Card>
       </ScreenScroll>
 
       {/* Language sheet — native names + check, current highlighted. */}
@@ -848,14 +878,11 @@ function SettingsInner() {
           <SheetCard style={s.sheetCard}>
             <SheetGrabber />
             <View style={[s.sheetHead, { flexDirection: dir.row }]}>
-              <Txt size={13.5} weight="800">
-                {t('settings.section.language')}
-              </Txt>
-              <HeaderButton
-                onPress={() => setLangOpen(false)}
-                accessibilityLabel={t('common.close')}
-              >
-                <Icon name="close" size={14} color={C.textDim} />
+              <View style={s.sheetHeadBody}>
+                <SheetHeader title={t('settings.section.language')} />
+              </View>
+              <HeaderButton onPress={() => setLangOpen(false)} accessibilityLabel={t('common.close')}>
+                <Icon name="x" size={14} color={C.textDim} />
               </HeaderButton>
             </View>
             <Txt size={10.5} color={C.textDim} style={s.sheetHint}>
@@ -880,7 +907,7 @@ function SettingsInner() {
                   <Txt size={13.5} weight={active ? '700' : '500'} color={active ? C.accent : C.text}>
                     {opt.native}
                   </Txt>
-                  {active ? <Icon name="checkmark" size={16} color={C.accent} /> : null}
+                  {active ? <Icon name="check" size={16} color={C.accent} /> : null}
                 </Pressable>
               )
             })}
@@ -901,15 +928,15 @@ function SettingsInner() {
           <SheetCard style={s.sheetCard}>
             <SheetGrabber />
             <View style={[s.sheetHead, { flexDirection: dir.row }]}>
-              <Txt size={13.5} weight="800">
-                {t('settings.thinker.switch.title')}
-              </Txt>
+              <View style={s.sheetHeadBody}>
+                <SheetHeader title={t('settings.thinker.switch.title')} />
+              </View>
               <HeaderButton
                 onPress={closeThinkerSheet}
                 disabled={thinkerBusy}
                 accessibilityLabel={t('common.close')}
               >
-                <Icon name="close" size={14} color={C.textDim} />
+                <Icon name="x" size={14} color={C.textDim} />
               </HeaderButton>
             </View>
             {(
@@ -944,14 +971,14 @@ function SettingsInner() {
                   >
                     {opt.label}
                   </Txt>
-                  {active ? <Icon name="checkmark" size={16} color={C.accent} /> : null}
+                  {active ? <Icon name="check" size={16} color={C.accent} /> : null}
                 </Pressable>
               )
             })}
             {thinkerBusy ? (
               <View style={[s.thinkerStatusRow, { flexDirection: dir.row }]}>
                 <Spinner size="small" color={C.accent} />
-                <Txt size={12.5} color={C.textDim} style={s.thinkerStatusText}>
+                <Txt size={12} color={C.textDim} style={s.thinkerStatusText}>
                   {thinkerStageMsg ?? t('settings.thinker.checking')}
                 </Txt>
               </View>
@@ -978,14 +1005,14 @@ function SettingsInner() {
           <SheetCard style={s.sheetCard}>
             <SheetGrabber />
             <View style={[s.sheetHead, { flexDirection: dir.row }]}>
-              <Txt size={13.5} weight="800">
-                {t('settings.memory.about.title')}
-              </Txt>
+              <View style={s.sheetHeadBody}>
+                <SheetHeader title={t('settings.memory.about.title')} />
+              </View>
               <HeaderButton
                 onPress={() => { if (!aboutBusy) setAboutOpen(false) }}
                 accessibilityLabel={t('common.close')}
               >
-                <Icon name="close" size={14} color={C.textDim} />
+                <Icon name="x" size={14} color={C.textDim} />
               </HeaderButton>
             </View>
             <ScrollView keyboardShouldPersistTaps="handled" style={s.aboutForm}>
@@ -1040,39 +1067,46 @@ function SettingsInner() {
 
 const makeS = () => StyleSheet.create({
   frame: { flex: 1, backgroundColor: C.bg },
-  content: { paddingBottom: 44 },
+  content: { paddingBottom: 32 },
   pressed: { opacity: 0.7 },
-  // Connection hero
-  hero: { padding: 12 },
+  rowDisabled: { opacity: 0.6 },
+  // Rows here are icon + label only (no subtitles), so they run taller than
+  // the kit's 42dp default and carry more inner room.
+  rowTall: { minHeight: 54, paddingVertical: 12, paddingHorizontal: 12, gap: 12 },
+
+  // Connection card
+  hero: { padding: 12, marginBottom: 4 },
   heroConnected: { backgroundColor: C.greenTint, borderColor: 'rgba(74,222,128,0.3)' },
   heroConnecting: { backgroundColor: C.amberSoft, borderColor: 'rgba(245,165,36,0.35)' },
   heroDown: { backgroundColor: C.redSoft, borderColor: 'rgba(255,90,90,0.35)' },
   heroTop: { alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 3 },
   heroHost: { flexShrink: 1 },
-  heroSub: { lineHeight: 16 },
+  heroSub: { lineHeight: 15 },
   heroErr: { marginTop: 4, lineHeight: 14 },
+  heroActions: { marginTop: 10 },
+  heroBtn: { flex: 1 },
+
   // Appearance cards
-  themeRow: { gap: 8 },
+  themeRow: { gap: 8, marginBottom: 10 },
   themeCard: { flex: 1, marginBottom: 0, padding: 10 },
   themeCardOn: { borderColor: C.accent },
-  themeHead: { alignItems: 'center', gap: 6, marginBottom: 4 },
+  themeHead: { alignItems: 'center', gap: 6 },
   themeSwatch: { width: 12, height: 12, borderRadius: 6 },
-  themeCaption: { lineHeight: 14 },
-  // Row groups
-  group: { padding: 0, overflow: 'hidden', marginBottom: 10 },
-  rowInner: { alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, minHeight: 44 },
-  rowText: { flex: 1, minWidth: 0, gap: 1 },
-  rowSub: { lineHeight: 14 },
-  rowValue: { flexShrink: 1, maxWidth: '45%' },
-  rowDisabled: { opacity: 0.6 },
-  // Button pairs
-  btnPair: { gap: 6, marginBottom: 2 },
-  btnPairItem: { flex: 1 },
-  aboutCounts: { marginTop: 6, marginHorizontal: 2 },
-  // Language sheet
+
+  aboutCounts: { marginTop: 8, marginHorizontal: 6 },
+
+  // Footer card
+  footer: { alignItems: 'center', gap: 5, marginTop: 14, paddingVertical: 14 },
+  footerBrand: { alignItems: 'center', gap: 8 },
+  footerSub: { marginTop: 1 },
+  footerLinks: { alignItems: 'center', gap: 10, marginTop: 6 },
+  footerBar: { width: 1, height: 14, backgroundColor: C.borderStrong },
+
+  // Sheets
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
   sheetCard: { paddingBottom: 26 },
-  sheetHead: { alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 },
+  sheetHead: { alignItems: 'flex-start', gap: 8, marginBottom: 4 },
+  sheetHeadBody: { flex: 1, minWidth: 0 },
   sheetHint: { lineHeight: 14, marginBottom: 8 },
   langRow: {
     alignItems: 'center',

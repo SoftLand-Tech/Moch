@@ -10,7 +10,7 @@ This is the shared contract for the single `feat/local-first-site-identity` PR. 
 
 Supporting line:
 
-> An open-source AI workspace with Hermes built in and OpenCode inside an optional Ubuntu Linux guest. No Moch account, relay or remote gateway required.
+> An open-source AI workspace with Hermes built in and OpenCode inside a bundled Alpine Linux guest (Ubuntu 24.04 and Debian 12 available as downloads). No Moch account, relay or remote gateway required.
 
 Required caveat, visible near the first privacy/local claim:
 
@@ -53,7 +53,7 @@ Do not publish any of these without qualification:
 - Keep Moch, the real logo and Mochi mascot.
 - Keep the friendly consumer Mocheme world: near-black indigo, antenna orange, cream, soft shapes, no emojis, no terminal/editor aesthetic.
 - Full redesign applies to composition, navigation, hierarchy, mobile behavior and component system—not a rename or mascot replacement.
-- Plain language first. Explain “thinker” as “the brain that answers,” and “Linux guest” as “a little Ubuntu computer inside the app.”
+- Plain language first. Explain “thinker” as “the brain that answers,” and “Linux guest” as “a little Linux computer inside the app.”
 
 ## 3. Site content contract
 
@@ -61,7 +61,7 @@ Do not publish any of these without qualification:
 
 1. **Hero:** approved headline, one-sentence explanation, primary beta download, secondary setup CTA, real Moch/Mochi artwork, one proof line.
 2. **On-device proof:** a concrete local-runtime diagram or product UI illustration showing Phone → Moch runtime → Hermes or OpenCode → chosen model. Label model/network boundary honestly.
-3. **How it works:** Download beta → open app → install/skip Linux → choose Hermes or OpenCode → connect provider/local model → chat.
+3. **How it works:** Download beta → open app → install the Linux guest (Alpine 3.22 bundled, installs offline) → choose Hermes or OpenCode → connect provider/local model → chat.
 4. **Choose your thinker:** two clear cards with feature differences and the “existing chats keep their thinker” note.
 5. **What you can do:** chat/reasoning/tools, projects, terminal, browser control, and Hermes-only Fleet/Crew/Automations clearly separated.
 6. **Local-first, honestly:** the required network caveat, no Moch account/relay/remote gateway in the standard CI path, stable-vs-beta warning.
@@ -72,7 +72,7 @@ Do not publish any of these without qualification:
 `docs/setup.html` must document the actual first-run flow:
 
 1. Download the current CI beta.
-2. Environment: install Ubuntu 24.04 (default) or skip; OpenCode requires Linux.
+2. Environment: install Alpine 3.22 (default, bundled — installs offline) or choose Ubuntu 24.04 / Debian 12; OpenCode requires Linux.
 3. Thinker: Moch (Hermes, default) or OpenCode.
 4. Providers: Hermes key or OpenCode hosted/local provider; OpenCode free hosted models need no key but use the network.
 5. About you, notification and battery permissions.

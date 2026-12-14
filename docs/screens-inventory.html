@@ -214,16 +214,16 @@
 <div class="card">
   <h3>Setup wizard — <span class="route">app/app/setup.tsx</span> · route <code>/setup</code> (modal)</h3>
   <div class="grid">
-    <div class="k">Renders</div><div class="v">FIRST-RUN SETUP, step title + progress dots. <strong>1 Choose an environment</strong>: Ubuntu 24.04 / Debian 12 / None cards + Install/Continue + Skip setup. <strong>2 Connect a model</strong>: provider cards (ready tags), ProviderKeyForm, Continue/Skip. <strong>3 Basics</strong>: notifications + battery-exemption cards, Finish setup. <strong>4 Installing</strong>: spinner or success check + Enter Moch.</div>
-    <div class="k">States</div><div class="v">Bootstrap busy + error, provider list loading, install polling + on-disk size, skipped-Linux path.</div>
+    <div class="k">Renders</div><div class="v">FIRST-RUN SETUP, step title + progress dots. <strong>1 Choose an environment</strong>: Alpine 3.22 (default, offline) / Ubuntu 24.04 / Debian 12 cards + Install &amp; Continue, no Skip. <strong>2 Connect a model</strong>: provider cards (ready tags), ProviderKeyForm, Continue/Skip. <strong>3 Basics</strong>: notifications + battery-exemption cards, Finish setup. <strong>4 Installing</strong>: spinner or success check + Enter Moch.</div>
+    <div class="k">States</div><div class="v">Bootstrap busy + error, provider list loading, install polling + on-disk size.</div>
     <div class="k">CTAs/inputs</div><div class="v">Distro cards, provider cards + key input, permission cards, per-step Continue/Skip/Finish/Enter.</div>
   </div>
 </div>
 <div class="card">
   <h3>Onboarding 1 · Environment — <span class="route">app/app/onboarding/environment.tsx</span> · route <code>/onboarding/environment</code></h3>
   <div class="grid">
-    <div class="k">Renders</div><div class="v">Distro picker (Ubuntu 24.04 / Debian 12 / none) + install; <strong>categorised package picker</strong> (npm/php/… one-tap; per-item results; "apt-get update…" stage text); Continue/Skip. Non-fatal: failed packages reported per item.</div>
-    <div class="k">CTAs/inputs</div><div class="v">Distro select, package toggles, install, continue/skip.</div>
+    <div class="k">Renders</div><div class="v">Distro picker (Alpine 3.22 default, offline / Ubuntu 24.04 / Debian 12) + install; <strong>categorised package picker</strong> (npm/php/… one-tap; per-item results; package-manager stage text); Continue. Non-fatal: failed packages reported per item.</div>
+    <div class="k">CTAs/inputs</div><div class="v">Distro select, package toggles, install, continue.</div>
   </div>
 </div>
 <div class="card">

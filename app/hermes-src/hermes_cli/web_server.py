@@ -25,7 +25,7 @@ import urllib.parse
 from hermes_cli.install_identity import get_install_id as _shared_get_install_id
 from hermes_cli.pty_session import run_reaper
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 
 PROJECT_ROOT = Path(__file__).parent.parent.resolve()
@@ -57,6 +57,24 @@ except ImportError:
 
 WEB_DIST = Path(os.environ["HERMES_WEB_DIST"]) if "HERMES_WEB_DIST" in os.environ else Path(__file__).parent / "web_dist"
 _log = logging.getLogger(__name__)
+
+
+def _is_embedded_moch() -> bool:
+    return (
+        os.environ.get("MOCH_IN_PROOT") == "1"
+        or os.environ.get("MOCH_EMBEDDED") == "1"
+        or os.environ.get("MOCH_FLEET") == "1"
+    )
+
+
+def _boot_timing(stage: str) -> None:
+    if os.environ.get("MOCH_BOOT_TIMING") == "1":
+        try:
+            t0 = float(os.environ.get("MOCH_BOOT_T0") or "")
+        except ValueError:
+            t0 = time.monotonic()
+        dt_ms = (time.monotonic() - t0) * 1000.0
+        print(f"[moch-boot-timing] py +{dt_ms:7.1f}ms {stage}", file=sys.stderr, flush=True)
 
 
 from hermes_cli.web_server_lifecycle import (  # noqa: E402
@@ -165,17 +183,23 @@ async def _lifespan(app: "FastAPI"):
     )
     eager_reconcile_thread.start()
 
-    # Import hermes_cli.gateway *before* the yield: on Windows + 3.11 the
+    embedded_moch = _is_embedded_moch()
+    _boot_timing("uvicorn lifespan startup entered")
+
+    # Import hermes_cli.gateway *before* the yield on desktop: on Windows + 3.11 the
     # import holds the GIL, so run_in_executor still froze the loop 15-22s and
-    # the Desktop's 10s ready-probe timed out (GH-73083).
-    _warm_gateway_module()
+    # the Desktop's 10s ready-probe timed out (GH-73083). On embedded Moch, the
+    # gateway prewarm runs post-bind on a background thread so the port listens
+    # immediately.
+    if not embedded_moch:
+        _warm_gateway_module()
 
-    # Snapshot the checkout revision so lazy-import paths (model picker) can
-    # refuse with "restart required" after `hermes update` replaced the code
-    # (#86207); the update flow does not reliably restart the dashboard.
-    from gateway.code_skew import record_boot_fingerprint
+        # Snapshot the checkout revision so lazy-import paths (model picker) can
+        # refuse with "restart required" after `hermes update` replaced the code
+        # (#86207); the update flow does not reliably restart the dashboard.
+        from gateway.code_skew import record_boot_fingerprint
 
-    record_boot_fingerprint()
+        record_boot_fingerprint()
 
     # Hosted Bot rooms belong to the backend process. Recovery may need a
     # contended state.db migration, so keep it off the pre-yield path: Group
@@ -212,12 +236,14 @@ async def _lifespan(app: "FastAPI"):
         # one that would race the same credential (#77276). Runs
         # unconditionally; protection of a healthy standalone gateway lives
         # INSIDE the reaper (registration probed with cleanup_stale=False).
-        try:
-            from hermes_cli.gateway import _reap_unsupervised_gateway_orphans
+        # Embedded Moch is single-process supervised by Rust, so skip the /proc scan.
+        if not embedded_moch:
+            try:
+                from hermes_cli.gateway import _reap_unsupervised_gateway_orphans
 
-            _reap_unsupervised_gateway_orphans()
-        except Exception:
-            _log.exception("Desktop startup: orphan gateway reap failed")
+                _reap_unsupervised_gateway_orphans()
+            except Exception:
+                _log.exception("Desktop startup: orphan gateway reap failed")
 
         cron_stop = threading.Event()
         cron_thread = threading.Thread(
@@ -257,6 +283,7 @@ async def _lifespan(app: "FastAPI"):
     from hermes_cli.free_tier_bootstrap import start_background_bootstrap
 
     start_background_bootstrap()
+    _boot_timing("uvicorn lifespan yielding")
 
     try:
         yield
@@ -1216,6 +1243,7 @@ def _on_server_started(
     open_browser: bool,
     initial_profile: str,
     start_mcp_discovery_after_bind: bool,
+    on_started: Optional[Callable[[], None]] = None,
 ) -> None:
     """Post-bind arming on the serving loop right after ``server.startup()``.
 
@@ -1223,6 +1251,9 @@ def _on_server_started(
     announcement, browser open, deferred MCP discovery, loop-noise filter,
     loop heartbeat.
     """
+    embedded_moch = _is_embedded_moch()
+    _boot_timing("uvicorn _on_server_started")
+
     # Clear corpses from a previous unclean Desktop exit (crash/SIGKILL/update
     # handoff leaves an orphaned backend + its MCP subtree) before stacking a
     # new tree (EMFILE / missing tabs). The watchdog only protects *this*
@@ -1237,11 +1268,12 @@ def _on_server_started(
 
         reap_orphaned_mcp_helpers()
 
-    if os.getenv("HERMES_DESKTOP") == "1":
-        _best_effort("orphan desktop-local serve reap", _reap_desktop_serves)
-    # Same sweep for stdio MCP helpers (#61514): positive identity only (spawn
-    # ledger + spawner provably dead); anything alive or unprovable is untouched.
-    _best_effort("orphan MCP helper reap", _reap_mcp_helpers)
+    if not embedded_moch:
+        if os.getenv("HERMES_DESKTOP") == "1":
+            _best_effort("orphan desktop-local serve reap", _reap_desktop_serves)
+        # Same sweep for stdio MCP helpers (#61514): positive identity only (spawn
+        # ledger + spawner provably dead); anything alive or unprovable is untouched.
+        _best_effort("orphan MCP helper reap", _reap_mcp_helpers)
 
     # No-op for standalone `hermes serve` (no HERMES_PARENT_PID).
     _start_parent_death_watchdog()
@@ -1271,7 +1303,18 @@ def _on_server_started(
         )
         attach_self_to_kill_on_close_job()
 
-    _best_effort("process-identity registration", _register_identity)
+    if embedded_moch:
+        def _embedded_housekeeping() -> None:
+            _best_effort("orphan MCP helper reap", _reap_mcp_helpers)
+            _best_effort("process-identity registration", _register_identity)
+
+        threading.Thread(
+            target=_embedded_housekeeping,
+            daemon=True,
+            name="moch-post-bind-housekeeping",
+        ).start()
+    else:
+        _best_effort("process-identity registration", _register_identity)
 
     _write_dashboard_ready_file(actual_port)
     # Port-discovery sentinel parsed by the Desktop spawn (matches either
@@ -1286,6 +1329,9 @@ def _on_server_started(
     else:
         print(f"  Hermes Web UI → http://{host}:{actual_port}")
     _maybe_open_browser(host, actual_port, open_browser, initial_profile)
+
+    if on_started is not None:
+        _best_effort("on_started callback", on_started)
 
     if start_mcp_discovery_after_bind:
         # Desktop `serve`: the ~350ms `mcp` SDK import holds the GIL while the
@@ -1383,6 +1429,7 @@ def start_server(
     ssh_session_token: Optional[str] = None,
     ssh_owner_nonce: Optional[str] = None,
     start_mcp_discovery_after_bind: bool = False,
+    on_started: Optional[Callable[[], None]] = None,
 ):
     """Start the web UI server.
 
@@ -1395,6 +1442,7 @@ def start_server(
     until the ready sentinel is written so its SDK import can't hold the GIL
     against the pre-bind path.
     """
+    _boot_timing("start_server entered")
     _apply_ssh_session_token(ssh_session_token or "")
     _apply_ssh_owner_nonce(ssh_owner_nonce)
 
@@ -1406,12 +1454,16 @@ def start_server(
 
     import uvicorn  # noqa: F401 — fail fast (before any side effects) when the dashboard extra is missing
 
-    try:
-        from hermes_cli.nous_auth_keepalive import start_nous_auth_keepalive
+    def _start_keepalive() -> None:
+        try:
+            from hermes_cli.nous_auth_keepalive import start_nous_auth_keepalive
 
-        start_nous_auth_keepalive()
-    except Exception as exc:
-        _log.debug("Nous auth keepalive did not start: %s", exc)
+            start_nous_auth_keepalive()
+        except Exception as exc:
+            _log.debug("Nous auth keepalive did not start: %s", exc)
+
+    if not _is_embedded_moch():
+        _start_keepalive()
 
     _configure_auth_gate(host, allow_public, ssh_session_token, ssh_owner_nonce)
 
@@ -1461,7 +1513,14 @@ def start_server(
                 open_browser=open_browser,
                 initial_profile=initial_profile,
                 start_mcp_discovery_after_bind=start_mcp_discovery_after_bind,
+                on_started=on_started,
             )
+            if _is_embedded_moch():
+                threading.Thread(
+                    target=_start_keepalive,
+                    daemon=True,
+                    name="moch-nous-keepalive-init",
+                ).start()
 
             await server.main_loop()
             if server.started:

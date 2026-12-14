@@ -152,7 +152,7 @@
                 <p>Prefer apt? Pick Ubuntu 24.04 or Debian 12 and let Moch download and prepare it. OpenCode runs inside whichever guest is installed.</p>
               </article>
             </div>
-            <p class="note"><strong>The default guest installs offline.</strong> Alpine ships in the APK; optional Ubuntu/Debian guests, OpenCode and package downloads still use the internet. A local model later can run on-device, but Moch does not bundle local model weights.</p>
+            <p class="note"><strong>The default guest installs offline.</strong> Alpine ships in the APK, so the guest itself needs no network. Moch (Hermes) then downloads its Python environment into that guest on first start — optional Ubuntu/Debian guests, OpenCode and package downloads also use the internet. A local model later can run on-device, but Moch does not bundle local model weights.</p>
           </section>
 
           <section class="setup-step" id="thinker" aria-labelledby="thinker-title">

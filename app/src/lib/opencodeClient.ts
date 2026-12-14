@@ -16,10 +16,18 @@ import { fetch as expoFetch } from 'expo/fetch'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { opencodePassword, opencodeBasicAuth, b64ascii, OC_PORT } from './opencodeSecret'
 import { hasNativeOpencodeEnsure, linuxTermProbe, linuxTermStart, linuxTermWrite, opencodeEnsureNative } from './mochiRuntime'
-import { ensureOpencodeInstalled } from './thinker'
+import { ensureOpencodeInstalled, stopOpencodeServer } from './thinker'
 import { rpc } from './gateway'
 import { log } from './log'
 import { ocHistoryPageQuery, nextOcHistoryCursor } from './ocHistory'
+import {
+  OC_LAST_LAUNCH_KEY,
+  OC_PROBE_TIMEOUT_MS,
+  classifyOcProbeFailure,
+  decideOcLaunch,
+  describeOcEnsureFailure,
+  type OcProbe,
+} from './ocLaunch'
 import type { OcFormAnswer, OcFormInfo } from './ocForm'
 
 export type { OcFormAnswer, OcFormField, OcFormInfo, OcFormOption, OcFormValue } from './ocForm'
@@ -479,11 +487,13 @@ export async function ocEnsureServer(): Promise<{ ok: boolean; error?: string }>
  *   - probes liveness first and never touches the terminal for a live server;
  *   - single-flights concurrent callers (boot, drawer, model sheet, turn);
  *   - types the launch HIDDEN (`stty -echo`, stderr silenced, leading space
- *     for HISTCONTROL=ignorespace) and only after a 15 s cooldown.
+ *     for HISTCONTROL=ignorespace);
+ *   - decides whether to launch at all from the probe and the time of the
+ *     last launch (ocLaunch.ts): a second server is never started into a
+ *     port that a slow or hung launch still holds, and whatever cannot
+ *     answer this app is stopped before it is replaced.
  */
 let ensureInFlight: Promise<{ ok: boolean; error?: string }> | null = null
-let lastLaunchAt = 0
-const LAUNCH_COOLDOWN_MS = 15_000
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -540,24 +550,26 @@ async function ensureServerOnce(): Promise<{ ok: boolean; error?: string }> {
   }
   try {
     const password = await opencodePassword()
-    const alive = await ocAlive()
+    const probe = await ocProbe()
+    const decision = decideOcLaunch({ probe, msSinceLaunch: await msSinceLastLaunch() })
     let hasPty = false
     let launchTyped = false
-    if (!alive) {
+    if (decision.action !== 'none') {
       const inst = await ensureOpencodeInstalled()
       if (!inst.ok) {
         return { ok: false, error: inst.stderr || 'Could not install OpenCode.' }
       }
-      const probe = await linuxTermProbe()
-      hasPty = !!probe?.pty
+      if (decision.action === 'replace') await stopOpencodeServer()
+      const termProbe = await linuxTermProbe()
+      hasPty = !!termProbe?.pty
       if (hasPty) {
         const started = await linuxTermStart(80, 24) // idempotent: alive stays alive
         if (started?.ok) {
-          if (Date.now() - lastLaunchAt < LAUNCH_COOLDOWN_MS) {
-            log('info', 'opencode', 'launch cooldown — waiting for the in-flight server start')
-          } else {
-            lastLaunchAt = Date.now()
+          if (decision.action === 'launch' || decision.action === 'replace') {
             launchTyped = await typeOpencodeLaunchHidden(password)
+            if (launchTyped) await noteLaunch()
+          } else {
+            log('info', 'opencode', `not launching: ${decision.reason}`)
           }
         }
       }
@@ -565,17 +577,56 @@ async function ensureServerOnce(): Promise<{ ok: boolean; error?: string }> {
     // A live server (or a just-typed launch) only needs the gateway-side
     // health wait + browser-MCP seed. With no pty bridge, the python-side
     // launch is the remaining path (it uses the same hidden typing there).
-    const pythonLaunches = !alive && !hasPty
+    const pythonLaunches = probe !== 'ok' && !hasPty
     const r = hasNativeOpencodeEnsure()
       ? await opencodeEnsureNative(password, pythonLaunches)
       : await rpc<{ ok?: boolean; error?: string; browser_mcp?: BrowserMcpStatus }>(
           'moch.opencode.ensure', { password, launch: pythonLaunches }, 90_000)
     logBrowserMcp(r)
     if (!r?.ok && launchTyped) log('warn', 'opencode', 'typed launch did not come up in time — retry later')
-    return { ok: r?.ok !== false, error: r?.error }
+    const error = r?.ok === false ? describeOcEnsureFailure(probe, r.error, OC_PORT) : undefined
+    return { ok: r?.ok !== false, error }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
+}
+
+let probeTimeoutMs = OC_PROBE_TIMEOUT_MS
+
+/** Test seam — shorten the liveness probe's wait. */
+export function _setOcProbeTimeoutForTests(ms: number | null): void {
+  probeTimeoutMs = ms ?? OC_PROBE_TIMEOUT_MS
+}
+
+/**
+ * One authenticated probe of the server port, classified: a server that
+ * answered, a free port, a server that rejects this app, or a port that is
+ * held but not answering. The launch decision is made from this.
+ */
+async function ocProbe(): Promise<OcProbe> {
+  const t0 = Date.now()
+  try {
+    await ocFetch('/api/info', { timeoutMs: probeTimeoutMs })
+    return 'ok'
+  } catch (e) {
+    return classifyOcProbeFailure(e, Date.now() - t0, probeTimeoutMs)
+  }
+}
+
+/** How long ago the app last typed a launch, or null when it never did (or cannot tell). */
+async function msSinceLastLaunch(): Promise<number | null> {
+  try {
+    const at = Number(await AsyncStorage.getItem(OC_LAST_LAUNCH_KEY))
+    return Number.isFinite(at) && at > 0 ? Date.now() - at : null
+  } catch {
+    return null
+  }
+}
+
+async function noteLaunch(): Promise<void> {
+  try {
+    await AsyncStorage.setItem(OC_LAST_LAUNCH_KEY, String(Date.now()))
+  } catch {}
 }
 
 /** Liveness probe — one cheap authenticated call. */
@@ -587,6 +638,72 @@ export async function ocAlive(): Promise<boolean> {
     return false
   }
 }
+
+// ── Automations (OpenCode experimental HTTP API) ────────────────────────────
+//
+// OpenCode's native scheduler (opencode.ai docs, `experimental.automation.*`):
+// GET/POST /api/experimental/automation, and per-id /pause /resume /run /DELETE.
+// Triggers are {at|every|cron|event}; actions are prompt | shell | code-mode.
+// The surface is experimental upstream — the app treats every failure here as
+// "automations unavailable", never as a thinker failure.
+
+export interface OcAutomationTrigger {
+  type: 'at' | 'every' | 'cron' | 'event'
+  at?: string
+  every?: string
+  cron?: string
+  tz?: string
+  server?: string
+  event?: string
+}
+
+export interface OcAutomationAction {
+  type: 'prompt' | 'shell' | 'code'
+  prompt?: string
+  command?: string
+}
+
+export interface OcAutomation {
+  id: string
+  name: string
+  trigger: OcAutomationTrigger
+  action: OcAutomationAction
+  status?: 'active' | 'paused' | 'done'
+  nextDueAt?: string
+  lastRunAt?: string
+  lastOutcome?: string
+  runs?: number
+}
+
+export const ocAutomationsList = () =>
+  ocFetch<OcAutomation[]>('/api/experimental/automation', { timeoutMs: 20_000 })
+
+export const ocAutomationCreate = (payload: {
+  name: string
+  trigger: OcAutomationTrigger
+  action: OcAutomationAction
+}) =>
+  ocFetch<unknown>('/api/experimental/automation', {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 20_000,
+  })
+
+const ocAutomationAction = (id: string, verb: 'pause' | 'resume' | 'run') =>
+  ocFetch<unknown>(`/api/experimental/automation/${encodeURIComponent(id)}/${verb}`, {
+    method: 'POST',
+    timeoutMs: 15_000,
+  })
+
+export const ocAutomationPause = (id: string) => ocAutomationAction(id, 'pause')
+export const ocAutomationResume = (id: string) => ocAutomationAction(id, 'resume')
+export const ocAutomationRun = (id: string) => ocAutomationAction(id, 'run')
+
+export const ocAutomationDelete = (id: string) =>
+  ocFetch<unknown>(`/api/experimental/automation/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    timeoutMs: 15_000,
+  })
 
 export function logOc(msg: string): void {
   log('info', 'opencode', msg)

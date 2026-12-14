@@ -1,5 +1,7 @@
-# Guest Linux (Ubuntu 24.04 aarch64 under proot) Hermes runtime dependencies.
-# Uses >= on native packages so pip always selects prebuilt cp312 manylinux_aarch64 wheels.
+# Guest Linux (Alpine 3.22 bundled by default; Ubuntu 24.04 / Debian 12 optional) Hermes runtime dependencies.
+# Uses >= on native packages so pip always selects prebuilt wheels: cp312
+# manylinux_aarch64 on Ubuntu/Debian and musllinux_1_2_aarch64 on Alpine (the
+# default guest has no build-base, so a new native dep needs both).
 PyYAML>=6.0.3
 Pygments>=2.19.0
 anyio>=4.12.0
