@@ -1,4 +1,5 @@
 use crate::linux_env::{build_guest_launch, exec_in_guest, exec_in_guest_cancellable, extract_tar_auto, sha256_file};
+use crate::moch_gateway;
 use crate::state::{gateway_lock, generate_token_hex, get_config, RuntimeConfig};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -69,7 +70,7 @@ fn ready_poll_interval(elapsed: Duration) -> Duration {
     }
 }
 
-fn port_accepts(port: u16) -> bool {
+pub(crate) fn port_accepts(port: u16) -> bool {
     let addr: SocketAddr = match format!("127.0.0.1:{port}").parse() {
         Ok(a) => a,
         Err(_) => return false,
@@ -773,6 +774,9 @@ pub fn gateway_info_json() -> String {
     }
     let running = (guard.started || guard.starting) && guard.error.is_none();
     let ready = guard.started && port_up;
+    let moch_port = moch_gateway::port();
+    let moch_ready = moch_port.map(port_accepts).unwrap_or(false);
+    let moch_error = moch_gateway::error();
     json!({
         "running": running,
         "ready": ready,
@@ -780,6 +784,9 @@ pub fn gateway_info_json() -> String {
         "token": guard.token,
         "workspace": workspace,
         "error": guard.error,
+        "mochPort": moch_port,
+        "mochReady": moch_ready,
+        "mochError": moch_error,
     })
     .to_string()
 }
@@ -825,6 +832,17 @@ mod tests {
         assert_eq!(ready_poll_interval(Duration::from_secs(1)), Duration::from_millis(50));
         assert_eq!(ready_poll_interval(Duration::from_secs(3)), Duration::from_millis(100));
         assert_eq!(ready_poll_interval(Duration::from_secs(8)), Duration::from_millis(250));
+    }
+
+    #[test]
+    fn gateway_info_reports_the_moch_gateway_fields() {
+        let value: Value = serde_json::from_str(&gateway_info_json()).unwrap();
+        let obj = value.as_object().expect("gateway info is a JSON object");
+        assert!(obj.contains_key("mochPort"));
+        assert!(obj.contains_key("mochReady"));
+        assert!(obj.contains_key("mochError"));
+        assert!(value["mochPort"].is_null());
+        assert!(value["mochError"].is_null());
     }
 
     #[test]
