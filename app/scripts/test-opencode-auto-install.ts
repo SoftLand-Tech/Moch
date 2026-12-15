@@ -83,7 +83,11 @@ const state: GuestState = {
   termWrites: [],
 }
 
+/** Assigned after the thinker import: clears its positive-probe cache. */
+let resetOcCache: (() => void) | null = null
+
 function resetState(overrides?: Partial<GuestState>) {
+  resetOcCache?.()
   state.bootstrapped = false
   state.rootfsExists = false
   state.tmpExists = false
@@ -346,6 +350,7 @@ async function startMockGateway(
 
 async function main() {
   const thinker = await import('../src/lib/thinker')
+  resetOcCache = thinker._resetOpencodeInstalledCacheForTests
   const ocClient = await import('../src/lib/opencodeClient')
   const gateway = await import('../src/lib/gateway')
   const packages = await import('../src/lib/linuxPackages')

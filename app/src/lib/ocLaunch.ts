@@ -113,3 +113,18 @@ export function describeOcEnsureFailure(probe: OcProbe, error: string | undefine
   }
   return error
 }
+
+/**
+ * Guest-shell probe for a working opencode binary. `command -v` alone is
+ * NOT enough: the official installer's `~/.opencode/bin` reaches the user's
+ * interactive terminal PATH via .bashrc, but app probes run a non-interactive
+ * `sh -c` that never sources it — PATH-only probing missed a working install
+ * ("opencode" in a terminal takes 3 s) and re-downloaded our own copy
+ * (~90 MB, over a minute on slow links). Check the known drop locations
+ * explicitly; verify with --version only when something was found.
+ * Mirrored in rust-runtime/src/opencode_sup.rs (ensure_server's probe).
+ */
+export const OC_BINARY_PROBE =
+  'p=$(command -v opencode 2>/dev/null); ' +
+  '[ -z "$p" ] && for d in /usr/local/bin/opencode /root/.opencode/bin/opencode /root/.local/bin/opencode /opt/opencode/bin/opencode /usr/bin/opencode; do [ -x "$d" ] && p="$d" && break; done; ' +
+  '[ -n "$p" ] && "$p" --version 2>/dev/null | head -1'

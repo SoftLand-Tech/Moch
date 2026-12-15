@@ -18,6 +18,15 @@ fn launch_lock() -> &'static Mutex<Option<Instant>> {
     LAUNCH_LOCK.get_or_init(|| Mutex::new(None))
 }
 
+/// Last time the in-guest `command -v opencode` probe found the binary.
+/// The TS side probes too (cached there); a guest exec is seconds on a
+/// phone, so a fresh positive here skips re-probing on every ensure.
+static FOUND_LOCK: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+
+fn found_lock() -> &'static Mutex<Option<Instant>> {
+    FOUND_LOCK.get_or_init(|| Mutex::new(None))
+}
+
 fn sh_quote(val: &str) -> String {
     format!("'{}'", val.replace('\'', "'\\''"))
 }
@@ -27,12 +36,16 @@ pub fn guest_alive(password: &str) -> bool {
         Ok(a) => a,
         Err(_) => return false,
     };
-    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_secs(5)) {
+    // Short timeouts: this runs in the startup poll loop (and once up-front).
+    // A refused loopback connect fails instantly anyway; the caps only bound
+    // the accept-but-not-responding case (Bun mid-boot), where a 5 s read
+    // timeout + 1.5 s sleep made each poll cycle ~6.5 s.
+    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_secs(1)) {
         Ok(s) => s,
         Err(_) => return false,
     };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     let creds = B64.encode(format!("{OC_USER}:{password}"));
     let req = format!(
         "GET /api/info HTTP/1.1\r\nHost: 127.0.0.1:{OC_PORT}\r\nAuthorization: Basic {creds}\r\nConnection: close\r\n\r\n"
@@ -113,12 +126,29 @@ pub fn ensure_server(password: &str, launch: bool) -> Value {
         return out;
     }
 
-    let which = exec_in_guest("command -v opencode || true", 15);
-    let found = which
-        .get("stdout")
-        .and_then(|v| v.as_str())
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false);
+    // PATH-only probing misses installer locations the user's interactive
+    // shell sources via .bashrc (~/.opencode/bin) — check the known drop
+    // locations explicitly, mirroring OC_BINARY_PROBE in ocLaunch.ts.
+    let found = match found_lock().lock().ok().and_then(|g| *g) {
+        Some(at) if at.elapsed() < Duration::from_secs(120) => true,
+        _ => {
+            let which = exec_in_guest(
+                "command -v opencode || ls -x /usr/local/bin/opencode /root/.opencode/bin/opencode /root/.local/bin/opencode /opt/opencode/bin/opencode /usr/bin/opencode 2>/dev/null | head -1",
+                15,
+            );
+            let f = which
+                .get("stdout")
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            if f {
+                if let Ok(mut g) = found_lock().lock() {
+                    *g = Some(Instant::now());
+                }
+            }
+            f
+        }
+    };
     if !found {
         return json!({
             "ok": false,
@@ -162,6 +192,10 @@ pub fn ensure_server(password: &str, launch: bool) -> Value {
     };
 
     let deadline = Instant::now() + Duration::from_secs(45);
+    // Adaptive poll: Bun usually answers within a few seconds of the launch
+    // being typed; a fixed 1.5 s sleep added up to that much dead time after
+    // readiness on every start. Start tight, back off to 1.5 s.
+    let mut delay = Duration::from_millis(200);
     while Instant::now() < deadline {
         if guest_alive(password) {
             let b = browser.take().unwrap_or_else(start_browser_stack);
@@ -173,7 +207,8 @@ pub fn ensure_server(password: &str, launch: bool) -> Value {
             }
             return out;
         }
-        std::thread::sleep(Duration::from_millis(1500));
+        std::thread::sleep(delay);
+        delay = std::cmp::min(delay * 2, Duration::from_millis(1500));
     }
 
     let tail = exec_in_guest("tail -20 /root/opencode.log 2>/dev/null || true", 15);

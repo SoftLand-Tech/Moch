@@ -10,6 +10,7 @@
  * Run: cd app && npx tsx scripts/test-oc-launch.ts
  */
 import {
+  OC_BINARY_PROBE,
   OC_LAUNCH_COOLDOWN_MS,
   OC_PROBE_TIMEOUT_MS,
   OC_STARTUP_GRACE_MS,
@@ -28,6 +29,16 @@ const check = (name: string, ok: boolean, detail = '') => {
 
 /** A failed probe as ocFetch reports it: a status on the error, 0 for a network failure. */
 const ocError = (status: number) => Object.assign(new Error(`status ${status}`), { status })
+
+// ── OC_BINARY_PROBE ─────────────────────────────────────────────────────────
+// PATH-only probing missed installer locations (~/.opencode/bin from the
+// official installer, reached via .bashrc in interactive shells only) and
+// re-downloaded our own copy over a terminal-installed binary.
+check('binary probe tries PATH first', OC_BINARY_PROBE.includes('command -v opencode'))
+for (const p of ['/usr/local/bin/opencode', '/root/.opencode/bin/opencode', '/root/.local/bin/opencode', '/opt/opencode/bin/opencode', '/usr/bin/opencode']) {
+  check(`binary probe checks ${p}`, OC_BINARY_PROBE.includes(p))
+}
+check('binary probe verifies with --version only when found', OC_BINARY_PROBE.includes('--version'))
 
 // ── classifyOcProbeFailure ──────────────────────────────────────────────────
 

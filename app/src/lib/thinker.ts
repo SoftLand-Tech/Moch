@@ -45,6 +45,7 @@ export async function setThinker(t: Thinker): Promise<void> {
 import { File, Directory, Paths } from 'expo-file-system'
 import { opencodePassword, opencodeBasicAuth, OC_PORT } from './opencodeSecret'
 import { ocEnsureServer } from './opencodeClient'
+import { OC_BINARY_PROBE } from './ocLaunch'
 
 export { opencodePassword }
 
@@ -83,10 +84,28 @@ export async function guestRun(command: string, timeoutMs = 60_000): Promise<Gue
   return { ok: !!r.ok, code: r.ok ? 0 : 1, stdout: r.stdout ?? '', stderr: r.stderr ?? (r.error ?? '') }
 }
 
-/** True when the guest has a working opencode binary. */
+/** Last positive opencodeInstalled() probe (epoch ms); 0 = never. */
+let ocInstalledCacheAt = 0
+
+/** Test seam — forget the cached positive probe (tests flip guest state). */
+export function _resetOpencodeInstalledCacheForTests(): void {
+  ocInstalledCacheAt = 0
+}
+
+/**
+ * True when the guest has a working opencode binary. Positive results are
+ * cached for a minute: onboarding probes at mount and the ensure path probes
+ * again, and each probe is a proot spawn plus a Bun `--version` exec —
+ * seconds apiece on a phone. Misses are never cached (installing from the
+ * terminal between checks must be seen immediately). The probe itself
+ * checks known install locations, not just PATH (see OC_BINARY_PROBE).
+ */
 export async function opencodeInstalled(): Promise<boolean> {
-  const r = await guestRun('command -v opencode >/dev/null 2>&1 && opencode --version 2>/dev/null | head -1')
-  return r.ok && r.stdout.trim().length > 0
+  if (ocInstalledCacheAt && Date.now() - ocInstalledCacheAt < 60_000) return true
+  const r = await guestRun(OC_BINARY_PROBE, 20_000)
+  const ok = r.ok && r.stdout.trim().length > 0
+  if (ok) ocInstalledCacheAt = Date.now()
+  return ok
 }
 
 /**
@@ -147,6 +166,7 @@ export async function installOpencode(onProgress?: (pct: number) => void): Promi
   )
   const r = await guestRun(guestSteps.join(' && '), 240_000)
   try { if (dest.exists) dest.delete() } catch {}
+  if (r.ok) ocInstalledCacheAt = Date.now()
   return r
 }
 
