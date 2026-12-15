@@ -199,7 +199,7 @@ function useLinuxGuest() {
 
 /** Embedded gateway / Mochi runtime status + battery-exemption request. */
 function useRuntimeInfo() {
-  const [gw, setGw] = React.useState<{ ready: boolean; port: number | null; hermesVersion?: string | null; warning?: string | null } | null>(null)
+  const [gw, setGw] = React.useState<{ ready: boolean; port: number | null; hermesVersion?: string | null; warning?: string | null; error?: string | null } | null>(null)
   const [battery, setBattery] = React.useState<'idle' | 'already' | 'requested'>('idle')
   React.useEffect(() => {
     let alive = true
@@ -276,23 +276,38 @@ function SettingsInner() {
   const runtime = useRuntimeInfo()
 
   // ── Connection hero ──────────────────────────────────────────────────────
-  const connected = state === 'open'
-  const connecting = state === 'connecting'
+  // In OpenCode mode the agent is the on-device OpenCode server (127.0.0.1:4096);
+  // Hermes gateway is intentionally not booted. Show the same connected state
+  // instead of a misleading "No computer / Disconnected" card.
+  const connected = ocMode || state === 'open'
+  const connecting = !ocMode && state === 'connecting'
   const stateLabel =
-    connected ? t('settings.conn.connected')
+    ocMode ? t('settings.conn.connected')
+    : connected ? t('settings.conn.connected')
     : connecting ? t('settings.conn.connecting')
     : state === 'error' ? t('settings.conn.error')
     : t('settings.conn.offline')
   const stateKind = connected ? 'green' as const : connecting ? 'amber' as const : 'red' as const
-  const heroSub = cfg
-    ? cfg.tls ? t('settings.conn.secure') : t('settings.conn.plain')
-    : t('settings.conn.noneSub')
+  const heroHost = ocMode
+    ? '127.0.0.1:4096'
+    : cfg ? cfg.host : t('settings.conn.none')
+  const heroSub = ocMode
+    ? t('settings.thinker.server.sub')
+    : cfg
+      ? cfg.tls ? t('settings.conn.secure') : t('settings.conn.plain')
+      : t('settings.conn.noneSub')
 
   // ── Runtime / Linux rows ────────────────────────────────────────────────
-  const runtimeValue = runtime.gw?.ready
+  const runtimeValue = ocMode
     ? t('settings.runtime.running')
-    : runtime.gw ? t('settings.runtime.starting') : t('settings.runtime.unavailable')
-  const runtimeKind = runtime.gw?.ready ? 'green' as const : runtime.gw ? 'amber' as const : 'gray' as const
+    : runtime.gw?.ready
+      ? t('settings.runtime.running')
+      : runtime.gw?.error
+        ? t('settings.runtime.unavailable')
+        : runtime.gw ? t('settings.runtime.starting') : t('settings.runtime.unavailable')
+  const runtimeKind = ocMode
+    ? 'green' as const
+    : runtime.gw?.ready ? 'green' as const : runtime.gw?.error ? 'red' as const : runtime.gw ? 'amber' as const : 'gray' as const
   const linuxValue = linux.installed
     ? `${linux.st?.distro ?? 'guest'} · ${linux.st?.sizeMb ?? 0} MB`
     : linux.st?.sizeMb ? t('settings.linux.settingUp') : t('settings.linux.notInstalled')
@@ -343,7 +358,23 @@ function SettingsInner() {
   }
 
   const reconnect = () => {
-    void retryNow().catch((e) => showAlert(t('settings.phone.retryFailed'), String(e), [{ text: t('chrome.alert.ok') }]))
+    void (async () => {
+      // If the embedded gateway failed because the Moch runtime wasn't
+      // provisioned yet (e.g. switched from OpenCode or after a guest reset),
+      // retrying must provision it explicitly — dialing alone can never fix it.
+      if (thinker === 'moch' && runtime.gw?.error) {
+        const ensured = await hermesEnsure().catch(() => null)
+        if (ensured && !ensured.ok) {
+          showAlert(t('settings.phone.retryFailed'), ensured.error || t('settings.thinker.mochFailed'), [{ text: t('chrome.alert.ok') }])
+          return
+        }
+      }
+      try {
+        await retryNow()
+      } catch (e) {
+        showAlert(t('settings.phone.retryFailed'), String(e), [{ text: t('chrome.alert.ok') }])
+      }
+    })()
   }
 
   const confirmLinuxReset = () => {
@@ -444,9 +475,19 @@ function SettingsInner() {
     void (async () => {
       try {
         await stopOpencodeServer().catch(() => {})
+        // Hermes is not installed when onboarding chose OpenCode; provision/
+        // verify its Python runtime explicitly here (with visible progress)
+        // before booting the Hermes gateway. Subsequent boots hit the host-side
+        // venv marker fast path and skip all proot probes.
+        setThinkerStageMsg(t('settings.thinker.preparingMoch'))
+        const ensured = await hermesEnsure()
+        if (ensured && !ensured.ok) {
+          setThinkerErr(ensured.error || t('settings.thinker.mochFailed'))
+          return
+        }
+        setThinkerStageMsg(t('settings.thinker.startingMoch'))
         await setThinker('moch')
-        // Hermes was intentionally not booted while OpenCode was the thinker;
-        // start its gateway now and dial when it answers.
+        // Start/dial the Hermes gateway when it answers.
         void connectThisPhone({ timeoutMs: 90_000 }).catch(() => {})
         setThinkerOpen(false)
       } catch (e) {
@@ -543,21 +584,23 @@ function SettingsInner() {
         <Card style={[s.hero, connected ? s.heroConnected : connecting ? s.heroConnecting : s.heroDown]}>
           <View style={[s.heroTop, { flexDirection: dir.row }]}>
             <Txt size={13} weight="700" mono ltr numberOfLines={1} style={s.heroHost}>
-              {cfg ? cfg.host : t('settings.conn.none')}
+              {heroHost}
             </Txt>
             <Tag kind={stateKind}>{stateLabel}</Tag>
           </View>
           <Txt size={11} color={C.textDim} style={s.heroSub} numberOfLines={2}>
             {heroSub}
           </Txt>
-          {err ? (
+          {!ocMode && err ? (
             <Txt size={10.5} color={C.red} numberOfLines={2} style={s.heroErr}>
               {err}
             </Txt>
           ) : null}
-          <View style={[s.heroActions, { flexDirection: dir.row }]}>
-            <GhostBtn label={t('settings.phone.reconnect')} onPress={reconnect} small style={s.heroBtn} />
-          </View>
+          {!ocMode ? (
+            <View style={[s.heroActions, { flexDirection: dir.row }]}>
+              <GhostBtn label={t('settings.phone.reconnect')} onPress={reconnect} small style={s.heroBtn} />
+            </View>
+          ) : null}
         </Card>
 
         {/* ── Appearance ────────────────────────────────────────────────── */}

@@ -212,18 +212,93 @@ fn venv_imports(venv_dir: &Path, module: &str) -> bool {
     .unwrap_or(false)
 }
 
+fn venv_marker_path(cfg: &RuntimeConfig) -> std::path::PathBuf {
+    cfg.linux_dir
+        .join("rootfs")
+        .join("opt")
+        .join("moch-hermes")
+        .join(".venv-ready")
+}
+
+/// Hash of the bundled guest requirements, used as the venv-ready marker value:
+/// changing requirements invalidates the fast path without spawning proot.
+fn hermes_requirements_hash(cfg: &RuntimeConfig) -> Option<String> {
+    let p = cfg
+        .linux_dir
+        .join("rootfs")
+        .join("opt")
+        .join("moch-hermes")
+        .join("app")
+        .join("requirements-guest.txt");
+    sha256_file(&p).ok()
+}
+
+fn write_venv_marker(cfg: &RuntimeConfig, hash: &str) {
+    let marker = venv_marker_path(cfg);
+    if let Some(parent) = marker.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(marker, format!("{hash}\n"));
+}
+
+/// Host-side readiness check for the Hermes Python environment. Mirrors the
+/// OpenCode binary fast path: once the venv is installed and its marker matches
+/// the bundled requirements, no proot process is spawned on boot. A legacy venv
+/// without a marker is accepted when its site-packages already contain fastapi.
+fn hermes_venv_ready_on_host(cfg: &RuntimeConfig, venv_dir: &Path, want_hash: Option<&str>) -> bool {
+    let py_bin = venv_dir.join("bin").join("python3");
+    if !py_bin.is_file() {
+        return false;
+    }
+    let marker_ok = match want_hash {
+        Some(want) => fs::read_to_string(venv_marker_path(cfg))
+            .ok()
+            .map(|s| s.trim() == want)
+            .unwrap_or(false),
+        None => venv_marker_path(cfg).is_file(),
+    };
+    if marker_ok {
+        return true;
+    }
+    // Legacy install predating the marker: check the extracted package on the
+    // host filesystem, then stamp the marker so future boots are O(1).
+    let mut found_fastapi = false;
+    if let Ok(entries) = fs::read_dir(venv_dir.join("lib")) {
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("python")
+                && entry.path().join("site-packages").join("fastapi").is_dir()
+            {
+                found_fastapi = true;
+                break;
+            }
+        }
+    }
+    if found_fastapi {
+        write_venv_marker(cfg, want_hash.unwrap_or("ready"));
+        return true;
+    }
+    false
+}
+
 pub fn ensure_hermes_guest_installed() -> Result<(), String> {
-    ensure_hermes_guest_installed_inner(None)
+    ensure_hermes_guest_installed_inner(None, true)
 }
 
-/// Supervisor variant: a guest-tree replacement (distro switch) must be able
-/// to interrupt the long venv setup, otherwise the bootstrap waits out its
-/// stop timeout and the switch fails until the install finishes.
+/// Supervisor variant: boot is an O(1) readiness check ONLY. Heavy package/venv
+/// repair belongs to an explicit `hermesEnsure` (onboarding/Settings switch),
+/// never an invisible 20-minute job on every app start. A tree-replacing stop
+/// is honoured so distro switches cannot race a long setup.
 fn ensure_hermes_guest_installed_supervised() -> Result<(), String> {
-    ensure_hermes_guest_installed_inner(Some(&STOP_REQUESTED))
+    ensure_hermes_guest_installed_inner(Some(&STOP_REQUESTED), false)
 }
 
-fn ensure_hermes_guest_installed_inner(cancel: Option<&AtomicBool>) -> Result<(), String> {
+fn ensure_hermes_guest_installed_inner(
+    cancel: Option<&AtomicBool>,
+    allow_install: bool,
+) -> Result<(), String> {
     let _guard = install_lock().lock().unwrap();
     let cfg = get_config()?;
     if !guest_installed(&cfg) {
@@ -246,11 +321,23 @@ fn ensure_hermes_guest_installed_inner(cancel: Option<&AtomicBool>) -> Result<()
         .join("moch-hermes")
         .join("venv");
     let py_bin = venv_dir.join("bin").join("python3");
-    // "Installed" = this venv's Python can import what Hermes needs. Not a
-    // hash of the requirements file: that recorded an ATTEMPT, so an install
-    // cut off by the time limit marked itself done and every later boot
-    // skipped the repair.
+    let req_hash = hermes_requirements_hash(&cfg);
+    // Fast path (mirrors OpenCode's host-side binary check): marker matching
+    // the bundled requirements — or an existing site-packages/fastapi tree —
+    // proves the environment is installed without launching proot.
+    if hermes_venv_ready_on_host(&cfg, &venv_dir, req_hash.as_deref()) {
+        return Ok(());
+    }
+    if !allow_install {
+        return Err(
+            "The Moch (Hermes) runtime is not installed in the Linux guest yet. Switch the thinker to Moch or reopen Settings → Thinker to install it."
+                .to_string(),
+        );
+    }
+    // Legacy/partial venv with the marker absent and no host fastapi dir yet:
+    // one explicit import probe is safe during an explicit ensure.
     if py_bin.exists() && venv_imports(&venv_dir, "fastapi") {
+        write_venv_marker(&cfg, req_hash.as_deref().unwrap_or("ready"));
         return Ok(());
     }
     // The venv builds from what the guest has: python3/pip/python3-venv.
@@ -328,8 +415,9 @@ fi
             .collect();
         return Err(tail);
     }
-    // No marker is written: the next call's `venv_imports` check is the marker,
-    // and it reflects what actually landed on disk.
+    // Stamp the fast-path marker only AFTER the full install succeeded so an
+    // interrupted pip/apt run is never mistaken for a healthy venv.
+    write_venv_marker(&cfg, req_hash.as_deref().unwrap_or("ready"));
     crate::linux_env::invalidate_size_cache(&cfg.linux_dir);
     Ok(())
 }
@@ -525,10 +613,17 @@ fn supervised_loop() {
             }
             return;
         }
+        eprintln!("[moch-runtime] environment not ready: {e}; not spawning Hermes");
         if let Ok(mut g) = gateway_lock().lock() {
-            g.warning = Some(format!("environment incomplete: {e}"));
+            g.starting = false;
+            g.started = false;
+            g.error = Some(e);
+            g.boot_gave_up = true;
         }
-        eprintln!("[moch-runtime] environment install incomplete: {e}; booting the gateway anyway");
+        if let Ok(mut b) = boot_thread_lock().lock() {
+            *b = false;
+        }
+        return;
     }
 
     if timing {

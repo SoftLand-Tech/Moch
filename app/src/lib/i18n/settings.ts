@@ -121,6 +121,9 @@ export const settings: Catalog = {
     'settings.thinker.downloading': 'Downloading OpenCode…',
     'settings.thinker.downloadingPct': 'Downloading OpenCode… {pct}%',
     'settings.thinker.starting': 'Starting OpenCode server…',
+    'settings.thinker.preparingMoch': 'Preparing Moch runtime… (first install may download Python packages)',
+    'settings.thinker.startingMoch': 'Starting Moch runtime…',
+    'settings.thinker.mochFailed': 'Could not prepare the Moch runtime.',
     'settings.thinker.stopping': 'Stopping OpenCode…',
     'settings.thinker.installFailed': 'Could not install OpenCode.',
     'settings.thinker.serverFailed':
@@ -287,6 +290,9 @@ export const settings: Catalog = {
     'settings.thinker.downloading': 'جارٍ تنزيل OpenCode…',
     'settings.thinker.downloadingPct': 'جارٍ تنزيل OpenCode… {pct}%',
     'settings.thinker.starting': 'جارٍ تشغيل خادم OpenCode…',
+    'settings.thinker.preparingMoch': 'جارٍ تجهيز وقت تشغيل Moch… (قد يتطلب التثبيت الأول تنزيل حزم Python)',
+    'settings.thinker.startingMoch': 'جارٍ تشغيل وقت تشغيل Moch…',
+    'settings.thinker.mochFailed': 'تعذّر تجهيز وقت تشغيل Moch.',
     'settings.thinker.stopping': 'جارٍ إيقاف OpenCode…',
     'settings.thinker.installFailed': 'تعذّر تثبيت OpenCode.',
     'settings.thinker.serverFailed':
@@ -451,6 +457,9 @@ export const settings: Catalog = {
     'settings.thinker.downloading': '正在下载 OpenCode…',
     'settings.thinker.downloadingPct': '正在下载 OpenCode… {pct}%',
     'settings.thinker.starting': '正在启动 OpenCode 服务器…',
+    'settings.thinker.preparingMoch': '正在准备 Moch 运行时…（首次安装可能需要下载 Python 包）',
+    'settings.thinker.startingMoch': '正在启动 Moch 运行时…',
+    'settings.thinker.mochFailed': '无法准备 Moch 运行时。',
     'settings.thinker.stopping': '正在停止 OpenCode…',
     'settings.thinker.installFailed': '无法安装 OpenCode。',
     'settings.thinker.serverFailed':
@@ -618,6 +627,9 @@ export const settings: Catalog = {
     'settings.thinker.downloading': 'Téléchargement d’OpenCode…',
     'settings.thinker.downloadingPct': 'Téléchargement d’OpenCode… {pct}%',
     'settings.thinker.starting': 'Démarrage du serveur OpenCode…',
+    'settings.thinker.preparingMoch': 'Préparation du runtime Moch… (la première installation peut télécharger des paquets Python)',
+    'settings.thinker.startingMoch': 'Démarrage du runtime Moch…',
+    'settings.thinker.mochFailed': "Impossible de préparer le runtime Moch.",
     'settings.thinker.stopping': 'Arrêt d’OpenCode…',
     'settings.thinker.installFailed': 'Impossible d’installer OpenCode.',
     'settings.thinker.serverFailed':
