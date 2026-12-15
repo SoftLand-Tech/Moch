@@ -98,6 +98,13 @@ interface HermesBridgeModule {
   runtimeLogTail?(maxChars: number): Promise<string>
   /** Install/verify Hermes Python runtime inside the proot Linux guest. */
   hermesEnsure?(): Promise<{ ok: boolean; error?: string }>
+  /** Persisted thinker mirror (native Application.onCreate reads this to skip
+   *  booting the Hermes gateway when OpenCode is selected). */
+  thinkerGet?(): Promise<string | null>
+  thinkerSet?(thinker: string): Promise<boolean>
+  /** Start or stop the Hermes gateway on demand (thinker switch). */
+  hermesStart?(): Promise<boolean>
+  hermesStop?(): Promise<boolean>
 }
 
 
@@ -284,6 +291,45 @@ export async function runtimeLogTail(maxChars = 20_000): Promise<string> {
 export function hermesEnsure(): Promise<{ ok: boolean; error?: string } | null> {
   if (!bridge?.hermesEnsure) return Promise.resolve(null)
   return enqueueLinuxFsOp(() => bridge.hermesEnsure!())
+}
+
+/** Native persisted thinker (for Application.onCreate Hermes-skip gating). */
+export async function nativeThinkerGet(): Promise<string | null> {
+  if (!bridge?.thinkerGet) return null
+  try {
+    return (await bridge.thinkerGet()) ?? null
+  } catch {
+    return null
+  }
+}
+
+export async function nativeThinkerSet(thinker: string): Promise<boolean> {
+  if (!bridge?.thinkerSet) return false
+  try {
+    return !!(await bridge.thinkerSet(thinker))
+  } catch {
+    return false
+  }
+}
+
+/** Start the Hermes gateway on demand after switching back to the Moch thinker. */
+export async function startHermesGateway(): Promise<boolean> {
+  if (!bridge?.hermesStart) return false
+  try {
+    return !!(await bridge.hermesStart())
+  } catch {
+    return false
+  }
+}
+
+/** Stop the Hermes gateway when switching to the OpenCode thinker. */
+export async function stopHermesGateway(): Promise<boolean> {
+  if (!bridge?.hermesStop) return false
+  try {
+    return !!(await bridge.hermesStop())
+  } catch {
+    return false
+  }
 }
 
 export interface LinuxExecResult {

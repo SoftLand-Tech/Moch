@@ -194,6 +194,13 @@ export default function Chat() {
   const banner = useStore(chatBanner)
   const online = useStore(isConnectedAtom)
   const sharedIn = useStore(shareInInbox)
+  // ── OpenCode mode (OPENCODE-MODE contract) ── same transcript atoms, a
+  // different wire. Everything hermes-specific on this screen (model chip,
+  // bot chip, steer chip, gateway question cards) is gated off; the OpenCode
+  // thinker chip, its model sheet and the OC permission card take their
+  // places.
+  const thinker = useStore(thinkerAtom)
+  const ocMode = thinker === 'opencode'
   // A short drop (background socket death + ~2s rebuild) must not flash the
   // offline banner — the chat renders fine from cache meanwhile. The banner
   // only appears when the outage outlasts this grace window.
@@ -216,20 +223,13 @@ export default function Chat() {
   // there is continuous feedback through the whole outage instead of the
   // old inverted attempt-gate that hid the banner exactly when the outage
   // was real.
-  const showOfflineBanner = !online && !offlineGrace
+  const showOfflineBanner = !ocMode && !online && !offlineGrace
   const conn = useStore(connectionState)
   const gerr = useStore(gatewayError)
   const curModel = useStore(liveModel)
   const curProvider = useStore(liveProvider)
   const curEffort = useStore(liveReasoning)
   const showThinking = useStore(liveReasoningDisplay) !== 'hide'
-  // ── OpenCode mode (OPENCODE-MODE contract) ── same transcript atoms, a
-  // different wire. Everything hermes-specific on this screen (model chip,
-  // bot chip, steer chip, gateway question cards) is gated off; the OpenCode
-  // thinker chip, its model sheet and the OC permission card take their
-  // places.
-  const thinker = useStore(thinkerAtom)
-  const ocMode = thinker === 'opencode'
   // The OpenCode permission ask blocking the ACTIVE chat (reactive mirror in
   // chat.ts; the sync accessor is ocActivePermission).
   const ocPerm = useStore(ocPermissionLive)
@@ -283,7 +283,7 @@ export default function Chat() {
       })
       .catch(() => {})
     return () => { alive = false }
-  }, [ocMode, modelPickerOpen, storedId, online])
+  }, [ocMode, modelPickerOpen, storedId])
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [optionSheet, setOptionSheet] = useState<{ command: string; allowText: boolean } | null>(null)
   const listRef = useRef<FlatList>(null)
@@ -470,25 +470,27 @@ export default function Chat() {
   )
 
   useEffect(() => {
-    if (!online) return
+    if (!online && !ocMode) return
     void (async () => {
       try {
-        await loadCatalog()
+        // OpenCode mode has its own command registry over direct HTTP; never
+        // call the Hermes commands.catalog RPC while OC is the thinker.
+        if (!ocMode) await loadCatalog()
         await flushOutbox().catch(() => {})
       } catch {
         /* the offline banner already explains it */
       }
     })()
-  }, [online])
+  }, [online, ocMode])
 
   // Mirror the gateway's reasoning-display config so the chat renderer honors
   // the "Show thinking in the chat" toggle (Agent tab) even when the user
   // never visits that tab this run. Re-reads on session switch — the config
   // is session-scoped, and a different chat may hide thinking.
   useEffect(() => {
-    if (!online || !sid) return
+    if (ocMode || !online || !sid) return
     void fetchReasoningDisplay(sid)
-  }, [online, sid])
+  }, [online, ocMode, sid])
 
   // ── Bottom-of-list tracking (inverted coordinates) ─────────────────────
   // The FlatList is inverted (`data={reversedMsgs}`): offset 0 is the visual
@@ -557,7 +559,9 @@ export default function Chat() {
       try {
         // Resolve the optimistic switch/create windows to a real live id so
         // the completion RPC never sees a `pending:` placeholder key.
-        const live = await activeLiveId().catch(() => null)
+        // OpenCode completion comes from the OC command registry over HTTP;
+        // it must not touch the Hermes session-resume path.
+        const live = ocMode ? null : await activeLiveId().catch(() => null)
         const items = await completeSlash(slashQuery, live ?? undefined)
         if (seq === slashSeq.current) setSlashItems(items.slice(0, MAX_SLASH_ITEMS))
       } catch {
@@ -565,7 +569,7 @@ export default function Chat() {
       }
     }, 120)
     return () => clearTimeout(t)
-  }, [slashQuery, storedId])
+  }, [slashQuery, storedId, ocMode])
 
   const runSlash = async (text: string) => {
     const trimmed = text.trim()
@@ -1869,7 +1873,7 @@ export default function Chat() {
                     {t('chat.queue.kicker', { n: queued.length })}
                   </Txt>
                   <Text style={[s.queueStatus, rtlText]} numberOfLines={1}>
-                    {busy ? t('chat.queue.whenBusy') : online ? t('chat.queue.sending') : t('chat.queue.waiting')}
+                    {busy ? t('chat.queue.whenBusy') : (online || ocMode) ? t('chat.queue.sending') : t('chat.queue.waiting')}
                   </Text>
                 </View>
                 {queued.slice(0, 3).map((q) => {
@@ -2205,8 +2209,9 @@ export default function Chat() {
                 // Dynamic options (personalities, skins, handoff targets…)
                 // come from the gateway's own completion scorer.
                 // activeLiveId resolves the optimistic switch/create windows
-                // so the RPC never sees a placeholder id.
-                const live = await activeLiveId().catch(() => null)
+                // so the RPC never sees a placeholder id. OpenCode uses its
+                // own command registry (no Hermes session id needed).
+                const live = ocMode ? null : await activeLiveId().catch(() => null)
                 const items = await completeSlash(`/${optionSheet.command} `, live ?? undefined)
                 return items
                   .filter((it) => it.text && !it.text.startsWith('/'))

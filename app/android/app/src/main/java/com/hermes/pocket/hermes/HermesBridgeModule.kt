@@ -1,5 +1,6 @@
 package com.hermes.pocket.hermes
 
+import android.content.Context
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -17,6 +18,66 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
 
   private fun ensureReady() {
     MochNative.ensureInitialized(reactApplicationContext)
+  }
+
+  private fun thinkerPrefs() =
+      reactApplicationContext.getSharedPreferences(
+          HermesRuntime.PREFS_NAME, Context.MODE_PRIVATE)
+
+  /**
+   * The persisted thinker is mirrored natively so Application.onCreate can
+   * skip booting the Hermes gateway (and its expensive guest venv repair)
+   * when OpenCode is the selected thinker. The JS bridge is the writer; the
+   * native boot path only reads it.
+   */
+  @ReactMethod
+  fun thinkerGet(promise: Promise) {
+    try {
+      val value = thinkerPrefs().getString(HermesRuntime.THINKER_KEY, "moch") ?: "moch"
+      promise.resolve(value)
+    } catch (e: Exception) {
+      promise.reject("thinker_get", e.message, e)
+    }
+  }
+
+  @ReactMethod
+  fun thinkerSet(thinker: String, promise: Promise) {
+    try {
+      val normalized = if (thinker == "opencode") "opencode" else "moch"
+      // commit(), not apply(): the choice must survive an immediate force-stop
+      // right after onboarding/switching.
+      val ok = thinkerPrefs().edit().putString(HermesRuntime.THINKER_KEY, normalized).commit()
+      promise.resolve(ok)
+    } catch (e: Exception) {
+      promise.reject("thinker_set", e.message, e)
+    }
+  }
+
+  /** Stop the Hermes gateway (switching to the OpenCode thinker; no reason to
+   *  keep a booted Hermes supervisor consuming CPU while OC owns chat). */
+  @ReactMethod
+  fun hermesStop(promise: Promise) {
+    try {
+      ensureReady()
+      MochNative.nativeStopHermesGateway()
+      promise.resolve(true)
+    } catch (e: Throwable) {
+      promise.reject("hermes_stop", e.message ?: e.javaClass.simpleName, e)
+    }
+  }
+
+  /** Start the Hermes gateway on demand (switching back to the Moch thinker). */
+  @ReactMethod
+  fun hermesStart(promise: Promise) {
+    Thread {
+      try {
+        ensureReady()
+        val launched = MochNative.nativeStartHermesGateway()
+        promise.resolve(launched)
+      } catch (e: Throwable) {
+        promise.reject("hermes_start", e.message ?: e.javaClass.simpleName, e)
+      }
+    }.start()
   }
 
   @ReactMethod

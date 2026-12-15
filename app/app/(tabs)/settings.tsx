@@ -40,6 +40,7 @@ import { LOCALE_OPTIONS, localeAtom, setLocale, useDir, useT, tr } from '../../s
 import {
   connConfig,
   connectionState,
+  connectThisPhone,
   gatewayError,
   retryNow,
   redactedUrl,
@@ -444,6 +445,9 @@ function SettingsInner() {
       try {
         await stopOpencodeServer().catch(() => {})
         await setThinker('moch')
+        // Hermes was intentionally not booted while OpenCode was the thinker;
+        // start its gateway now and dial when it answers.
+        void connectThisPhone({ timeoutMs: 90_000 }).catch(() => {})
         setThinkerOpen(false)
       } catch (e) {
         setThinkerErr(e instanceof Error ? e.message : String(e))

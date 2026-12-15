@@ -20,10 +20,11 @@
 import { atom } from 'nanostores'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { log } from './log'
-import { rpc } from './gateway'
+import { rpc, isConnected } from './gateway'
 import { tr } from './strings'
 import { isDetachedSession, pickProjectCwd } from './projectScope'
 import { forgetDetachedProjectOverlays, registerDetachedSessionIdsReset, registerDetachedSessionIdsSource } from './sessionList'
+import { thinkerAtom } from './thinker'
 
 // ── Identity ────────────────────────────────────────────────────────────────
 
@@ -167,6 +168,58 @@ function applyDetachedSessionIds(ids: ReadonlySet<string>): void {
   forgetDetachedProjectOverlays(ids)
 }
 
+const OC_PROJECTS_KEY = 'hermes.oc.projects.v1'
+let ocProjectsLoaded = false
+
+/** Restore locally persisted OpenCode projects (the Hermes projects.tree
+ *  gateway is intentionally not booted in OpenCode mode). */
+export async function loadLocalOcProjects(force = false): Promise<void> {
+  if (ocProjectsLoaded && !force) return
+  ocProjectsLoaded = true
+  try {
+    const raw = await AsyncStorage.getItem(OC_PROJECTS_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw) as {
+      projects?: ProjectRow[]
+      activeId?: string | null
+      sessionIds?: Record<string, string[]>
+    } | null
+    if (!parsed || !Array.isArray(parsed.projects)) return
+    if (projectsAtom.get().length === 0 && parsed.projects.length) {
+      projectsAtom.set(parsed.projects.filter((p) => p && typeof p.id === 'string'))
+    }
+    if (parsed.sessionIds && typeof parsed.sessionIds === 'object' && Object.keys(projectSessionIdsAtom.get()).length === 0) {
+      projectSessionIdsAtom.set(parsed.sessionIds)
+    }
+    if (activeProjectIdAtom.get() === null && typeof parsed.activeId === 'string') {
+      activeProjectIdAtom.set(parsed.activeId)
+    }
+  } catch (err) {
+    log('info', 'projects', `local OpenCode projects read failed: ${String(err)}`)
+  }
+}
+
+function persistLocalOcProjects(): void {
+  try {
+    void AsyncStorage.setItem(
+      OC_PROJECTS_KEY,
+      JSON.stringify({
+        projects: projectsAtom.get(),
+        sessionIds: projectSessionIdsAtom.get(),
+        activeId: activeProjectIdAtom.get(),
+      }),
+    ).catch(() => {})
+  } catch {}
+}
+
+function localOcProjects(): boolean {
+  return thinkerAtom.get() === 'opencode' && !isConnected.get()
+}
+
+function newLocalProjectId(): string {
+  return `ocproj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+}
+
 /** Non-null only when a fetch failed and nothing is cached to fall back to. */
 export const projectsErrorAtom = atom<string | null>(null)
 export const projectsLoadingAtom = atom(false)
@@ -212,6 +265,13 @@ let activeIdGen = 0
  * fetch never returns stale data.
  */
 export function refreshProjects(opts?: { force?: boolean }): Promise<void> {
+  // OpenCode thinker works without the Hermes gateway (the native runtime
+  // intentionally skips booting it). Projects come from the persisted snapshot;
+  // never fire a projects.tree RPC that can only fail "Not connected".
+  if (thinkerAtom.get() === 'opencode' && !isConnected.get()) {
+    projectsLoadingAtom.set(false)
+    return Promise.resolve()
+  }
   if (inflight && !opts?.force) return inflight
   const waitPrev = opts?.force && inflight ? inflight.catch(() => {}) : Promise.resolve()
   projectsLoadingAtom.set(true)
@@ -331,6 +391,14 @@ export async function setActiveProject(id: string | null): Promise<void> {
   if (prev === id) return
   const gen = ++activeIdGen
   activeProjectIdAtom.set(id)
+  // OpenCode mode without a live gateway: the selection is app-local (the
+  // Hermes projects.set_active RPC is unavailable while Hermes is not booted);
+  // persist via listCaches. If a gateway is connected (Moch -> OpenCode switch),
+  // keep the real server selection RPC.
+  if (localOcProjects()) {
+    persistLocalOcProjects()
+    return
+  }
   try {
     await rpc('projects.set_active', { id })
   } catch (err) {
@@ -361,6 +429,7 @@ export async function ensureActiveProjectCwd(): Promise<string | undefined> {
     )
   const cached = current()
   if (cached) return cached
+  if (thinkerAtom.get() === 'opencode' && !isConnected.get()) return cached
   await refreshProjects({ force: true })
   return current()
 }
@@ -467,6 +536,22 @@ export async function createProject(name: string, folder?: string): Promise<void
   const clean = name.trim()
   if (!clean) throw new Error(tr('project.error.nameRequired'))
   const path = folder?.trim()
+  if (localOcProjects()) {
+    const row: ProjectRow = {
+      id: newLocalProjectId(),
+      name: clean,
+      color: null,
+      icon: null,
+      isNoProject: false,
+      sessionCount: 0,
+      primaryPath: path || null,
+    }
+    projectsAtom.set([...projectsAtom.get(), row])
+    ++activeIdGen
+    activeProjectIdAtom.set(row.id)
+    persistLocalOcProjects()
+    return
+  }
   const res = await rpc<{ project?: { id?: string; name?: string; primary_path?: string | null; color?: string | null; icon?: string | null; folders?: Array<{ path?: string | null }> } }>('projects.create', {
     name: clean,
     ...(path ? { folders: [path] } : {}),
@@ -497,11 +582,26 @@ export async function createProject(name: string, folder?: string): Promise<void
 export async function renameProject(id: string, name: string): Promise<void> {
   const clean = name.trim()
   if (!clean) throw new Error(tr('project.error.nameRequired'))
+  if (localOcProjects()) {
+    projectsAtom.set(projectsAtom.get().map((p) => (p.id === id ? { ...p, name: clean } : p)))
+    persistLocalOcProjects()
+    return
+  }
   await rpc('projects.update', { id, name: clean })
   await refreshProjects({ force: true })
 }
 
 export async function archiveProject(id: string, restore = false): Promise<void> {
+  if (localOcProjects()) {
+    if (restore) return
+    if (activeProjectIdAtom.get() === id) await setActiveProject(null)
+    projectsAtom.set(projectsAtom.get().filter((p) => p.id !== id))
+    const ids = { ...projectSessionIdsAtom.get() }
+    delete ids[id]
+    projectSessionIdsAtom.set(ids)
+    persistLocalOcProjects()
+    return
+  }
   // An archived project must not stay selected — the server drops it from the
   // tree, and a dangling active id would filter every chat row away.
   if (activeProjectIdAtom.get() === id) await setActiveProject(null)
@@ -510,6 +610,17 @@ export async function archiveProject(id: string, restore = false): Promise<void>
 }
 
 export async function deleteProject(id: string): Promise<void> {
+  if (localOcProjects()) {
+    if (activeProjectIdAtom.get() === id) await setActiveProject(null)
+    // Drop local project membership overlays; OpenCode chats remain available
+    // under Personal (their cwd can still classify them if it matches).
+    const ids = { ...projectSessionIdsAtom.get() }
+    delete ids[id]
+    projectSessionIdsAtom.set(ids)
+    projectsAtom.set(projectsAtom.get().filter((p) => p.id !== id))
+    persistLocalOcProjects()
+    return
+  }
   const res = await rpc<{ deletedSessionIds?: unknown }>('projects.delete', { id })
   const deletedIds = Array.isArray(res?.deletedSessionIds)
     ? res.deletedSessionIds.filter((sid): sid is string => typeof sid === 'string')

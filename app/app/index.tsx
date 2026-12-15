@@ -9,6 +9,7 @@ import { C, useStyles } from '../src/lib/theme'
 import { useDir, useT } from '../src/lib/strings'
 import { connectThisPhone, loadSavedConfig, type ConnConfig } from '../src/lib/gateway'
 import { linuxStatus } from '../src/lib/mochiRuntime'
+import { loadThinker, thinkerAtom } from '../src/lib/thinker'
 import { logText } from '../src/lib/log'
 import { loadOnboarded, onboardedAtom } from '../src/lib/aboutMe'
 
@@ -56,7 +57,8 @@ export default function Onboarding() {
       // here would hang forever on a fresh install.
       const st = await linuxStatus()
       if (!mounted.current) return
-      if (st?.bootstrapped) {
+      await loadThinker()
+      if (st?.bootstrapped && thinkerAtom.get() !== 'opencode') {
         void connectThisPhone().catch(() => {})
       }
       if (onboardedAtom.get()) router.replace('/(tabs)/projects')
@@ -76,11 +78,15 @@ export default function Onboarding() {
   // needs the runtime anyway.
   useEffect(() => {
     let alive = true
-    void loadOnboarded().then(() => {
+    void loadOnboarded().then(async () => {
       if (!alive) return
       if (onboardedAtom.get()) {
+        await loadThinker()
+        if (!alive) return
         router.replace('/(tabs)/projects')
-        void connectThisPhone().catch(() => {})
+        if (thinkerAtom.get() !== 'opencode') {
+          void connectThisPhone().catch(() => {})
+        }
       } else {
         void openAgent()
       }

@@ -10,10 +10,23 @@ import org.json.JSONObject
  */
 object HermesRuntime {
   private const val TAG = "MochHermes"
+  const val PREFS_NAME = "moch_runtime_prefs"
+  const val THINKER_KEY = "thinker"
   private val bootAttempted = AtomicBoolean(false)
 
   val isRunning: Boolean
     get() = MochNative.isInitialized()
+
+  /** True when OpenCode is the selected thinker (mirrored from JS). */
+  fun isOpenCodeThinker(context: Context): Boolean {
+    return try {
+      context.applicationContext
+          .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+          .getString(THINKER_KEY, "moch") == "opencode"
+    } catch (_: Throwable) {
+      false
+    }
+  }
 
   /** Idempotent; safe to call from Application.onCreate. */
   fun start(context: Context) {
@@ -32,6 +45,10 @@ object HermesRuntime {
           try {
             MochNative.ensureInitialized(appContext)
             val tInit = if (timing) android.os.SystemClock.elapsedRealtime() else 0L
+            if (isOpenCodeThinker(appContext)) {
+              Log.i(TAG, "rust runtime initialized; Hermes gateway skipped (OpenCode thinker)")
+              return@Thread
+            }
             val launched = MochNative.nativeStartHermesGateway()
             if (timing) {
               val tLaunch = android.os.SystemClock.elapsedRealtime()

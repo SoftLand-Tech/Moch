@@ -503,13 +503,17 @@ async function main() {
     chat.activeSession.set(null)
     const freshOcDraftLiveId = await chat.ensureSession({ create: true })
     const freshOcDraftId = chat.activeStoredId.get() ?? ''
+    const freshOcRow = sessionList.sessionRows.get().find((r) => r.id === freshOcDraftId)
     check(
-      'ensureSession materializes an unused OpenCode draft storedId scoped to proj_a',
+      'ensureSession materializes a local OpenCode draft scoped to proj_a without a Hermes session',
       !!freshOcDraftLiveId &&
         !!freshOcDraftId &&
-        sessionStore[freshOcDraftId]?.project_id === 'proj_a' &&
-        sessionStore[freshOcDraftId]?.cwd === '/workspace/alpha',
-      `draft=${freshOcDraftId} session=${JSON.stringify(sessionStore[freshOcDraftId])}`,
+        freshOcDraftId.startsWith('oclocal:') &&
+        chat.thinkerForChat(freshOcDraftId) === 'opencode' &&
+        freshOcRow?.project_id === 'proj_a' &&
+        freshOcRow?.cwd === '/workspace/alpha' &&
+        !sessionStore[freshOcDraftId],
+      `draft=${freshOcDraftId} row=${JSON.stringify(freshOcRow)}`,
     )
 
     const gwCallsBefore = gw.rpcCalls.length
@@ -523,10 +527,11 @@ async function main() {
           c.params.session_key === freshOcDraftId &&
           c.params.cwd === '/workspace/gamma',
       )
+    const rehomedOcRow = sessionList.sessionRows.get().find((r) => r.id === freshOcDraftId)
     check(
-      'creating Gamma re-homes active unused OpenCode draft to proj_gamma',
-      !!moveRpcAfterCreate && sessionStore[freshOcDraftId]?.project_id === 'proj_gamma',
-      `draft=${freshOcDraftId} session=${JSON.stringify(sessionStore[freshOcDraftId])}`,
+      'creating Gamma re-homes active unused OpenCode draft row locally (no Hermes workspace.move RPC)',
+      !moveRpcAfterCreate && rehomedOcRow?.project_id === 'proj_gamma' && rehomedOcRow?.cwd === '/workspace/gamma',
+      `draft=${freshOcDraftId} row=${JSON.stringify(rehomedOcRow)}`,
     )
 
     // Also test unused Hermes ('moch') draft re-homing on project switch

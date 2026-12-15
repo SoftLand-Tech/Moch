@@ -32,6 +32,10 @@ class BootReceiver : BroadcastReceiver() {
     Thread(
         {
           try {
+            if (HermesRuntime.isOpenCodeThinker(app)) {
+              Log.i(TAG, "boot warm start skipped: OpenCode thinker")
+              return@Thread
+            }
             MochNative.ensureInitialized(app)
             if (guestInstalled()) {
               HermesRuntime.start(app)

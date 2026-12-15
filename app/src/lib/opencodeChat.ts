@@ -213,6 +213,16 @@ export async function ocSelectedProjectCwd(): Promise<string | undefined> {
   if (!host) return undefined
   if (host === '/workspace') return '/workspace'
   if (host.startsWith('/workspace/')) return host
+  // Embedded local app: the project DB stores the Android host spelling while
+  // OpenCode runs in the guest, where the same folder is /workspace/<rel>.
+  // Derive that directly from the path suffix — the Hermes gateway need not
+  // be running (OpenCode thinker intentionally skips booting it).
+  const marker = '/.hermes/workspace/'
+  const idx = normalizeProjectPath(host).lastIndexOf(marker)
+  if (idx >= 0) {
+    const rel = normalizeProjectPath(host).slice(idx + marker.length)
+    if (rel) return `/workspace/${rel}`
+  }
   try {
     const gw = await getEmbeddedGateway()
     const workspace = gw?.workspace
@@ -221,14 +231,6 @@ export async function ocSelectedProjectCwd(): Promise<string | undefined> {
     if (gw?.running && workspace && isLocal) {
       const guest = workspaceHostToGuestPath(host, workspace)
       if (guest) return guest
-      // Android aliases /data/data/<pkg> ↔ /data/user/0/<pkg> across callers;
-      // fall back to the `.hermes/workspace/` suffix when inside the embedded guest.
-      const marker = '/.hermes/workspace/'
-      const idx = normalizeProjectPath(host).lastIndexOf(marker)
-      if (idx >= 0) {
-        const rel = normalizeProjectPath(host).slice(idx + marker.length)
-        if (rel) return `/workspace/${rel}`
-      }
     }
   } catch {
     // Remote/legacy callers keep the host path they supplied.
@@ -239,23 +241,13 @@ export async function ocSelectedProjectCwd(): Promise<string | undefined> {
 /**
  * THE directory a new OpenCode session opens in: the selected project's GUEST
  * folder when one exists (always wins — no silent workspace fallback), else
- * the embedded gateway's guest `/workspace`. Remote gateways keep their own
- * default (undefined), exactly as before.
+ * the embedded local `/workspace`.
  */
 export async function ocSessionDirectory(): Promise<string | undefined> {
   const selected = await ocSelectedProjectCwd()
   if (selected) return selected
-  try {
-    const gw = await getEmbeddedGateway()
-    const host = connConfig.get()?.host ?? ''
-    const isLocal = host.startsWith('127.0.0.1') || host.startsWith('localhost')
-    if (!gw?.running || !gw.workspace || !isLocal) return undefined
-    // OpenCode itself runs in the guest: Personal is the guest workspace,
-    // not the Android host spelling and never /root.
-    return '/workspace'
-  } catch {
-    return undefined
-  }
+  // The embedded OpenCode server always runs inside the local guest.
+  return '/workspace'
 }
 
 /**

@@ -466,7 +466,7 @@ async function main() {
   const activeAfterOpen = chat.activeSession.get()
   const activeState = activeAfterOpen ? chat.sessionsById.get()[activeAfterOpen] : undefined
   check(
-    'openOcChat recovers old OC session when Hermes session.resume returns session not found (no newChat fallback)',
+    'openOcChat opens a persisted OC session directly over HTTP without a Hermes spine',
     !!activeState &&
       !activeState.provisional &&
       !activeState.storedId.startsWith('new:') &&
@@ -475,12 +475,17 @@ async function main() {
       activeState.messages.some((m) => m.text.includes('hi back from oc')),
     `active=${activeAfterOpen} stored=${activeState?.storedId} title=${activeState?.title} msgs=${activeState?.messages.length}`,
   )
-  check('openOcChat attempted resume then recovered via createSession once', resumeCalls === 1 && createCalls === 1)
+  check(
+    'openOcChat made zero Hermes session.resume/session.create RPCs',
+    resumeCalls === 0 && createCalls === 0,
+    `resumeCalls=${resumeCalls} createCalls=${createCalls}`,
+  )
 
   const mapAfter = JSON.parse(kv.get('hermes.opencode.map.v1') ?? '{}') as Record<string, string>
   check(
-    'hermes.opencode.map.v1 migrates mapping from stale storedId to recovered storedId',
-    !mapAfter[oldStoredId] && !!activeState?.storedId && mapAfter[activeState.storedId] === ocId,
+    'hermes.opencode.map.v1 keeps the local storedId mapping for the OC session',
+    !!activeState?.storedId && mapAfter[activeState.storedId] === ocId,
+    `map=${JSON.stringify(mapAfter)}`,
   )
 
   // 2b. switchToSession directly on another mapped OpenCode storedId when Hermes returns "session not found"
@@ -516,6 +521,72 @@ async function main() {
     'switchToSession still falls back to newChat() for deleted non-OC Hermes sessions',
     !!fallbackState && fallbackState.provisional === true && fallbackState.storedId.startsWith('new:'),
   )
+
+  // ── 3. OpenCode mode must work with the Hermes gateway intentionally offline ──
+  // This is the screenshot regression: first send used to call Hermes
+  // session.create and fail with "Not connected" / "Couldn't start this chat".
+  const thinkerMod = require_('../src/lib/thinker') as typeof import('../src/lib/thinker')
+  thinkerMod.thinkerAtom.set('opencode')
+  gw.disconnect()
+  chat.activeSession.set(null)
+  const offlineNew = await chat.newChat()
+  const offlineSid = await chat.ensureSession()
+  const offlineStored = chat.activeStoredId.get() ?? ''
+  check(
+    'OpenCode new-chat materializes locally while the Hermes gateway is offline (no Not connected)',
+    !!offlineNew &&
+      !!offlineSid &&
+      !chat.sessionsById.get()[offlineSid]?.provisional &&
+      offlineStored.startsWith('oclocal:') &&
+      chat.thinkerForChat(offlineStored) === 'opencode',
+    `sid=${offlineSid} stored=${offlineStored}`,
+  )
+  chat.activeSession.set(null)
+  let offlineResumeErr: unknown = null
+  try {
+    await chat.switchToSession(offlineStored)
+  } catch (e) {
+    offlineResumeErr = e
+  }
+  const offlineResumed = chat.activeSession.get() ? chat.sessionsById.get()[chat.activeSession.get()!] : undefined
+  check(
+    'OpenCode stored chat resumes locally while the Hermes gateway is offline',
+    offlineResumeErr === null &&
+      !!offlineResumed &&
+      !offlineResumed.detached &&
+      offlineResumed.storedId === offlineStored,
+    `err=${String(offlineResumeErr)} sid=${chat.activeSession.get()}`,
+  )
+  const workspaceMod = require_('../src/lib/workspace') as typeof import('../src/lib/workspace')
+  workspaceMod.projectsAtom.set([])
+  workspaceMod.activeProjectIdAtom.set(null)
+  let localCreateErr: unknown = null
+  try {
+    await workspaceMod.createProject('Test')
+  } catch (e) {
+    localCreateErr = e
+  }
+  await new Promise((r) => setTimeout(r, 10))
+  const localProject = workspaceMod.projectsAtom.get().find((p) => p.name === 'Test')
+  check(
+    'OpenCode project creation works locally while the Hermes gateway is offline',
+    localCreateErr === null &&
+      !!localProject &&
+      workspaceMod.activeProjectIdAtom.get() === localProject.id &&
+      !localProject.primaryPath,
+    `err=${String(localCreateErr)} project=${JSON.stringify(localProject)}`,
+  )
+  workspaceMod.projectsAtom.set([])
+  workspaceMod.activeProjectIdAtom.set(null)
+  await workspaceMod.loadLocalOcProjects(true)
+  check(
+    'locally created OpenCode project persists across reload',
+    workspaceMod.projectsAtom.get().some((p) => p.id === localProject?.id) &&
+      workspaceMod.activeProjectIdAtom.get() === localProject?.id,
+    `projects=${JSON.stringify(workspaceMod.projectsAtom.get())}`,
+  )
+
+  thinkerMod.thinkerAtom.set('moch')
 
   globalThis.fetch = origFetch
   gw.disconnect()

@@ -45,6 +45,7 @@ import {
   setActiveProject,
 } from '../lib/workspace'
 import { tr, localeAtom, useDir } from '../lib/strings'
+import { thinkerAtom } from '../lib/thinker'
 import {
   activeStoredId,
   busyStoredKey,
@@ -134,12 +135,19 @@ export function ScreenShell({
     Keyboard.dismiss()
     setOpen(false)
   }, [])
-  const online = useStore(isConnectedAtom)
+  const thinker = useStore(thinkerAtom)
+  const ocMode = thinker === 'opencode'
+  const hermesOnline = useStore(isConnectedAtom)
+  // OpenCode is a local thinker with its own direct-HTTP server; the Hermes
+  // gateway is intentionally not booted in that mode. Report connected and
+  // skip all Hermes-only loading/polling effects so no "Starting your agent"
+  // or offline chrome appears in OpenCode chat.
+  const online = hermesOnline || ocMode
   // Tri-state: while the dial is in flight the app is neither connected nor
   // offline — flashing the dead-cloud icon for the ~1s connect window (or
   // longer on mobile data) read as "offline" to users mid-open.
   const connState = useStore(connectionState)
-  const connecting = connState === 'connecting'
+  const connecting = !ocMode && connState === 'connecting'
   // Measured width of the tray's right control cluster — the title's safe
   // inset (see trayTitleAbs below). Ref-latched: the cluster's layout is
   // stable once laid out, so setState only fires on a real width change,
@@ -241,19 +249,20 @@ export function ScreenShell({
 
   // The drawer's chat list comes from the gateway, so it has to be fetched.
   React.useEffect(() => {
-    if (!online) return
+    if (ocMode || !hermesOnline) return
     void loadSessions()
     void refreshRunningAutomations()
     // Refresh whenever the connection comes back.
-  }, [online])
+  }, [hermesOnline, ocMode])
 
   // BUG-055: the 60s list/automations poll moved to the ROOT layout — one
   // interval for the whole app instead of one per mounted tab shell (tabs
   // stay mounted after first visit, so this used to become ~7 pollers).
 
   React.useEffect(() => {
+    if (ocMode) return
     void loadCatalog().catch(() => {})
-  }, [])
+  }, [ocMode])
 
   // Pin/archive marks are app-local; restore them once at startup.
   React.useEffect(() => {
@@ -279,8 +288,9 @@ export function ScreenShell({
   // Refresh the project tree on mount and whenever the connection comes back
   // (offline keeps the last tree).
   React.useEffect(() => {
-    if (online) void refreshProjects()
-  }, [online])
+    if (!hermesOnline || ocMode) return
+    void refreshProjects()
+  }, [hermesOnline, ocMode])
   // Inbox badge (slice C's module). It exists now, so this is a plain
   // subscription; the badge is a count of `ask` items only.
   const inboxN = useStore(inboxCount)
@@ -655,6 +665,7 @@ export function ScreenShell({
           // re-render never compete with the gesture. A chat created on
           // another surface (or by a cron job) still appears, one beat late.
           InteractionManager.runAfterInteractions(() => {
+            if (ocMode) return
             void loadSessions()
             // BUG-131 (client half): a turn started on another device marks
             // its row when this lands, not at the next 60s tick.

@@ -468,7 +468,8 @@ export async function ocStream(
  * every launch from the python RPC thread (and the old `guestRun` nohup
  * launch this function used to do — which onboarding kept calling, so the
  * 1.0.31–1.0.34 python fixes never ran for it) futex-aborts ~30s in. The
- * python RPC is then called with `launch: false` to health-wait only.
+ * native Rust/JS ensure is then called with `launch: false` to health-wait
+ * only (Python is only the fallback when no native ensure bridge exists).
  * Falls back to the python-side launch when there is no pty bridge
  * (desktop tests / fakes).
  */
@@ -535,6 +536,7 @@ async function typeOpencodeLaunchHidden(password: string): Promise<boolean> {
 type BrowserMcpStatus = { ok?: boolean; port?: number; error?: string }
 
 async function ensureServerOnce(): Promise<{ ok: boolean; error?: string }> {
+  const t0 = Date.now()
   /** The ensure path also starts the host runtime's moch-browser MCP server
    * and seeds the guest's opencode.json (mcp → moch-browser). Only the port
    * comes back here, for the LOG — the guest already has the config, and TS
@@ -551,15 +553,22 @@ async function ensureServerOnce(): Promise<{ ok: boolean; error?: string }> {
   try {
     const password = await opencodePassword()
     const probe = await ocProbe()
+    const probeMs = Date.now() - t0
     const decision = decideOcLaunch({ probe, msSinceLaunch: await msSinceLastLaunch() })
     let hasPty = false
     let launchTyped = false
+    let installMs = 0
+    let launchMs = 0
     if (decision.action !== 'none') {
+      const tInst = Date.now()
       const inst = await ensureOpencodeInstalled()
+      installMs = Date.now() - tInst
       if (!inst.ok) {
+        log('warn', 'opencode', `ensure failed: install check ${installMs}ms — ${inst.stderr || 'could not install OpenCode'}`)
         return { ok: false, error: inst.stderr || 'Could not install OpenCode.' }
       }
       if (decision.action === 'replace') await stopOpencodeServer()
+      const tLaunch = Date.now()
       const termProbe = await linuxTermProbe()
       hasPty = !!termProbe?.pty
       if (hasPty) {
@@ -573,18 +582,25 @@ async function ensureServerOnce(): Promise<{ ok: boolean; error?: string }> {
           }
         }
       }
+      launchMs = Date.now() - tLaunch
     }
-    // A live server (or a just-typed launch) only needs the gateway-side
-    // health wait + browser-MCP seed. With no pty bridge, the python-side
-    // launch is the remaining path (it uses the same hidden typing there).
+    // A live server (or a just-typed launch) only needs the health wait +
+    // browser-MCP seed. With no pty bridge, the native (or Python fallback)
+    // ensure performs the hidden launch itself.
     const pythonLaunches = probe !== 'ok' && !hasPty
+    const tWait = Date.now()
     const r = hasNativeOpencodeEnsure()
       ? await opencodeEnsureNative(password, pythonLaunches)
       : await rpc<{ ok?: boolean; error?: string; browser_mcp?: BrowserMcpStatus }>(
           'moch.opencode.ensure', { password, launch: pythonLaunches }, 90_000)
+    const waitMs = Date.now() - tWait
     logBrowserMcp(r)
     if (!r?.ok && launchTyped) log('warn', 'opencode', 'typed launch did not come up in time — retry later')
     const error = r?.ok === false ? describeOcEnsureFailure(probe, r.error, OC_PORT) : undefined
+    log(r?.ok === false ? 'warn' : 'info', 'opencode',
+      `ensure ${r?.ok === false ? 'failed' : 'ready'} in ${Date.now() - t0}ms ` +
+      `(probe=${probe}/${probeMs}ms action=${decision.action} install=${installMs}ms ` +
+      `launch=${launchMs}ms pty=${hasPty} typed=${launchTyped} wait=${waitMs}ms)`)
     return { ok: r?.ok !== false, error }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }

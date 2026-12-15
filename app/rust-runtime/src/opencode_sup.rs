@@ -1,5 +1,6 @@
 use crate::browser_mcp;
 use crate::linux_env::exec_in_guest;
+use crate::state::get_config;
 use crate::terminal;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Value};
@@ -25,6 +26,28 @@ static FOUND_LOCK: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
 fn found_lock() -> &'static Mutex<Option<Instant>> {
     FOUND_LOCK.get_or_init(|| Mutex::new(None))
+}
+
+/// Guest-rootfs paths where the OpenCode binary can live, checked directly
+/// from the host. Mirrors OC_BINARY_PROBE / OC_HOST_BINARY_PATHS in
+/// ocLaunch.ts / thinker.ts. A guest exec probe spawns proot and (in TS) runs
+/// `opencode --version` (Bun), seconds on a phone — unacceptable on the app
+/// restart hot path before the server is even launched.
+const HOST_BINARY_PATHS: [&str; 6] = [
+    "usr/local/bin/opencode",
+    "root/.opencode/bin/opencode",
+    "root/.local/bin/opencode",
+    "opt/opencode/bin/opencode",
+    "usr/bin/opencode",
+    "bin/opencode",
+];
+
+fn binary_in_host_rootfs(cfg: &crate::state::RuntimeConfig) -> bool {
+    let rootfs = cfg.linux_dir.join("rootfs");
+    HOST_BINARY_PATHS.iter().any(|rel| {
+        let path = rootfs.join(rel);
+        std::fs::metadata(path).map(|m| m.is_file()).unwrap_or(false)
+    })
 }
 
 fn sh_quote(val: &str) -> String {
@@ -128,25 +151,30 @@ pub fn ensure_server(password: &str, launch: bool) -> Value {
 
     // PATH-only probing misses installer locations the user's interactive
     // shell sources via .bashrc (~/.opencode/bin) — check the known drop
-    // locations explicitly, mirroring OC_BINARY_PROBE in ocLaunch.ts.
-    let found = match found_lock().lock().ok().and_then(|g| *g) {
-        Some(at) if at.elapsed() < Duration::from_secs(120) => true,
-        _ => {
-            let which = exec_in_guest(
-                "command -v opencode || ls -x /usr/local/bin/opencode /root/.opencode/bin/opencode /root/.local/bin/opencode /opt/opencode/bin/opencode /usr/bin/opencode 2>/dev/null | head -1",
-                15,
-            );
-            let f = which
-                .get("stdout")
-                .and_then(|v| v.as_str())
-                .map(|s| !s.trim().is_empty())
-                .unwrap_or(false);
-            if f {
-                if let Ok(mut g) = found_lock().lock() {
-                    *g = Some(Instant::now());
+    // locations on the host rootfs first (microseconds, no proot), then fall
+    // back to the guest-shell probe mirroring OC_BINARY_PROBE in ocLaunch.ts.
+    let found = if get_config().map(|c| binary_in_host_rootfs(&c)).unwrap_or(false) {
+        true
+    } else {
+        match found_lock().lock().ok().and_then(|g| *g) {
+            Some(at) if at.elapsed() < Duration::from_secs(120) => true,
+            _ => {
+                let which = exec_in_guest(
+                    "command -v opencode || ls -x /usr/local/bin/opencode /root/.opencode/bin/opencode /root/.local/bin/opencode /opt/opencode/bin/opencode /usr/bin/opencode 2>/dev/null | head -1",
+                    15,
+                );
+                let f = which
+                    .get("stdout")
+                    .and_then(|v| v.as_str())
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false);
+                if f {
+                    if let Ok(mut g) = found_lock().lock() {
+                        *g = Some(Instant::now());
+                    }
                 }
+                f
             }
-            f
         }
     };
     if !found {

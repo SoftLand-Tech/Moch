@@ -14,9 +14,17 @@
  */
 import { atom } from 'nanostores'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { log } from './log'
 import { distroIsAlpine } from './linuxDistro'
-import { bootstrapDefaultDistro, linuxExec, linuxStatus } from './mochiRuntime'
+import { disconnect as disconnectGateway } from './gateway'
+import {
+  bootstrapDefaultDistro,
+  linuxExec,
+  linuxStatus,
+  nativeThinkerGet,
+  nativeThinkerSet,
+  startHermesGateway,
+  stopHermesGateway,
+} from './mochiRuntime'
 
 export type Thinker = 'moch' | 'opencode'
 
@@ -27,14 +35,52 @@ export const thinkerAtom = atom<Thinker>('moch')
 export async function loadThinker(): Promise<void> {
   try {
     const saved = await AsyncStorage.getItem(THINKER_KEY)
-    if (saved === 'moch' || saved === 'opencode') thinkerAtom.set(saved)
+    if (saved === 'moch' || saved === 'opencode') {
+      thinkerAtom.set(saved)
+      // Keep the native mirror in sync so a process restart after an upgrade
+      // knows which gateway (if any) Application.onCreate should boot.
+      void nativeThinkerSet(saved)
+      if (saved === 'opencode') {
+        // Upgrade path: the native pref may still say moch on the first run
+        // after this build lands, so Application.onCreate started Hermes.
+        // Stop it now — OpenCode mode never waits on it.
+        void stopHermesGateway()
+        disconnectGateway()
+      }
+      return
+    }
   } catch {
-    // default moch
+    // fall back to native pref below
+  }
+  const native = await nativeThinkerGet()
+  if (native === 'moch' || native === 'opencode') {
+    thinkerAtom.set(native)
+    if (native === 'opencode') {
+      void stopHermesGateway()
+      disconnectGateway()
+    }
+    try {
+      await AsyncStorage.setItem(THINKER_KEY, native)
+    } catch {}
   }
 }
 
 export async function setThinker(t: Thinker): Promise<void> {
   thinkerAtom.set(t)
+  // Native write first + awaited: the choice must survive an immediate restart
+  // (Hermes gate in Application.onCreate reads this pref synchronously).
+  try {
+    await nativeThinkerSet(t)
+  } catch {}
+  if (t === 'moch') {
+    void startHermesGateway()
+  } else {
+    // OpenCode owns its own native server path. Cancel any in-flight Hermes
+    // boot wait and stop a Hermes gateway left over from a Moch session so it
+    // cannot compete with OpenCode startup for proot/CPU.
+    void stopHermesGateway()
+    disconnectGateway()
+  }
   try {
     await AsyncStorage.setItem(THINKER_KEY, t)
   } catch {
@@ -43,7 +89,7 @@ export async function setThinker(t: Thinker): Promise<void> {
 }
 
 import { File, Directory, Paths } from 'expo-file-system'
-import { opencodePassword, opencodeBasicAuth, OC_PORT } from './opencodeSecret'
+import { opencodePassword, OC_PORT } from './opencodeSecret'
 import { ocEnsureServer } from './opencodeClient'
 import { OC_BINARY_PROBE } from './ocLaunch'
 
@@ -93,15 +139,53 @@ export function _resetOpencodeInstalledCacheForTests(): void {
 }
 
 /**
+ * Host-side paths under the guest rootfs where the OpenCode binary can live.
+ * Mirrors OC_BINARY_PROBE and opencode_sup.rs. We check these directly on the
+ * host filesystem before ever spawning proot: on app restart a guest exec
+ * (`opencode --version` under proot + Bun) is seconds of startup latency
+ * before the server is even typed.
+ */
+const OC_HOST_BINARY_PATHS = [
+  'usr/local/bin/opencode',
+  'root/.opencode/bin/opencode',
+  'root/.local/bin/opencode',
+  'opt/opencode/bin/opencode',
+  'usr/bin/opencode',
+  'bin/opencode',
+] as const
+
+function opencodeInHostRootfs(): boolean {
+  try {
+    const hermesDir = new Directory(Paths.document, '.hermes')
+    const rootfs = new Directory(new Directory(hermesDir, 'linux'), 'rootfs')
+    if (!rootfs.exists) return false
+    for (const rel of OC_HOST_BINARY_PATHS) {
+      try {
+        if (new File(rootfs, rel).exists) return true
+      } catch {}
+    }
+  } catch {}
+  return false
+}
+
+/**
  * True when the guest has a working opencode binary. Positive results are
  * cached for a minute: onboarding probes at mount and the ensure path probes
  * again, and each probe is a proot spawn plus a Bun `--version` exec —
  * seconds apiece on a phone. Misses are never cached (installing from the
  * terminal between checks must be seen immediately). The probe itself
  * checks known install locations, not just PATH (see OC_BINARY_PROBE).
+ *
+ * Fast path: inspect the guest rootfs on the host first (milliseconds, no
+ * proot). Only fall back to the guest-shell probe when the binary is not at
+ * a known drop location.
  */
 export async function opencodeInstalled(): Promise<boolean> {
   if (ocInstalledCacheAt && Date.now() - ocInstalledCacheAt < 60_000) return true
+  if (opencodeInHostRootfs()) {
+    ocInstalledCacheAt = Date.now()
+    return true
+  }
   const r = await guestRun(OC_BINARY_PROBE, 20_000)
   const ok = r.ok && r.stdout.trim().length > 0
   if (ok) ocInstalledCacheAt = Date.now()
@@ -280,26 +364,6 @@ export async function ensureOpencodeInstalled(opts?: EnsureOpencodeOptions): Pro
   }
 }
 
-/** Health probe against the guest server, done FROM THE PHONE (RN fetch): proot
- * shares the phone's network namespace so the guest's loopback IS the phone's,
- * and a fresh rootfs has no curl to probe with. (Callers use ocAlive in
- * opencodeClient.ts now; kept here only if the gateway path needs it.) */
-export async function ocHealthy(timeoutMs = 5000): Promise<boolean> {
-  try {
-    const auth = opencodeBasicAuth(await opencodePassword())
-    const ctrl = new AbortController()
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs)
-    const res = await fetch(`http://127.0.0.1:${OC_PORT}/api/info`, {
-      headers: { Authorization: auth },
-      signal: ctrl.signal,
-    })
-    clearTimeout(timer)
-    return res.ok
-  } catch {
-    return false
-  }
-}
-
 /**
  * Start (or re-attach to) the guest OpenCode server. Thin wrapper over
  * ocEnsureServer — the ONE launch path (typed into the terminal session
@@ -363,9 +427,4 @@ export async function diagnoseOpencodeServer(): Promise<OcDiagnosis> {
 
 export function opencodeBaseUrl(): string {
   return `http://127.0.0.1:${OC_PORT}`
-}
-
-/** Log one line without leaking the password. */
-export function logOpencode(msg: string): void {
-  log('info', 'opencode', msg)
 }

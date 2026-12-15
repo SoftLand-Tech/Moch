@@ -40,7 +40,6 @@ import {
 import RAnimated, { useAnimatedStyle } from 'react-native-reanimated'
 import { router, usePathname } from 'expo-router'
 import { useStore } from '@nanostores/react'
-import { isConnected as isConnectedAtom } from '../lib/gateway'
 import { archivedIds, pinnedIds } from '../lib/chatListState'
 import type { RowStatus } from '../lib/attention'
 import { thinkerAtom } from '../lib/thinker'
@@ -365,10 +364,6 @@ export function Sidebar({
   // would touch a file outside this slice. Same theme, different data.
   const thinker = useStore(thinkerAtom)
   const ocMode = thinker === 'opencode'
-  // Boot vs failure: right after launch the gateway (and therefore the oc
-  // server) is still starting. That is not an error — the list shows a
-  // skeleton until the first successful connect, then fetches.
-  const online = useStore(isConnectedAtom)
   // Slice A: server-persisted detach markers. The OC list groups by cwd, so
   // it must apply the same "detached beats path prefix" rule as ScreenShell's
   // row grouping — otherwise the same chat reads Personal in one surface and
@@ -399,14 +394,9 @@ export function Sidebar({
       setOcError('')
       return
     }
-    // Booting: the gateway hasn't connected yet this run, so the oc server
-    // cannot answer — show the skeleton, not a scary error. The effect
-    // re-runs when `online` flips true and fetches then.
-    if (!online) {
-      setOcLoading(true)
-      setOcError('')
-      return
-    }
+    // OpenCode sessions are fetched over direct loopback HTTP — independent
+    // of the Hermes WebSocket gateway (which is intentionally not started
+    // when OpenCode is the thinker). No `online` gate.
     let alive = true
     setOcLoading(true)
     setOcError('')
@@ -431,7 +421,7 @@ export function Sidebar({
         setOcError(describeOcError(e) || tr('chrome.drawer.ocError'))
       })
     return () => { alive = false }
-  }, [open, ocMode, online])
+  }, [open, ocMode])
   useEffect(() => {
     let alive = true
     void (async () => {

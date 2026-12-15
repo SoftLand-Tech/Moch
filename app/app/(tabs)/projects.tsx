@@ -28,6 +28,7 @@ import { useDir, useT } from '../../src/lib/strings'
 import { newChat } from '../../src/lib/chat'
 import { loadSessions } from '../../src/lib/sessionList'
 import { isConnected as isConnectedAtom, retryNow, everConnected } from '../../src/lib/gateway'
+import { thinkerAtom } from '../../src/lib/thinker'
 import { inboxCount } from '../../src/lib/inbox'
 import { liveModel, liveProvider } from '../../src/lib/modelState'
 import {
@@ -36,6 +37,7 @@ import {
   projectsAtom,
   projectsErrorAtom,
   projectsLoadingAtom,
+  loadLocalOcProjects,
   refreshProjects,
   refreshProjectsWithBootGrace,
   setActiveProject,
@@ -103,9 +105,13 @@ export default function Projects() {
   const projects = useStore(projectsAtom)
   const loading = useStore(projectsLoadingAtom)
   const error = useStore(projectsErrorAtom)
-  const online = useStore(isConnectedAtom)
+  const thinker = useStore(thinkerAtom)
+  const ocMode = thinker === 'opencode'
+  const online = useStore(isConnectedAtom) || ocMode
   // Never connected yet this run: the runtime is booting behind the app.
-  const booting = !useStore(everConnected)
+  // OpenCode mode never waits on the Hermes gateway.
+  const ever = useStore(everConnected)
+  const booting = !ocMode && !ever
   const inboxN = useStore(inboxCount)
   const model = useStore(liveModel)
   const provider = useStore(liveProvider)
@@ -121,14 +127,24 @@ export default function Projects() {
   const refresh = useCallback(async () => {
     setRefreshing(true)
     try {
-      await refreshProjects({ force: true })
-      if (isConnectedAtom.get()) await loadSessions({ force: true })
+      if (!ocMode) {
+        await refreshProjects({ force: true })
+        if (isConnectedAtom.get()) await loadSessions({ force: true })
+      }
     } finally {
       setRefreshing(false)
     }
-  }, [])
+  }, [ocMode])
 
   useEffect(() => {
+    if (ocMode) {
+      // OpenCode thinker: keep the locally persisted project snapshot; the
+      // Hermes projects.tree RPC is unavailable because that gateway is not
+      // booted, and local CRUD in workspace owns OpenCode projects.
+      void loadLocalOcProjects()
+      void refreshProjects()
+      return
+    }
     if (!online) {
       // Offline-safe: keeps the last tree; no error is surfaced from here.
       void refreshProjects()
@@ -142,7 +158,7 @@ export default function Projects() {
     markFirstConnect()
     setBootRetrying(inBootGrace())
     void refreshProjectsWithBootGrace().finally(() => setBootRetrying(false))
-  }, [online])
+  }, [online, ocMode])
 
   const openNewProject = useCallback(() => {
     seq.current += 1
@@ -196,12 +212,14 @@ export default function Projects() {
   // a fresh install with no snapshot yet) Personal still exists: it is the
   // implicit default bucket. Rendering it keeps the home from being an empty
   // dead end with no way into a chat. The live tree replaces it on arrival.
+  // OpenCode mode never waits for the Hermes projects.tree gateway either,
+  // so always keep the implicit Personal card available there.
   const personalCard: ProjectRow | null =
     personal
-      ?? (booting
+      ?? (booting || ocMode
         ? { id: '__personal__', name: t('sidebar.personal'), color: null, icon: null, isNoProject: true, sessionCount: 0, primaryPath: null }
         : null)
-  const showEmpty = !hasProjects && !loading && online && !error
+  const showEmpty = !hasProjects && !loading && online && !error && !personalCard
   const brand = brandForProvider(provider)
 
   return (

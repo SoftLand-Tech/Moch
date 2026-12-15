@@ -32,6 +32,7 @@ import { linkToast } from '../src/lib/linkToast'
 import { AgentBrowserHost } from '../src/components/AgentBrowserHost'
 import { syncBackendIdentity } from '../src/lib/backendIdentity'
 import { initListCaches } from '../src/lib/listCaches'
+import { loadLocalOcProjects } from '../src/lib/workspace'
 import { pruneRelayMedia } from '../src/lib/mediaCache'
 import { C, loadTheme, useStyles } from '../src/lib/theme'
 import { loadActiveBot } from '../src/lib/fleet'
@@ -73,6 +74,7 @@ export default function RootLayout() {
   const bootPending = useStore(embeddedBootPending)
   const online = useStore(isConnectedAtom)
   const thinker = useStore(thinkerAtom)
+  const ocMode = thinker === 'opencode'
   // BUGFIX (launch crash: "Rendered more hooks than the previous render"):
   // this subscription MUST run on every render. It used to sit below the
   // `if (!cfg)` early return, so the first render (saved config still
@@ -132,7 +134,7 @@ export default function RootLayout() {
     const offDial = onDialConfig(syncBackendIdentity)
     void loadTheme()
     void loadActiveBot()
-    void loadThinker()
+    const thinkerReady = loadThinker()
     void loadOnboarded()
     // Captured, not fired-and-forgotten: the boot IIFE below awaits this
     // BEFORE its first dial. initPush restores the saved push token into the
@@ -162,6 +164,7 @@ export default function RootLayout() {
     let cancelled = false
     ;(async () => {
       await pushReady // token restored before the first dial's wsUrl() runs
+      await thinkerReady
       // Local-only (2026-11-15): the agent is the embedded runtime on this
       // phone. A remote-era config may still be on disk; it is never dialed —
       // `connectThisPhone` always targets the loopback gateway. The cache
@@ -180,13 +183,21 @@ export default function RootLayout() {
       // without delaying the dial. The gateway's own fetch corrects whatever
       // is stale once it is up.
       void initListCaches()
-      try {
-        await connectThisPhone()
-      } catch (e) {
-        // dial() has already put the reason on gatewayError (which the chat
-        // banner renders); log it too so a boot failure is diagnosable instead
-        // of a silent, permanent "Starting your agent…".
-        console.warn('[boot] on-phone agent did not connect:', e instanceof Error ? e.message : String(e))
+      // OpenCode mode owns its own native server path and deliberately does
+      // not boot the Hermes gateway (Application.onCreate checks the native
+      // thinker pref). Waiting on connectThisPhone here would only show a
+      // stuck "Starting your agent" banner for the Hermes runtime we skipped.
+      if (thinkerAtom.get() !== 'opencode') {
+        try {
+          await connectThisPhone()
+        } catch (e) {
+          // dial() has already put the reason on gatewayError (which the chat
+          // banner renders); log it too so a boot failure is diagnosable instead
+          // of a silent, permanent "Starting your agent…".
+          console.warn('[boot] on-phone agent did not connect:', e instanceof Error ? e.message : String(e))
+        }
+      } else {
+        await loadLocalOcProjects()
       }
     })()
 
@@ -301,6 +312,7 @@ export default function RootLayout() {
   // re-ensure on demand (and surface the real error if that fails too).
   useEffect(() => {
     if (thinker !== 'opencode') return
+    void loadLocalOcProjects()
     if (!online && !hasNativeOpencodeEnsure()) return
     void ocEnsureServer().catch(() => {})
   }, [online, thinker])
@@ -389,15 +401,15 @@ export default function RootLayout() {
   // banner stays in its connecting treatment and the queued retry lands
   // without a flash. `closed` is included: a socket can open and drop
   // during the gateway.ready wait before everConnected flips.
-  const failed = !online && !bootPending && (state === 'error' || state === 'closed') && (attempt > 1 || !retryArmed)
-  const connecting = bootPending || (!online && (state === 'connecting' || ((state === 'error' || state === 'closed') && attempt <= 1 && retryArmed)))
+  const failed = !ocMode && !online && !bootPending && (state === 'error' || state === 'closed') && (attempt > 1 || !retryArmed)
+  const connecting = !ocMode && (bootPending || (!online && (state === 'connecting' || ((state === 'error' || state === 'closed') && attempt <= 1 && retryArmed))))
   // BUG-005: the boot banner only shows BEFORE the first successful connect
   // of this run (boot / boot-failure). Once the app has been connected, a
   // mid-session drop degrades to the chat screen's own banner — cached
   // history, drafts and the queue strip stay usable either way.
   // (useStore(everConnected) lives in the unconditional hook block — no hook
   // may ever sit below the `!fontsReady` early return.)
-  const bootStruggling = !everOpen
+  const bootStruggling = !ocMode && !everOpen
 
   return (
     <>
@@ -429,7 +441,7 @@ export default function RootLayout() {
           Hidden during onboarding: the agent cannot connect before the guest
           exists, and each onboarding step surfaces its own progress/errors —
           the banner only read as a stuck install over step 1. */}
-      {!pathname.startsWith('/onboarding') && !online && bootStruggling && (bootPending || state !== 'idle') ? (
+      {!ocMode && !pathname.startsWith('/onboarding') && !online && bootStruggling && (bootPending || state !== 'idle') ? (
         <Pressable
           // Below the app's top bar (insets.top + 4, ~46 tall) and the flat-mode
           // screens' floating pill groups (insets.top + 6 … +46): at +6 the pill
