@@ -296,7 +296,7 @@ export async function readInstallLog(maxLines = 120): Promise<string> {
  * keeps a live proot tracer on it until it exits — BUG-147. The system stage
  * speaks the guest's package manager: apk on the Alpine guest, apt elsewhere.
  */
-function buildInstallScript(
+export function buildInstallScript(
   pm: 'apt' | 'apk',
   aptIds: string[],
   npmItems: PackageItem[],
@@ -308,10 +308,17 @@ function buildInstallScript(
   // step mid-install; the watcher keeps the runner alive until it exits).
   // Both sides wait for the lock instead of failing the stage.
   const updateCmd = pm === 'apk' ? 'apk --wait 600 update -qq' : 'apt-get update -qq'
-  const addCmd =
+  const addCmdFor = (varName: string): string =>
     pm === 'apk'
-      ? 'apk --wait 1800 add --no-cache $sys_pkgs'
-      : 'apt-get install -y -qq --no-install-recommends $sys_pkgs'
+      ? `apk --wait 1800 add --no-cache $${varName}`
+      : `apt-get install -y -qq --no-install-recommends $${varName}`
+  const addCmd = addCmdFor('sys_pkgs')
+  // Per-item package lists for the fallback path below: one item's packages,
+  // spelled for THIS guest's package manager.
+  const perItemPkgs: Record<string, string> = {}
+  for (const id of aptIds) {
+    perItemPkgs[id] = (pm === 'apk' ? apkCommand([id]) : aptCommand([id])) ?? ''
+  }
   const lines: string[] = [
     '#!/bin/sh',
     '# Moch guest installer — written by the onboarding wizard, started by the',
@@ -347,15 +354,37 @@ function buildInstallScript(
       `  ${addCmd} >${INSTALL_APT_LOG_PATH} 2>&1`,
       '  sys_rc=$?',
       `  sys_tail="$(tail -n 3 ${INSTALL_APT_LOG_PATH} 2>/dev/null | tr '\\n' ' ' | cut -c1-260)"`,
-      '  for id in $sys_ids; do',
-      '    if [ "$upd_rc" -eq 0 ] && [ "$sys_rc" -eq 0 ]; then',
-      '      echo "MOCH:ITEM:$id:OK"',
-      '    elif [ "$upd_rc" -ne 0 ]; then',
+      '  if [ "$upd_rc" -ne 0 ]; then',
+      '    for id in $sys_ids; do',
       '      echo "MOCH:ITEM:$id:FAIL:update: $upd_tail"',
-      '    else',
-      '      echo "MOCH:ITEM:$id:FAIL:install: $sys_tail"',
-      '    fi',
-      '  done',
+      '    done',
+      '  elif [ "$sys_rc" -eq 0 ]; then',
+      '    for id in $sys_ids; do',
+      '      echo "MOCH:ITEM:$id:OK"',
+      '    done',
+      '  else',
+      '    # Bulk install failed: retry item by item so one bad name or',
+      '    # postinst cannot fail the whole selection — only the item that',
+      '    # actually fails below reports FAIL.',
+      '    for id in $sys_ids; do',
+      '      case "$id" in',
+      ...aptIds.map((id) => `        ${id}) item_pkgs="${perItemPkgs[id]}" ;;`),
+      '        *) item_pkgs="" ;;',
+      '      esac',
+      '      if [ -z "$item_pkgs" ]; then',
+      '        echo "MOCH:ITEM:$id:FAIL:install: no packages"',
+      '        continue',
+      '      fi',
+      `      ${addCmdFor('item_pkgs')} >>${INSTALL_APT_LOG_PATH} 2>&1`,
+      '      rc=$?',
+      `      item_tail="$(tail -n 3 ${INSTALL_APT_LOG_PATH} 2>/dev/null | tr '\\n' ' ' | cut -c1-260)"`,
+      '      if [ "$rc" -eq 0 ]; then',
+      '        echo "MOCH:ITEM:$id:OK"',
+      '      else',
+      '        echo "MOCH:ITEM:$id:FAIL:install: $item_tail"',
+      '      fi',
+      '    done',
+      '  fi',
       'fi',
       '',
     )
