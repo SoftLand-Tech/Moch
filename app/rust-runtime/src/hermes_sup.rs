@@ -185,16 +185,6 @@ fn sync_app_bundle(cfg: &RuntimeConfig) -> Result<(), String> {
     Ok(())
 }
 
-/// Is `binary` (e.g. ``python3``) on the guest's PATH? Runs an existing guest,
-/// never a bootstrap: a missing tool is a fact to report, not a failure.
-fn guest_has(binary: &str) -> bool {
-    exec_in_guest(&format!("command -v {binary} >/dev/null 2>&1 && echo yes"), 60)
-        .get("stdout")
-        .and_then(|v| v.as_str())
-        .map(|v| v.contains("yes"))
-        .unwrap_or(false)
-}
-
 /// The venv's Python imports `module` — the ONLY trustworthy marker that an
 /// environment is complete. The requirements-file hash marked "we tried", so
 /// an install killed by the 20-minute ceiling still counted as done.
@@ -340,18 +330,6 @@ fn ensure_hermes_guest_installed_inner(
         write_venv_marker(&cfg, req_hash.as_deref().unwrap_or("ready"));
         return Ok(());
     }
-    // The venv builds from what the guest has: python3/pip/python3-venv.
-    // Installing them needs a reachable package mirror; when there is none,
-    // leave the guest exactly as it is and say so — the caller boots the
-    // gateway anyway. Refusing here used to brick the agent on an air-gapped
-    // or offline first launch.
-    if !(guest_has("python3") && guest_has("pip3")) {
-        return Err(
-            "The Linux guest has no python3/pip yet and they could not be installed (the package mirror may be unreachable). Reconnect and use Settings → Update / reinstall environment."
-                .to_string(),
-        );
-    }
-
     // Install python3/venv/pip if needed, create venv, install requirements,
     // compileall. Distro-aware: Ubuntu/Debian use apt; Alpine (the default
     // guest) has no apt — apk there, and its python3 lacks ensurepip so the

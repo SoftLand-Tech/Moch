@@ -43,7 +43,7 @@ import { useStore } from '@nanostores/react'
 import { archivedIds, pinnedIds } from '../lib/chatListState'
 import type { RowStatus } from '../lib/attention'
 import { thinkerAtom } from '../lib/thinker'
-import { ocListSessions, ocSessionDir, describeOcError, type OcSession } from '../lib/opencodeClient'
+import { ocEnsureServer, ocListSessions, ocSessionDir, describeOcError, type OcSession } from '../lib/opencodeClient'
 import { ocSessionsCached, ocSessionsStore } from '../lib/ocSessionsCache'
 import { findStoredIdForOcSession, rememberOcSessionDirs } from '../lib/opencodeChat'
 import { openOcChat } from '../lib/chat'
@@ -400,7 +400,12 @@ export function Sidebar({
     let alive = true
     setOcLoading(true)
     setOcError('')
-    ocListSessions()
+    // Ensure the OpenCode server itself before listing: after a failed thinker
+    // switch or an inactive period the port may be down even though the thinker
+    // is still OpenCode. Idempotent/fast when already alive.
+    ocEnsureServer()
+      .catch(() => {})
+      .then(() => ocListSessions())
       .then((rows) => {
         if (!alive) return
         // Newest activity first (ordering is the caller's job per the wire

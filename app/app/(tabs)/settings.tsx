@@ -474,17 +474,18 @@ function SettingsInner() {
     setThinkerStageMsg(t('settings.thinker.stopping'))
     void (async () => {
       try {
-        await stopOpencodeServer().catch(() => {})
-        // Hermes is not installed when onboarding chose OpenCode; provision/
-        // verify its Python runtime explicitly here (with visible progress)
-        // before booting the Hermes gateway. Subsequent boots hit the host-side
-        // venv marker fast path and skip all proot probes.
+        // Provision/verify the Moch Python runtime BEFORE stopping OpenCode:
+        // if the package mirror is unreachable, the current OpenCode thinker
+        // must remain usable (stopping its server first left OpenCode selected
+        // with 127.0.0.1:4096 dead after a failed switch).
         setThinkerStageMsg(t('settings.thinker.preparingMoch'))
         const ensured = await hermesEnsure()
         if (ensured && !ensured.ok) {
           setThinkerErr(ensured.error || t('settings.thinker.mochFailed'))
           return
         }
+        setThinkerStageMsg(t('settings.thinker.stopping'))
+        await stopOpencodeServer().catch(() => {})
         setThinkerStageMsg(t('settings.thinker.startingMoch'))
         await setThinker('moch')
         // Start/dial the Hermes gateway when it answers.
