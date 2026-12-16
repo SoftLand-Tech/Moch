@@ -277,6 +277,19 @@ pub fn ensure_hermes_guest_installed() -> Result<(), String> {
     ensure_hermes_guest_installed_inner(None, true)
 }
 
+/// Extract/sync the bundled Hermes Python app into the guest rootfs without
+/// installing packages. JS-side provisioning uses this before running the
+/// guest setup script (explicit progress + real error messages).
+pub fn prepare_hermes_app_bundle() -> Result<(), String> {
+    let _guard = install_lock().lock().unwrap();
+    let cfg = get_config()?;
+    if !guest_installed(&cfg) {
+        return Err("Linux guest is not installed yet".to_string());
+    }
+    sync_app_bundle(&cfg)?;
+    Ok(())
+}
+
 /// Supervisor variant: boot is an O(1) readiness check ONLY. Heavy package/venv
 /// repair belongs to an explicit `hermesEnsure` (onboarding/Settings switch),
 /// never an invisible 20-minute job on every app start. A tree-replacing stop

@@ -18,6 +18,7 @@ import { distroIsAlpine } from './linuxDistro'
 import { disconnect as disconnectGateway } from './gateway'
 import {
   bootstrapDefaultDistro,
+  hermesPrepare,
   linuxExec,
   linuxStatus,
   nativeThinkerGet,
@@ -423,6 +424,66 @@ export async function diagnoseOpencodeServer(): Promise<OcDiagnosis> {
   const r = await guestRun(probe, 45_000)
   const body = [r.stdout.trim(), r.stderr.trim()].filter(Boolean).join('\n').slice(-3500)
   return { ok: r.ok, report: body || '(the guest returned nothing — the bridge itself may be down)' }
+}
+
+/** Shell script that provisions the Moch/Hermes Python runtime inside the
+ * guest. Run through the normal linuxExec bridge with a long timeout so the
+ * actual apk/pip output (and failures) come back to the UI instead of being
+ * hidden behind a native retry/state race. */
+const MOCH_RUNTIME_SETUP_SH = `set -e
+if [ ! -f /opt/moch-hermes/app/requirements-guest.txt ]; then
+  echo "Moch runtime bundle is missing from the guest" >&2
+  exit 9
+fi
+if command -v apk >/dev/null 2>&1; then
+  if ! command -v bash >/dev/null 2>&1; then
+    apk --wait 1800 add --no-cache bash
+  fi
+  if ! command -v rg >/dev/null 2>&1; then
+    apk --wait 1800 add --no-cache ripgrep
+  fi
+  if ! command -v python3 >/dev/null 2>&1 || ! command -v pip3 >/dev/null 2>&1 || ! python3 -m virtualenv --version >/dev/null 2>&1; then
+    apk --wait 1800 add --no-cache python3 py3-pip py3-virtualenv ca-certificates
+  fi
+  VENV="python3 -m virtualenv"
+else
+  if ! command -v python3 >/dev/null 2>&1 || ! python3 -m venv --help >/dev/null 2>&1 || ! python3 -m pip --version >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends python3 python3-venv python3-pip ca-certificates
+  fi
+  VENV="python3 -m venv"
+fi
+if [ ! -x /opt/moch-hermes/venv/bin/python3 ]; then
+  $VENV /opt/moch-hermes/venv || exit 3
+fi
+/opt/moch-hermes/venv/bin/pip install --no-cache-dir --prefer-binary -r /opt/moch-hermes/app/requirements-guest.txt
+/opt/moch-hermes/venv/bin/python3 -m compileall -q /opt/moch-hermes/app/moch /opt/moch-hermes/app/hermes-src || true
+/opt/moch-hermes/venv/bin/python3 -c 'import fastapi'
+echo MOCH_HERMES_READY
+`
+
+/**
+ * Explicitly provision + start the Moch (Hermes) runtime in the guest.
+ * Runs the setup visible through linuxExec (real staged errors), then starts
+ * the supervised gateway. Safe to call repeatedly: the script fast-forwards
+ * when the venv/packages already exist.
+ */
+export async function provisionMochRuntime(): Promise<GuestRunResult> {
+  const prep = await hermesPrepare().catch(() => null)
+  if (prep && !prep.ok) {
+    return { ok: false, code: 1, stdout: '', stderr: prep.error || 'Could not prepare the Moch runtime bundle.' }
+  }
+  const r = await guestRun(MOCH_RUNTIME_SETUP_SH, 1_800_000)
+  if (!r.ok) {
+    const detail = (r.stderr || r.stdout || '').trim().slice(-1500)
+    return { ...r, stderr: detail || r.stderr || 'Installing the Moch runtime failed.' }
+  }
+  const started = await startHermesGateway().catch(() => false)
+  if (!started) {
+    return { ok: false, code: 1, stdout: r.stdout, stderr: 'Moch runtime installed, but the embedded gateway could not be started.' }
+  }
+  return { ok: true, code: 0, stdout: 'installed', stderr: '' }
 }
 
 export function opencodeBaseUrl(): string {

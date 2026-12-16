@@ -11,13 +11,14 @@ import {
   opencodeInstalled,
   installOpencode,
   diagnoseOpencodeServer,
+  provisionMochRuntime,
   startOpencodeServer,
   setThinker,
   thinkerAtom,
   opencodeBaseUrl,
   type Thinker,
 } from '../../src/lib/thinker'
-import { bootstrapDefaultDistro, hermesEnsure, linuxStatus } from '../../src/lib/mochiRuntime'
+import { bootstrapDefaultDistro, linuxStatus } from '../../src/lib/mochiRuntime'
 import { connectThisPhone } from '../../src/lib/gateway'
 
 /**
@@ -125,9 +126,9 @@ export default function ThinkerChoice() {
         setGuest(true)
       }
       setBusyMsg({ key: 'setup.thinker.progress.starting' })
-      const ensured = await hermesEnsure()
-      if (ensured && !ensured.ok) {
-        setErr(ensured.error || t('setup.env.installFailed'))
+      const ensured = await provisionMochRuntime()
+      if (!ensured.ok) {
+        setErr(ensured.stderr || t('setup.env.installFailed'))
         return
       }
       await setThinker('moch')

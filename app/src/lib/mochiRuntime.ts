@@ -98,6 +98,8 @@ interface HermesBridgeModule {
   runtimeLogTail?(maxChars: number): Promise<string>
   /** Install/verify Hermes Python runtime inside the proot Linux guest. */
   hermesEnsure?(): Promise<{ ok: boolean; error?: string }>
+  /** Sync/extract the bundled Hermes app inside the guest (no package install). */
+  hermesPrepare?(): Promise<{ ok: boolean; error?: string }>
   /** Persisted thinker mirror (native Application.onCreate reads this to skip
    *  booting the Hermes gateway when OpenCode is selected). */
   thinkerGet?(): Promise<string | null>
@@ -291,6 +293,12 @@ export async function runtimeLogTail(maxChars = 20_000): Promise<string> {
 export function hermesEnsure(): Promise<{ ok: boolean; error?: string } | null> {
   if (!bridge?.hermesEnsure) return Promise.resolve(null)
   return enqueueLinuxFsOp(() => bridge.hermesEnsure!())
+}
+
+/** Sync the bundled Hermes app into the guest before JS-side provisioning. */
+export function hermesPrepare(): Promise<{ ok: boolean; error?: string } | null> {
+  if (!bridge?.hermesPrepare) return Promise.resolve(null)
+  return enqueueLinuxFsOp(() => bridge.hermesPrepare!())
 }
 
 /** Native persisted thinker (for Application.onCreate Hermes-skip gating). */

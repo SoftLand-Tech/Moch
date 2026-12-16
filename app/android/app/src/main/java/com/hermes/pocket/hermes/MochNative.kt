@@ -239,6 +239,7 @@ object MochNative {
   @JvmStatic external fun nativeStartHermesGateway(): Boolean
 
   @JvmStatic external fun nativeEnsureHermesInstalled(): String
+  @JvmStatic external fun nativePrepareHermesRuntime(): String
 
   @JvmStatic external fun nativeStopHermesGateway()
 

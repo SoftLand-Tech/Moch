@@ -204,6 +204,22 @@ class HermesBridgeModule(reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
+  fun hermesPrepare(promise: Promise) {
+    Thread {
+      try {
+        ensureReady()
+        val obj = org.json.JSONObject(MochNative.nativePrepareHermesRuntime())
+        val map = Arguments.createMap()
+        map.putBoolean("ok", obj.optBoolean("ok", false))
+        if (obj.has("error")) map.putString("error", obj.optString("error"))
+        promise.resolve(map)
+      } catch (e: Throwable) {
+        promise.reject("hermes_prepare", e.message ?: e.javaClass.simpleName, e)
+      }
+    }.start()
+  }
+
+  @ReactMethod
   fun hermesEnsure(promise: Promise) {
     Thread {
       try {

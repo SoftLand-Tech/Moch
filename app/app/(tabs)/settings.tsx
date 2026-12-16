@@ -63,13 +63,13 @@ import {
   linuxReset,
   linuxBootstrap,
   bootstrapDefaultDistro,
-  hermesEnsure,
   type LinuxGuestStatus,
 } from '../../src/lib/mochiRuntime'
 import { distroIdFromName } from '../../src/lib/linuxDistro'
 import {
   thinkerAtom,
   ensureOpencodeInstalled,
+  provisionMochRuntime,
   startOpencodeServer,
   setThinker,
   stopOpencodeServer,
@@ -157,7 +157,7 @@ function useLinuxGuest() {
       // Bootstrap no longer auto-starts the agent (it raced onboarding's
       // package installs): kick the venv setup + gateway start now that the
       // guest is ready, in the background — the boot banner tracks progress.
-      void hermesEnsure().catch(() => {})
+      void provisionMochRuntime().catch(() => {})
     } catch (e) {
       showAlert(
         tr('linux.install.failed', { why: e instanceof Error ? e.message : String(e) }),
@@ -368,11 +368,16 @@ function SettingsInner() {
       setReconnecting(true)
       void (async () => {
         try {
-          const ensured = await hermesEnsure().catch(() => null)
-          if (ensured && !ensured.ok) {
+          const ensured = await provisionMochRuntime().catch((e) => ({
+            ok: false,
+            code: 1,
+            stdout: '',
+            stderr: e instanceof Error ? e.message : String(e),
+          }))
+          if (!ensured.ok) {
             showAlert(
               t('settings.phone.retryFailed'),
-              ensured.error || t('settings.thinker.mochFailed'),
+              ensured.stderr || t('settings.thinker.mochFailed'),
               [{ text: t('chrome.alert.ok') }],
             )
             return
@@ -491,9 +496,9 @@ function SettingsInner() {
         // must remain usable (stopping its server first left OpenCode selected
         // with 127.0.0.1:4096 dead after a failed switch).
         setThinkerStageMsg(t('settings.thinker.preparingMoch'))
-        const ensured = await hermesEnsure()
-        if (ensured && !ensured.ok) {
-          setThinkerErr(ensured.error || t('settings.thinker.mochFailed'))
+        const ensured = await provisionMochRuntime()
+        if (!ensured.ok) {
+          setThinkerErr(ensured.stderr || t('settings.thinker.mochFailed'))
           return
         }
         setThinkerStageMsg(t('settings.thinker.stopping'))

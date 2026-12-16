@@ -137,6 +137,18 @@ pub extern "system" fn Java_com_hermes_pocket_hermes_MochNative_nativeStartHerme
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_hermes_pocket_hermes_MochNative_nativePrepareHermesRuntime<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    let out = match hermes_sup::prepare_hermes_app_bundle() {
+        Ok(()) => json!({"ok": true}),
+        Err(e) => json!({"ok": false, "error": e}),
+    };
+    env.new_string(out.to_string()).expect("java string").into_raw()
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_hermes_pocket_hermes_MochNative_nativeEnsureHermesInstalled<'local>(
     env: JNIEnv<'local>,
     _class: JClass<'local>,
