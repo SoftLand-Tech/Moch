@@ -262,6 +262,7 @@ function SettingsInner() {
   const [langOpen, setLangOpen] = React.useState(false)
   const [thinkerOpen, setThinkerOpen] = React.useState(false)
   const [thinkerBusy, setThinkerBusy] = React.useState(false)
+  const [reconnecting, setReconnecting] = React.useState(false)
   const [thinkerStageMsg, setThinkerStageMsg] = React.useState<string | null>(null)
   const [thinkerErr, setThinkerErr] = React.useState<string | null>(null)
   const [aboutOpen, setAboutOpen] = React.useState(false)
@@ -358,23 +359,34 @@ function SettingsInner() {
   }
 
   const reconnect = () => {
-    void (async () => {
-      // If the embedded gateway failed because the Moch runtime wasn't
-      // provisioned yet (e.g. switched from OpenCode or after a guest reset),
-      // retrying must provision it explicitly — dialing alone can never fix it.
-      if (thinker === 'moch' && runtime.gw?.error) {
-        const ensured = await hermesEnsure().catch(() => null)
-        if (ensured && !ensured.ok) {
-          showAlert(t('settings.phone.retryFailed'), ensured.error || t('settings.thinker.mochFailed'), [{ text: t('chrome.alert.ok') }])
-          return
+    if (reconnecting || thinkerBusy) return
+    if (thinker === 'moch') {
+      // Moch reconnect always ensures/provisions the runtime first. The boot
+      // supervisor intentionally does NOT run hidden installs, and the runtime
+      // state poll can lag a tap by up to 5s — never make recovery depend on
+      // `runtime.gw?.error` being observed.
+      setReconnecting(true)
+      void (async () => {
+        try {
+          const ensured = await hermesEnsure().catch(() => null)
+          if (ensured && !ensured.ok) {
+            showAlert(
+              t('settings.phone.retryFailed'),
+              ensured.error || t('settings.thinker.mochFailed'),
+              [{ text: t('chrome.alert.ok') }],
+            )
+            return
+          }
+          await connectThisPhone({ timeoutMs: 180_000 })
+        } catch (e) {
+          showAlert(t('settings.phone.retryFailed'), String(e), [{ text: t('chrome.alert.ok') }])
+        } finally {
+          setReconnecting(false)
         }
-      }
-      try {
-        await retryNow()
-      } catch (e) {
-        showAlert(t('settings.phone.retryFailed'), String(e), [{ text: t('chrome.alert.ok') }])
-      }
-    })()
+      })()
+      return
+    }
+    void retryNow().catch((e) => showAlert(t('settings.phone.retryFailed'), String(e), [{ text: t('chrome.alert.ok') }]))
   }
 
   const confirmLinuxReset = () => {
@@ -599,7 +611,12 @@ function SettingsInner() {
           ) : null}
           {!ocMode ? (
             <View style={[s.heroActions, { flexDirection: dir.row }]}>
-              <GhostBtn label={t('settings.phone.reconnect')} onPress={reconnect} small style={s.heroBtn} />
+              <GhostBtn
+                label={reconnecting ? t('settings.linux.settingUp') : t('settings.phone.reconnect')}
+                onPress={reconnect}
+                small
+                style={s.heroBtn}
+              />
             </View>
           ) : null}
         </Card>
