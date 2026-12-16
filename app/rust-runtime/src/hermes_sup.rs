@@ -319,6 +319,13 @@ fn ensure_hermes_guest_installed_inner(
         return Ok(());
     }
     if !allow_install {
+        // Explicit provisioning already verified the environment (or created the
+        // venv). Trust the installed interpreter here and let the gateway spawn
+        // surface any real import/startup error from its log; do NOT regress to
+        // "runtime not installed" just because a marker/layout check missed.
+        if py_bin.is_file() {
+            return Ok(());
+        }
         return Err(
             "The Moch (Hermes) runtime is not installed in the Linux guest yet. Switch the thinker to Moch or reopen Settings → Thinker to install it."
                 .to_string(),
