@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_ota:
+        description: Publish an OTA update to the production channel (manual only)
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: android-apk-${{ github.ref }}
@@ -192,6 +198,7 @@ jobs:
           - Commit: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}
           - Workflow: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
           - SHA-256: \`${checksum}\`
+          - Fresh APK install: this build uses the Rust JNI runtime instead of the old embedded CPython bridge, so automatic OTA publishing is disabled; install the APK.
           EOF
           )
           if gh release view "$tag" >/dev/null 2>&1; then
@@ -203,8 +210,9 @@ jobs:
 
   # OTA (expo-updates): publish the JS bundle to the production channel so
   # installed phones pick it up on next launch — no APK download needed.
-  # JS/assets changes only; anything native (gradle/py/manifest) must ship
-  # as an APK. Runs after the APK job so a broken build never publishes.
+  # JS/assets changes only; anything native (Rust JNI, gradle, py, manifest)
+  # must ship as a fresh APK. Manual-only: push events to main never publish
+  # OTA automatically; dispatch with publish_ota=true only for JS-only updates.
   # Skips (with a clear log) until the EXPO_TOKEN secret is set — create an
   # access key on expo.dev → Account Settings → Access Keys, then
   #   gh secret set EXPO_TOKEN
@@ -212,6 +220,7 @@ jobs:
     name: Publish OTA update
     runs-on: ubuntu-latest
     needs: apk
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_ota == true
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

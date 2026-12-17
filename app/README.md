@@ -4,16 +4,18 @@
 
 **Website:** <https://moch.softland.tech>
 
-Moch is an open-source Android AI workspace built with Expo 57 and React Native. Hermes runs embedded by default; OpenCode runs inside the bundled Moch Linux guest — Alpine 3.22 by default (installs offline), with Ubuntu 24.04 and Debian 12 as optional downloads. The standard current CI path needs no Moch account, Moch relay or remote gateway.
+Moch is an open-source Android AI workspace built with Expo 57 and React Native. Both thinkers run on the phone inside the bundled Moch Linux guest: Hermes is the packaged default runtime, and OpenCode is optional alongside it. Alpine 3.22 is the default guest and installs offline; Ubuntu 24.04 and Debian 12 are optional downloads. The standard current CI path needs no Moch account, Moch relay or remote gateway.
 
-The current development build is **1.0.53-beta.12, versionCode 67**. Stable **v1.0.0** is a legacy linked/relay-only build without the embedded runtime or OpenCode.
+The current development build is **1.0.53-beta.13, versionCode 68**. Stable **v1.0.0** is a legacy linked/relay-only build without the on-device runtime or OpenCode. This migration build requires a fresh APK install; automatic OTA publishing is disabled for it.
 
 The canonical product contract is in [`PRODUCT.md`](../PRODUCT.md). For the first-run walkthrough, see the [repository README](../README.md) or the [setup guide](https://moch.softland.tech/setup.html).
 
 ## How the current app runs
 
-- **Embedded Hermes is the default.** Moch starts a Hermes control plane and loopback gateway on the phone. The app includes the embedded Python runtime and vendored Hermes tree; it is not only a client for a machine elsewhere.
-- **OpenCode is optional.** Moch downloads OpenCode from [opencode.ai](https://opencode.ai) into Moch Linux on first selection, then runs it in the Linux/proot guest. OpenCode is not the default thinker and Moch is not the official OpenCode app.
+- **Rust JNI runtime:** `app/rust-runtime` builds `libmoch_runtime.so` for Android arm64. It replaces the old Chaquopy/embedded-CPython bridge and supervises the Moch Linux/proot guest, the Hermes gateway, OpenCode, terminal sessions, the local browser/MCP bridge and the local gateway. Gradle's `preBuild` runs `buildRustRuntime`, packages the guest Hermes runtime and builds the bundled Alpine guest.
+- **Hermes is the default, packaged thinker.** The APK includes the Hermes guest Python app (`scripts/package-hermes-runtime.sh`). Moch starts a Hermes control plane and loopback gateway (`127.0.0.1:9119`) on the phone inside Moch Linux; it is not only a client for a machine elsewhere.
+- **Moch setup is explicit.** Onboarding, choosing Moch and Settings → Reconnect provision the Hermes Python environment through the normal guest shell (`linuxExec`): install missing `python3`/`pip`/`venv`/`bash`/`ripgrep`, install the bundled `requirements-guest.txt`, verify imports and start the gateway. Real `apk`/`pip` failures are shown to the user. After provisioning, a host-side venv-ready marker and file checks skip expensive proot probes on later launches.
+- **OpenCode is optional and standalone.** Moch downloads OpenCode from [opencode.ai](https://opencode.ai) into Moch Linux on first selection, then serves it at `127.0.0.1:4096`. The thinker choice is mirrored to native `SharedPreferences`, so app startup skips the Hermes gateway when OpenCode is selected. OpenCode chats use local stored IDs (`oclocal:*`) and direct HTTP/SSE; projects and the Personal workspace are local persisted state without Hermes `session.create`/`resume`. OpenCode is not the default thinker and Moch is not the official OpenCode app.
 - **You choose the model provider.** Connect a hosted provider or a compatible local model endpoint. Provider accounts, keys and charges are separate from Moch.
 - **Stable v1.0.0 keeps the legacy linked flow.** The stable-era QR and WebSocket gateway instructions are documented below for existing v1.0.0 users; current CI builds use the on-device path.
 
@@ -25,8 +27,8 @@ OpenCode's free hosted models need no key or account, but they are hosted rather
 
 ## First run
 
-1. **Environment:** Alpine 3.22 is the default Moch Linux guest and installs offline from the APK — no downloads. Ubuntu 24.04 and Debian 12 install by download. Both thinkers (Moch and OpenCode) run inside the guest.
-2. **Thinker:** choose **Moch (Hermes)**, the default, or **OpenCode**, the optional coding-agent thinker.
+1. **Environment:** Alpine 3.22 is the default Moch Linux guest and installs offline from the APK — no downloads. Ubuntu 24.04 and Debian 12 install by download. Both thinkers (Moch and OpenCode) run inside the guest. Moch's Python app bundle is in the APK; its Python dependencies are installed into the guest during explicit Moch setup, which needs network for package downloads.
+2. **Thinker:** choose **Moch (Hermes)**, the default, or **OpenCode**, the optional coding-agent thinker. Switching to OpenCode persists the choice natively and skips the Hermes gateway; a failed switch to Moch keeps OpenCode selected and running.
 3. **Providers:** configure Hermes or OpenCode with a hosted provider or local model.
 4. **About you:** finish the profile, notification and battery-permission steps.
 
@@ -41,7 +43,14 @@ Existing chats keep the thinker they were created with. Switching thinker affect
 - Terminal tabs and browser control with human takeover.
 - Provider/model selection and local notifications.
 - English, Arabic with RTL, Chinese and French.
-- OTA JavaScript updates and Android CI APK releases.
+- OTA JavaScript updates and Android CI APK releases. Automatic OTA publishing is disabled for the Rust runtime migration; install the fresh APK.
+
+### Rust runtime migration in this beta
+
+- Cross-compiled Rust JNI runtime (`libmoch_runtime.so`) supervises Moch Linux, Hermes, OpenCode, terminal and local browser/MCP work.
+- Host-side venv-ready marker and binary-path checks keep later Moch and OpenCode boots fast without spawning proot just to probe.
+- Moch provisioning runs visibly through `linuxExec` and reports actual `apk`/`pip` output; Settings → Reconnect always provisions before connecting.
+- OpenCode project/session state is local in no-gateway mode (`oclocal:*` IDs) and the Personal project is always available in OpenCode mode.
 
 ### Hermes-only surfaces
 
@@ -54,9 +63,9 @@ OpenCode mode keeps Chat, Projects/OpenCode sessions, Terminal, Browser and Sett
 ## Requirements
 
 - For the current local-first experience, use the current CI beta APK or a native Android development build.
-- For source development: Node.js and npm. Expo SDK 57's documented runtime is Node 22.13.x.
+- For source development: Node.js and npm. Expo SDK 57's documented runtime is Node 22.13.x. The release APK build also needs Rust with the `aarch64-linux-android` target and Android NDK `27.1.12297006`.
 - A hosted model provider or compatible local model endpoint for inference.
-- The Linux guest is required for both thinkers — Alpine 3.22 is the default and installs offline from the APK; Ubuntu 24.04 and Debian 12 are optional downloads.
+- The Linux guest is required for both thinkers — Alpine 3.22 is the default and installs offline from the APK; Ubuntu 24.04 and Debian 12 are optional downloads. Moch's first explicit setup installs its Python dependencies and needs network for those package downloads.
 
 No iOS release is currently offered.
 
@@ -100,7 +109,10 @@ npm run test:gateway-logic
 npm run test:pairing
 npm run test:relay
 npm run test:session-recovery
+(cd rust-runtime && cargo test --locked)
 ```
+
+The release build compiles the Rust runtime and bundles the guest assets; see `.github/workflows/android-apk.yml` for the CI steps (Node 22, Java 17, Rust `aarch64-linux-android`, NDK `27.1.12297006`, `assembleRelease`). Website changes are verified from the repository root with `python3 scripts/check_site.py`.
 
 The live suites read the dashboard token from `~/.config/hermes-serve.env` and connect to `ws://127.0.0.1:9119`. They create and delete their own sessions. See the script sources before running them against a gateway you care about.
 
@@ -158,11 +170,12 @@ The watcher polls the gateway's replay ring and forwards events through Expo Pus
 - `app/` contains Expo Router routes.
 - `src/` contains gateway, chat, session, model, voice, pairing and notification logic.
 - `src/protocol/` contains the v7 JSON-RPC/WebSocket client.
-- `android/` contains the native bridge, embedded-runtime integration and local CDP browser relay.
-- `python-runtime/` contains the embedded Python/fleet runtime.
+- `android/` contains the Kotlin bridge to the Rust JNI runtime (`HermesBridgeModule`, `MochNative`), runtime lifecycle wiring and browser relay.
+- `rust-runtime/` contains the Rust JNI runtime: Linux/proot environment, Hermes supervisor, OpenCode supervisor, terminal, local gateway, browser MCP and state.
+- `python-runtime/` contains the guest Python runtime (`moch/`) and tests; the Hermes app bundle is packaged into the APK for the guest.
 - `hermes-src/` contains the vendored Hermes tree.
-- `wheels-android/` contains the Android Python wheels.
-- `scripts/` contains development, pairing and test helpers.
+- `scripts/` contains development, pairing and test helpers; repository-level scripts package the guest Hermes and Alpine bundles.
+- `plugins/` contains Expo config plugins, including the Android release/signing and NDK handling.
 
 ## License
 

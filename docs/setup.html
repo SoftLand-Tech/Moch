@@ -115,11 +115,12 @@
           <section class="setup-step" id="download" aria-labelledby="download-title">
             <header class="step-heading">
               <span class="step-num mono">01</span>
-              <div><h2 id="download-title">Download the current beta</h2><p>Use the current CI beta APK for the embedded runtime. This is the build the rest of this guide describes.</p></div>
+              <div><h2 id="download-title">Download the current beta</h2><p>Use the current CI beta APK for the Rust JNI runtime. This is the build the rest of this guide describes.</p></div>
             </header>
             <div class="download-panel">
               <div>
-                <p><strong>Android beta <span class="mono" data-version>1.0.53-beta.12</span></strong><br>Build <span class="mono" data-version-code>67</span> · served at <span class="mono">/Moch.apk</span></p>
+                <p><strong>Android beta <span class="mono" data-version>1.0.53-beta.13</span></strong><br>Build <span class="mono" data-version-code>68</span> · served at <span class="mono">/Moch.apk</span></p>
+                <p>This migration replaces the old Chaquopy/embedded CPython bridge with a cross-compiled Rust runtime (<span class="mono">libmoch_runtime.so</span>) and makes Moch setup explicit. Install this build as a fresh APK; automatic OTA publishing is disabled for this migration.</p>
                 <p>Official main CI builds use the stable Moch signing key when repository secrets are configured, so they install over previous official builds. A fork or unconfigured run may use a different key and require uninstalling first. Android may warn because the APK does not come from an app store.</p>
               </div>
               <div class="download-actions">
@@ -129,10 +130,10 @@
             </div>
             <ul class="check-list">
               <li><svg aria-hidden="true"><use href="#i-check"></use></svg><span>Open the downloaded <strong>.apk</strong> and allow Android to install it when asked.</span></li>
-              <li><svg aria-hidden="true"><use href="#i-check"></use></svg><span>Open <strong>Moch</strong>. Do not use Expo Go for this flow; it does not include the native embedded-runtime bridge.</span></li>
-              <li><svg aria-hidden="true"><use href="#i-check"></use></svg><span>For build history and checksums, open <a href="https://github.com/SoftLand-Tech/Moch/releases">GitHub Releases</a>.</span></li>
+              <li><svg aria-hidden="true"><use href="#i-check"></use></svg><span>Open <strong>Moch</strong>. Do not use Expo Go for this flow; it does not include the native Rust runtime bridge.</span></li>
+              <li><svg aria-hidden="true"><use href="#i-check"></use></svg><span>This build changes native runtime files, so install the new APK instead of waiting for an OTA update. For build history and checksums, open <a href="https://github.com/SoftLand-Tech/Moch/releases">GitHub Releases</a>.</span></li>
             </ul>
-            <p class="note"><strong>There is no iOS release.</strong> Stable <strong>v1.0.0</strong> is a legacy linked/relay-only build. It does not contain the embedded runtime or OpenCode and is not the download for this guide.</p>
+            <p class="note"><strong>There is no iOS release.</strong> Stable <strong>v1.0.0</strong> is a legacy linked/relay-only build. It does not contain the on-device runtime or OpenCode and is not the download for this guide.</p>
           </section>
 
           <section class="setup-step" id="environment" aria-labelledby="environment-title">
@@ -144,15 +145,15 @@
               <article class="option">
                 <span class="option-label mono">Default · offline</span>
                 <h3>Alpine 3.22</h3>
-                <p>Keep the default guest selection. Alpine's whole tree ships in the APK and installs with no downloads. OpenCode runs inside this guest, alongside terminal tabs and project working directories.</p>
+                <p>Keep the default guest selection. Alpine's whole tree ships in the APK and installs with no downloads. Both Moch (Hermes) and OpenCode run inside this guest, alongside terminal tabs and project working directories.</p>
               </article>
               <article class="option">
                 <span class="option-label mono">Optional · download</span>
                 <h3>Ubuntu 24.04 or Debian 12</h3>
-                <p>Prefer apt? Pick Ubuntu 24.04 or Debian 12 and let Moch download and prepare it. OpenCode runs inside whichever guest is installed.</p>
+                <p>Prefer apt? Pick Ubuntu 24.04 or Debian 12 and let Moch download and prepare it. Both thinkers run inside whichever guest is installed.</p>
               </article>
             </div>
-            <p class="note"><strong>The default guest installs offline.</strong> Alpine ships in the APK, so the guest itself needs no network. Moch (Hermes) then downloads its Python environment into that guest on first start — optional Ubuntu/Debian guests, OpenCode and package downloads also use the internet. A local model later can run on-device, but Moch does not bundle local model weights.</p>
+            <p class="note"><strong>The default guest installs offline; Moch's Python setup still needs packages.</strong> Alpine ships in the APK, so the guest itself needs no network. Both thinkers run inside it. On first explicit Moch setup, Moch checks or installs <span class="mono">python3</span>, <span class="mono">pip</span>, <span class="mono">venv</span>, <span class="mono">bash</span> and <span class="mono">ripgrep</span> inside the guest, installs the bundled Hermes requirements and verifies imports. Optional Ubuntu/Debian guests, OpenCode and those package downloads use the internet. A local model later can run on-device, but Moch does not bundle local model weights.</p>
           </section>
 
           <section class="setup-step" id="thinker" aria-labelledby="thinker-title">
@@ -164,15 +165,16 @@
               <article class="option">
                 <span class="option-label mono">Default</span>
                 <h3>Moch (Hermes)</h3>
-                <p>Runs embedded. Choose it for the full Moch feature surface: Chat, Projects, Fleet, Crew, Automations, Skills, Connectors, Terminal, Browser and Inbox.</p>
+                <p>Runs inside Moch Linux using the Hermes runtime packaged in the APK. Choosing it in onboarding or Settings → Reconnect runs setup visibly through the guest shell: installs missing Python tooling, runs the bundled requirements, verifies imports and starts the gateway on <span class="mono">127.0.0.1:9119</span>. If setup fails, the real <span class="mono">apk</span>/<span class="mono">pip</span> output is shown. Later launches use the host-side venv-ready fast path.</p>
+                <p>Choose it for the full Moch feature surface: Chat, Projects, Fleet, Crew, Automations, Skills, Connectors, Terminal, Browser and Inbox.</p>
               </article>
               <article class="option">
                 <span class="option-label mono">Optional · Linux required</span>
                 <h3>OpenCode</h3>
-                <p>Downloads from <a href="https://opencode.ai">opencode.ai</a> into Moch Linux on first selection. Keeps Chat, Projects/OpenCode sessions, Terminal, Browser and Settings; Hermes-only surfaces are hidden.</p>
+                <p>Downloads from <a href="https://opencode.ai">opencode.ai</a> into Moch Linux on first selection and serves locally at <span class="mono">127.0.0.1:4096</span>. Switching to OpenCode saves the choice natively and skips booting the Hermes gateway. Chats use stored local session IDs and direct HTTP/SSE; projects and the Personal workspace are locally persisted state, so OpenCode does not depend on Hermes session APIs. Keeps Chat, Projects/OpenCode sessions, Terminal, Browser and Settings; Hermes-only surfaces are hidden.</p>
               </article>
             </div>
-            <p class="note"><strong>OpenCode is not bundled, default or official.</strong> Moch integrates it as a selectable thinker; Moch is not the official OpenCode app. Existing chats keep the thinker they were created with, and switching affects new chats.</p>
+            <p class="note"><strong>OpenCode is not bundled, default or official.</strong> Moch integrates it as a selectable thinker; Moch is not the official OpenCode app. Existing chats keep the thinker they were created with, and switching affects new chats. If switching to Moch fails during setup, OpenCode stays selected and running.</p>
           </section>
 
           <section class="setup-step" id="providers" aria-labelledby="providers-title">
@@ -219,6 +221,14 @@
                 <p>Allow installs from your browser or file manager when Android asks, then reopen the APK. If the package will not replace an older build, compare the signing and version on GitHub Releases rather than installing stable v1.0.0 over the beta workflow.</p>
               </details>
               <details>
+                <summary>Moch runtime setup fails or says it is not installed</summary>
+                <p>Retry from Settings → Thinker → Reconnect, or switch to Moch again. Setup runs in the guest shell and shows the failing <span class="mono">apk</span> or <span class="mono">pip</span> output instead of silently retrying. Check the internet connection and free storage, then retry. On the default Alpine guest, Moch installs missing <span class="mono">python3</span>, <span class="mono">pip</span>, <span class="mono">venv</span>, <span class="mono">bash</span> and <span class="mono">ripgrep</span> before installing its bundled requirements and starting the gateway.</p>
+              </details>
+              <details>
+                <summary>Switching to Moch failed</summary>
+                <p>OpenCode stays selected and running if the Moch setup fails, so you can keep working or retry Moch after fixing the reported error. Switching to OpenCode saves the choice natively and skips the Hermes gateway.</p>
+              </details>
+              <details>
                 <summary>Ubuntu or OpenCode will not download</summary>
                 <p>Check the internet connection and available storage, then retry the environment step. OpenCode is downloaded from opencode.ai into Moch Linux; it is not inside the APK.</p>
               </details>
@@ -241,7 +251,7 @@
             <div class="legacy">
               <p class="eyebrow">Existing stable users only</p>
               <h2 id="legacy-title">Legacy v1.0.0 / moch-link relay setup</h2>
-              <p class="legacy-warning">Stable v1.0.0 is a linked/relay-only build. It does not include the embedded runtime or OpenCode, and the current beta does not need this remote pairing path.</p>
+              <p class="legacy-warning">Stable v1.0.0 is a linked/relay-only build. It does not include the on-device runtime or OpenCode, and the current beta does not need this remote pairing path.</p>
               <p>The repository still contains the older connector for migration and existing installs. Keep this section separate from the current on-phone flow.</p>
               <details class="legacy-details">
                 <summary>Show the old linked/relay instructions</summary>
@@ -290,7 +300,7 @@ hermes gateway start
         <a href="https://github.com/SoftLand-Tech/Moch/releases">Releases</a>
         <a href="https://github.com/SoftLand-Tech/Moch/blob/main/LICENSE">MIT license</a>
       </nav>
-      <span class="copy">MIT © <span data-year>2026</span> Mamoun Hisham · Android beta <span class="mono" data-version>1.0.53-beta.12</span> · build <span class="mono" data-version-code>67</span><br>Stable v1.0.0 is legacy linked/relay-only; it does not include the embedded runtime or OpenCode.</span>
+      <span class="copy">MIT © <span data-year>2026</span> Mamoun Hisham · Android beta <span class="mono" data-version>1.0.53-beta.13</span> · build <span class="mono" data-version-code>68</span><br>Stable v1.0.0 is legacy linked/relay-only; it does not include the on-device runtime or OpenCode.</span>
     </div>
   </footer>
 </body>

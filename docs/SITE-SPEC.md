@@ -22,13 +22,13 @@ Required caveat, visible near the first privacy/local claim:
 
 ### Thinker explanation
 
-- **Moch (Hermes):** the default, full feature set — chat, projects, Fleet/bots, Crew, Automations, Skills, Connectors, Terminal and Browser.
-- **OpenCode:** an optional coding-agent thinker inside Moch Linux — Chat, Projects/OpenCode sessions, Terminal, Browser and Settings. Hermes-only surfaces are hidden.
+- **Moch (Hermes):** the default, full feature set — chat, projects, Fleet/bots, Crew, Automations, Skills, Connectors, Terminal and Browser. Runs inside Moch Linux using the Hermes runtime packaged in the APK; first setup (onboarding, choosing Moch or Settings → Reconnect) provisions its Python environment transparently and shows real apk/pip errors.
+- **OpenCode:** an optional coding-agent thinker inside Moch Linux — Chat, Projects/OpenCode sessions, Terminal, Browser and Settings. Selecting it persists the choice natively and skips the Hermes gateway; chats use local stored IDs and direct HTTP/SSE, with locally persisted projects and Personal workspace. Hermes-only surfaces are hidden. A failed switch to Moch leaves OpenCode selected and running.
 - Existing chats keep the thinker they were created with. Switching thinker affects new chats.
 
 ### Release truth
 
-- Current development build: **1.0.53-beta.3, versionCode 58**.
+- Current development build: **1.0.53-beta.13, versionCode 68** — Rust JNI runtime migration requiring a fresh APK install; automatic main-push OTA publishing is disabled for this migration.
 - Stable **v1.0.0** is the legacy linked/relay build. Label it clearly; never link it as the current local-first download without that warning.
 - Primary download CTA: `/Moch.apk`, labeled **Download the current beta**.
 - Secondary link: GitHub Releases for build history and checksums.
@@ -40,6 +40,8 @@ Do not publish any of these without qualification:
 - “Fully local, no remote at all” / “nothing ever leaves your phone.”
 - “OpenCode is the default” / “the official OpenCode app.”
 - “OpenCode is bundled in the APK.” It is integrated and downloaded into Moch Linux on first use.
+- “Hermes runs without the Moch Linux guest” or “Hermes setup silently repairs itself.” Both thinkers run inside Moch Linux; Moch provisioning is explicit and shows real apk/pip errors.
+- “OTA works for native runtime changes.” This migration replaces the embedded CPython bridge with the Rust JNI runtime and ships only as a fresh APK.
 - “Free models are on-device.” OpenCode free models are hosted; free means no key/account.
 - “No accounts, no monthly fee” without “no Moch account or Moch subscription”; model providers may require accounts and charge usage.
 - “Knocks land even if the app was killed.” Current local knocks depend on the runtime/process surviving.
@@ -61,9 +63,9 @@ Do not publish any of these without qualification:
 
 1. **Hero:** approved headline, one-sentence explanation, primary beta download, secondary setup CTA, real Moch/Mochi artwork, one proof line.
 2. **On-device proof:** a concrete local-runtime diagram or product UI illustration showing Phone → Moch runtime → Hermes or OpenCode → chosen model. Label model/network boundary honestly.
-3. **How it works:** Download beta → open app → install the Linux guest (Alpine 3.22 bundled, installs offline) → choose Hermes or OpenCode → connect provider/local model → chat.
+3. **How it works:** Download beta → open app → Moch Linux guest is bundled offline (Alpine 3.22; Ubuntu 24.04 / Debian 12 optional downloads) → choose Hermes or OpenCode, with explicit Moch provisioning on first setup → connect provider/local model → chat.
 4. **Choose your thinker:** two clear cards with feature differences and the “existing chats keep their thinker” note.
-5. **What you can do:** chat/reasoning/tools, projects, terminal, browser control, and Hermes-only Fleet/Crew/Automations clearly separated.
+5. **What you can do:** chat/reasoning/tools, projects, terminal, browser control, and Hermes-only Fleet/Crew/Automations clearly separated. The site also explains the Rust JNI runtime, explicit visible Moch setup/fast later boots, standalone OpenCode path and fresh APK requirement.
 6. **Local-first, honestly:** the required network caveat, no Moch account/relay/remote gateway in the standard CI path, stable-vs-beta warning.
 7. **Setup CTA:** link to `setup.html` and `/Moch.apk`.
 8. **FAQ:** Android/iOS/Expo Go, Linux requirement, local models, hosted models, OpenCode installation, stable-vs-beta, legacy relay users.
@@ -71,12 +73,12 @@ Do not publish any of these without qualification:
 
 `docs/setup.html` must document the actual first-run flow:
 
-1. Download the current CI beta.
-2. Environment: install Alpine 3.22 (default, bundled — installs offline) or choose Ubuntu 24.04 / Debian 12; OpenCode requires Linux.
-3. Thinker: Moch (Hermes, default) or OpenCode.
+1. Download the current CI beta APK (fresh install; automatic OTA publishing is disabled for the Rust JNI migration).
+2. Environment: Alpine 3.22 is default and bundled — installs offline; Ubuntu 24.04 and Debian 12 are optional downloads. Both thinkers run inside Moch Linux; Moch's Python dependencies are provisioned on explicit first setup and need network for package downloads.
+3. Thinker: Moch (Hermes, default, explicit visible provisioning and fast host-side later boots) or OpenCode (standalone local server path, native thinker preference, local sessions/projects).
 4. Providers: Hermes key or OpenCode hosted/local provider; OpenCode free hosted models need no key but use the network.
 5. About you, notification and battery permissions.
-6. Troubleshooting and a clearly separated **Legacy v1.0.0 / moch-link relay setup** section for existing users only.
+6. Troubleshooting (including Moch setup errors and failed thinker switches) and a clearly separated **Legacy v1.0.0 / moch-link relay setup** section for existing users only.
 
 ## 4. Design and implementation contract
 
