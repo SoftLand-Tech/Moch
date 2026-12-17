@@ -27,7 +27,7 @@ import {
   type OcPermissionRequest,
   type OcSession,
 } from './opencodeClient'
-import { ocDefaultPickModelRef, ocOneShotModelRef, parseOcDefaultPick, type OcDefaultPick } from './ocDefaultPick'
+import { ocDefaultPickModelRef, parseOcDefaultPick, type OcDefaultPick } from './ocDefaultPick'
 import { extractOcEventSessionId, parseOcForm, type OcFormInfo } from './ocForm'
 import { findOcTurnAssistant, mapOcHistory, type OcHistoryRow } from './ocHistory'
 import { loadOcCommands } from './ocCommands'
@@ -38,7 +38,6 @@ import {
   decideOcDisconnectAction,
   ocReconnectDelayMs,
 } from './ocTurnWatchdog'
-import { ensureOpencodeInstalled, guestRun } from './thinker'
 import { log } from './log'
 // BUG-149: session mints carry the active project's cwd, exactly like
 // createSession does for hermes chats (chat.ts is mode-agnostic here —
@@ -114,9 +113,9 @@ export async function findStoredIdForOcSession(ocId: string, liveKeys?: Iterable
   return candidates[candidates.length - 1]
 }
 
-// ── per-chat model picks (one-shot mode has no server to remember them) ────
-// Server mode applies picks live via ocSetModel; one-shot passes `-m` per
-// turn, so the pick must survive restarts here. Same AsyncStorage, own key.
+// ── per-chat model picks ───────────────────────────────────────────────────
+// Server mode applies picks live via ocSetModel, but the pick must also
+// survive restarts so the chip keeps showing it. Same AsyncStorage, own key.
 
 const PICK_KEY = 'hermes.opencode.picks.v1'
 /** App-wide default for NEW OpenCode chats (`All sessions` in the picker). */
@@ -185,18 +184,8 @@ export async function applyOcDefaultPick(ocId: string): Promise<void> {
   }
 }
 
-/**
- * One-shot model resolution: the chat's own pick wins; the app default is the
- * fallback only when the chat never picked. `provider/model` is the CLI form.
- */
-export async function ocOneShotModelFor(storedId: string): Promise<string | null> {
-  const own = await ocPickFor(storedId).catch(() => null)
-  if (own) return own
-  return ocDefaultPickModelRef(await readOcDefaultPick())
-}
-
 /** Re-export for callers that only need the fallback switch. */
-export { ocDefaultPickModelRef, ocOneShotModelRef, parseOcDefaultPick }
+export { ocDefaultPickModelRef, parseOcDefaultPick }
 export type { OcDefaultPick }
 
 const ocKnownDirs = new Map<string, string>()
@@ -224,6 +213,16 @@ export async function ocSelectedProjectCwd(): Promise<string | undefined> {
   if (!host) return undefined
   if (host === '/workspace') return '/workspace'
   if (host.startsWith('/workspace/')) return host
+  // Embedded local app: the project DB stores the Android host spelling while
+  // OpenCode runs in the guest, where the same folder is /workspace/<rel>.
+  // Derive that directly from the path suffix — the Hermes gateway need not
+  // be running (OpenCode thinker intentionally skips booting it).
+  const marker = '/.hermes/workspace/'
+  const idx = normalizeProjectPath(host).lastIndexOf(marker)
+  if (idx >= 0) {
+    const rel = normalizeProjectPath(host).slice(idx + marker.length)
+    if (rel) return `/workspace/${rel}`
+  }
   try {
     const gw = await getEmbeddedGateway()
     const workspace = gw?.workspace
@@ -232,14 +231,6 @@ export async function ocSelectedProjectCwd(): Promise<string | undefined> {
     if (gw?.running && workspace && isLocal) {
       const guest = workspaceHostToGuestPath(host, workspace)
       if (guest) return guest
-      // Android aliases /data/data/<pkg> ↔ /data/user/0/<pkg> across callers;
-      // fall back to the `.hermes/workspace/` suffix when inside the embedded guest.
-      const marker = '/.hermes/workspace/'
-      const idx = normalizeProjectPath(host).lastIndexOf(marker)
-      if (idx >= 0) {
-        const rel = normalizeProjectPath(host).slice(idx + marker.length)
-        if (rel) return `/workspace/${rel}`
-      }
     }
   } catch {
     // Remote/legacy callers keep the host path they supplied.
@@ -250,23 +241,13 @@ export async function ocSelectedProjectCwd(): Promise<string | undefined> {
 /**
  * THE directory a new OpenCode session opens in: the selected project's GUEST
  * folder when one exists (always wins — no silent workspace fallback), else
- * the embedded gateway's guest `/workspace`. Remote gateways keep their own
- * default (undefined), exactly as before.
+ * the embedded local `/workspace`.
  */
 export async function ocSessionDirectory(): Promise<string | undefined> {
   const selected = await ocSelectedProjectCwd()
   if (selected) return selected
-  try {
-    const gw = await getEmbeddedGateway()
-    const host = connConfig.get()?.host ?? ''
-    const isLocal = host.startsWith('127.0.0.1') || host.startsWith('localhost')
-    if (!gw?.running || !gw.workspace || !isLocal) return undefined
-    // OpenCode itself runs in the guest: Personal is the guest workspace,
-    // not the Android host spelling and never /root.
-    return '/workspace'
-  } catch {
-    return undefined
-  }
+  // The embedded OpenCode server always runs inside the local guest.
+  return '/workspace'
 }
 
 /**
@@ -912,166 +893,6 @@ export async function runOpencodeTurn(opts: OcTurnOptions): Promise<void> {
     return
   }
   hooks.complete(finalText, failed, failed ? errorMsg : undefined)
-}
-
-// ── one-shot mode (no server): `opencode run` per turn ──────────────────────
-// The guest server (Bun's long-lived HTTP loop) crashes under proot, but the
-// one-shot CLI survives: same binary, same models, no server needed. One
-// turn = one `run` invocation; session continuity comes from `-s`, models
-// from `-m`, output from `--format json` (JSONL). No streaming, no
-// interactive permissions — the answer arrives whole.
-
-const ANSI_RE = /\x1b\[[0-9;?]*[A-Za-z]/g
-/** `> build · big-pickle`-style header lines the CLI prints above the answer. */
-const RUN_HEADER_RE = /^>\s.*$/
-const SAFE_ID_RE = /^[A-Za-z0-9_-]+$/
-// The model part may itself contain slashes (OpenRouter-style ids), so only the
-// leading `provider/` is constrained; quotes/whitespace still can never reach
-// the shell line.
-const SAFE_MODEL_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.\/#-]+$/
-
-/** POSIX single-quote for the guest shell (`'` → `'\''`). */
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`
-}
-
-/** UTF-8 → base64 with surrogate-pair support (emoji must survive the pipe). */
-function utf8ToB64(input: string): string {
-  const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
-  const bytes: number[] = []
-  for (let i = 0; i < input.length; i++) {
-    let cp = input.codePointAt(i) ?? 0
-    if (cp > 0xffff) i++
-    if (cp < 0x80) bytes.push(cp)
-    else if (cp < 0x800) bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f))
-    else if (cp < 0x10000) bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f))
-    else bytes.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f))
-  }
-  let out = ''
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i] ?? 0
-    const b = i + 1 < bytes.length ? bytes[i + 1] : -1
-    const c = i + 2 < bytes.length ? bytes[i + 2] : -1
-    const n = (a << 16) | ((b < 0 ? 0 : b) << 8) | (c < 0 ? 0 : c)
-    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + (b < 0 ? '=' : B64[(n >> 6) & 63]) + (c < 0 ? '=' : B64[n & 63])
-  }
-  return out
-}
-
-export interface OcRunPart {
-  text: string
-  thinking: string
-  sessionId: string | null
-  tools: Array<{ id: string; name: string; ok: boolean }>
-}
-
-/** Parse `opencode run --format json` (JSONL): text/reasoning/session/tools. */
-export function parseRunJsonl(stdout: string): OcRunPart {
-  let text = ''
-  let thinking = ''
-  let sessionId: string | null = null
-  const tools: Array<{ id: string; name: string; ok: boolean }> = []
-  for (const line of stdout.split('\n')) {
-    const t = line.trim()
-    if (!t || !t.startsWith('{')) continue
-    try {
-      const e = JSON.parse(t) as {
-        sessionID?: unknown
-        part?: { type?: unknown; text?: unknown; name?: unknown; id?: unknown; state?: { status?: unknown } }
-      }
-      if (typeof e.sessionID === 'string' && !sessionId) sessionId = e.sessionID
-      const p = e.part
-      if (!p || typeof p !== 'object') continue
-      if (p.type === 'text' && typeof p.text === 'string') text += p.text
-      else if (p.type === 'reasoning' && typeof p.text === 'string') thinking += p.text
-      else if (p.type === 'tool' && typeof p.name === 'string') {
-        tools.push({ id: String(p.id ?? p.name), name: p.name, ok: String(p.state?.status ?? 'done') !== 'error' })
-      }
-    } catch {
-      // Non-JSON line (banners go to stderr anyway) — skipped, never fatal.
-    }
-  }
-  return { text: text.trim(), thinking: thinking.trim(), sessionId, tools }
-}
-
-/** Strip ANSI + CLI header lines from default-format output (fallback path). */
-export function cleanRunText(raw: string): string {
-  return raw
-    .replace(ANSI_RE, '')
-    .split('\n')
-    .filter((l) => !RUN_HEADER_RE.test(l.trim()))
-    .join('\n')
-    .trim()
-}
-
-export interface OcOneShotOptions {
-  /** The chat's PERSISTENT handle (hermes storedId) — keys the session map. */
-  mapKey: string
-  text: string
-  /** `provider/model` the user picked (omitted = server default). */
-  model?: string
-  /** Host project folder to start the CLI in (omitted = guest /workspace). */
-  cwd?: string
-  isCancelled?: () => boolean
-}
-
-export interface OcOneShotResult extends OcRunPart {
-  failed: boolean
-  error?: string
-}
-
-/**
- * One turn without a server. Throws only on bridge/guest failures (the
- * caller marks the row failed); model-level problems arrive as
- * `{failed:true, error}` with whatever text did come back.
- */
-export async function runOneShotTurn(opts: OcOneShotOptions): Promise<OcOneShotResult> {
-  const existing = await ocSessionFor(opts.mapKey)
-  const idPart =
-    existing && SAFE_ID_RE.test(existing) ? ` -s '${existing}'` : ''
-  const modelPart =
-    opts.model && SAFE_MODEL_RE.test(opts.model) ? ` -m '${opts.model}'` : ''
-  // Project chats run in the selected project on the HOST (self-bound in the
-  // guest at the same path). No selection keeps the historical guest
-  // /workspace start. Shell-quoted so spaces/quotes in a folder can never
-  // split the command line.
-  // A stale/deleted project row, or a folder outside the guest binds, must not
-  // turn a one-shot turn into a shell error: fall back to the workspace.
-  const cwdPart = opts.cwd ? `cd ${shellQuote(opts.cwd)} 2>/dev/null || cd /workspace; ` : ''
-  // Prompt via stdin (base64 pipe): arbitrary user text can never break the
-  // shell line, and emoji survive through the correct UTF-8 encoder above.
-  const cmd = `${cwdPart}echo ${utf8ToB64(opts.text)} | base64 -d | opencode run --format json${idPart}${modelPart}`
-  const inst = await ensureOpencodeInstalled()
-  if (!inst.ok) {
-    throw new Error(inst.stderr || 'OpenCode is not installed.')
-  }
-  const r = await guestRun(cmd, 300_000)
-  if (!r.ok) {
-    if (opts.isCancelled?.()) {
-      return { text: '', thinking: '', sessionId: existing, tools: [], failed: true, error: 'Stopped.' }
-    }
-    // Exit code + output tail: the CLI prints its real reason (auth, quota,
-    // model not found) on stderr, stdout is the fallback channel. The
-    // bridge maps ok→code 0/1 (thinker.ts) — coarse, but honest next to it.
-    const tail = (r.stderr.trim() || r.stdout.trim()).slice(-300)
-    throw new Error(`one-shot run failed (exit ${r.code}): ${tail || 'no output'}`)
-  }
-  const parsed = parseRunJsonl(r.stdout)
-  const sessionId = parsed.sessionId ?? existing
-  if (sessionId) await ocRememberSession(opts.mapKey, sessionId)
-  if (!parsed.text && !parsed.thinking) {
-    // No JSONL text (permission refusal, empty answer): show the raw tail
-    // so the failure is visible instead of an empty bubble — plus stderr,
-    // where the CLI explains WHY nothing came back.
-    const raw = cleanRunText(r.stdout).slice(-800)
-    const errTail = r.stderr.trim().slice(-300)
-    return {
-      text: '', thinking: '', sessionId, tools: parsed.tools,
-      failed: true,
-      error: errTail ? `${raw || 'The model returned nothing.'}\n${errTail}` : raw || 'The model returned nothing.',
-    }
-  }
-  return { ...parsed, sessionId, failed: false }
 }
 
 // ── history hydration ────────────────────────────────────────────────────────

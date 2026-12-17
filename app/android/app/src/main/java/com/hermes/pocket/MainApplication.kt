@@ -52,6 +52,11 @@ class MainApplication : Application(), ReactApplication {
       }
       previousHandler?.uncaughtException(t, e)
     }
+    // Spawn the native runtime boot thread before the RN/Expo setup below so
+    // the bridge initializes in parallel with the JS bundle. OpenCode-only
+    // installs skip the Hermes gateway inside HermesRuntime.start (native
+    // thinker pref) — no expensive guest venv repair on every app restart.
+    HermesRuntime.start(this)
     DefaultNewArchitectureEntryPoint.releaseLevel = try {
       ReleaseLevel.valueOf(BuildConfig.REACT_NATIVE_RELEASE_LEVEL.uppercase())
     } catch (e: IllegalArgumentException) {
@@ -80,9 +85,6 @@ class MainApplication : Application(), ReactApplication {
     } catch (e: Exception) {
       android.util.Log.w("MochBrowserRelay", "native relay boot-start failed", e)
     }
-    // Boot the embedded Hermes runtime (Chaquopy CPython) off the main thread;
-    // MochHermes logcat tag is the on-device proof.
-    HermesRuntime.start(this)
     // Keep the embedded runtime alive in the background (M6): automations
     // and long turns survive swipe-away/screen-off via the foreground
     // service; its Stop action is the user-controlled teardown.

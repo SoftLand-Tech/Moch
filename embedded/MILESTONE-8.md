@@ -71,7 +71,9 @@ adb logcat -s MochHermes | grep -i linux
 Expected (same as M7.5, now under the raised target):
 
 ```
-linux bootstrap: {ok=True, steps=[proot: ok, libtalloc: ok, ...stamp: ok]}
+linux bootstrap: {ok=True, steps=[proot: bundled, alpine bundle: ok (offline), rootfs: ok, ...stamp: ok]}
+# or, when a guest is already installed (the probe never switches distros):
+linux bootstrap: skipped, a guest is already installed
 linux exec: {'ok': True, ... 'stdout': 'Linux ... aarch64 GNU/Linux\n...'
 ```
 
@@ -187,6 +189,6 @@ every line `<name>: OK`, summary `m8-guest-test: ALL OK`; `npm` may print
 | --- | --- |
 | `app/android/app/src/main/jniLibs/arm64-v8a/libproot-loader.so` | the exec-able loader (unmodified, from the pinned termux `.deb`; sha256 `cbdef0e6…`) |
 | `embedded/vendor-proot-loader.sh` | regeneration path for the jniLib (download → verify → extract; run this session, byte-identical) |
-| `embedded/licenses/proot-COPYING` | GPLv2 text (proot is STMicroelectronics'; source offer: github.com/termux/proot @ v5.1.107.96) |
+| `embedded/licenses/proot-COPYING` | GPLv2 text (proot is STMicroelectronics'; source offer: github.com/termux/proot @ v5.1.107.104) |
 | `app/python-runtime/tests/test_linux_exec.py` | stdlib-only unit suite (§9.1), 34 tests |
 | `embedded/m8-guest-test/` | on-device matrix assets (§9.2) |

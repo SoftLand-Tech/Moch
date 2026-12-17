@@ -91,6 +91,9 @@ class HermesService : Service() {
      *  the notification's Stop action — the user is not looking at the app. */
     fun shutdownProcess(context: Context) {
       val app = context.applicationContext
+      try {
+        MochNative.nativeStopHermesGateway()
+      } catch (_: Throwable) {}
       app.stopService(Intent(app, HermesService::class.java))
       android.os.Handler(android.os.Looper.getMainLooper())
           .postDelayed(
@@ -101,11 +104,12 @@ class HermesService : Service() {
               600)
     }
 
-    /** True runtime restart: schedule the app's own relaunch, then exit.
-     *  Fresh process = fresh CPython + gateway (START_STICKY would also
-     *  restart, but only on the SYSTEM'S schedule and only after a kill). */
+    /** True runtime restart: schedule the app's own relaunch, then exit. */
     fun restartApp(context: Context) {
       val app = context.applicationContext
+      try {
+        MochNative.nativeStopHermesGateway()
+      } catch (_: Throwable) {}
       val intent =
           Intent(app, MainActivity::class.java)
               .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -136,10 +140,23 @@ class HermesService : Service() {
     if (intent?.action == ACTION_LINUX_TEST) {
       Thread {
         try {
-          val py = com.chaquo.python.Python.getInstance()
-          val report = py.getModule("moch.linux_env").callAttr("bootstrap").toString()
-          Log.i(TAG, "linux bootstrap: $report")
-          val result = py.getModule("moch.linux_env").callAttr("exec_in_guest", "uname -a && head -2 /etc/os-release").toString()
+          MochNative.ensureInitialized(applicationContext)
+          // Probe what is on the device. Bootstrapping a hardcoded distro id
+          // here used to be harmless (ubuntu-24.04 was the only default); now
+          // it stops and DELETES an installed guest and replaces it with a
+          // different distro, with no confirmation. Only bootstrap when there
+          // is no guest at all, and then the bundled default (installs
+          // offline) — never over an existing tree.
+          val status = MochNative.nativeLinuxStatus(false)
+          val hasGuest = org.json.JSONObject(status).optBoolean("bootstrapped", false) ||
+            org.json.JSONObject(status).optBoolean("guest_tree", false)
+          if (hasGuest) {
+            Log.i(TAG, "linux bootstrap: skipped, a guest is already installed")
+          } else {
+            val report = MochNative.nativeLinuxBootstrap("alpine")
+            Log.i(TAG, "linux bootstrap: $report")
+          }
+          val result = MochNative.nativeLinuxExec("uname -a && head -2 /etc/os-release", 30)
           Log.i(TAG, "linux exec: $result")
         } catch (e: Exception) {
           Log.e(TAG, "linux test failed", e)

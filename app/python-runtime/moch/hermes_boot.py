@@ -19,10 +19,24 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import traceback
 from pathlib import Path
 
 _BOOT_REPORT: dict | None = None
+_PRELOAD_LOCK = threading.Lock()
+_AGENT_PRELOADED = False
+
+
+def _boot_timing(stage: str) -> None:
+    if os.environ.get("MOCH_BOOT_TIMING") == "1":
+        try:
+            t0 = float(os.environ.get("MOCH_BOOT_T0") or "")
+        except ValueError:
+            t0 = time.monotonic()
+        dt_ms = (time.monotonic() - t0) * 1000.0
+        print(f"[moch-boot-timing] py +{dt_ms:7.1f}ms {stage}", file=sys.stderr, flush=True)
 
 
 def _vendor_stamp() -> dict:
@@ -95,116 +109,93 @@ def _prepare_home(home: Path) -> None:
     # no PyPI wheels) — the prewarm loop's catalog rebuilds retried it on every
     # boot. With Tier A bundled (edge-tts/aiohttp/Pillow), fail FAST instead.
     os.environ.setdefault("HERMES_DISABLE_LAZY_INSTALLS", "1")
-    # Moch Linux: if the guest is installed, its shim dir goes AHEAD of the
-    # system paths so every `sh`/`bash` resolution lands in the guest. Before
-    # install the dir doesn't exist and the entry is inert.
-    linux_bin = home / "linux" / "bin"
-    if (home / "linux" / "rootfs").exists():
-        # Repair gate (M8 §4.5.3): shims missing OR their format marker
-        # absent/stale — M7.5 format-1 bodies bake the app-data loader path,
-        # dead under untrusted_app (targetSdk 29+). Without this gate,
-        # existing installs keep EACCES-ing forever after the M8 update:
-        # the wizard says "Already installed" and nothing prompts a
-        # bootstrap() re-run. Tiny idempotent files either way.
+    in_proot = os.environ.get("MOCH_IN_PROOT", "").strip() == "1"
+    # Moch Linux: when running host-side (Chaquopy), put linux/bin shims ahead
+    # of system paths so `sh`/`bash` enter the guest. When already inside proot,
+    # `/bin/bash` is native guest bash — never wrap in nested proot shims.
+    if not in_proot:
+        linux_bin = home / "linux" / "bin"
+        if (home / "linux" / "rootfs").exists():
+            try:
+                from moch.linux_env import ensure_shims, shims_current
+
+                if not shims_current(linux_bin):
+                    ensure_shims()
+            except Exception:  # noqa: BLE001 — routing falls back to native sh
+                pass
+        linux_bin_str = str(linux_bin)
+        if linux_bin_str not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = linux_bin_str + ":" + os.environ.get("PATH", "")
         try:
-            from moch.linux_env import ensure_shims, shims_current
+            from moch.linux_env import _native_lib_dir
 
-            if not shims_current(linux_bin):
-                ensure_shims()
-        except Exception:  # noqa: BLE001 — routing falls back to native sh
+            os.environ.setdefault("MOCH_NATIVE_LIB_DIR", _native_lib_dir())
+        except Exception:  # noqa: BLE001 — java bridge not ready; bootstrap() seeds it
             pass
-    linux_bin_str = str(linux_bin)
-    if linux_bin_str not in os.environ.get("PATH", ""):
-        os.environ["PATH"] = linux_bin_str + ":" + os.environ.get("PATH", "")
-    # M8 (targetSdk 36) env exports the guest launch chain depends on.
-    # 1. MOCH_NATIVE_LIB_DIR — the shim resolves PROOT_LOADER through it at
-    #    RUNTIME (nativeLibraryDir is re-randomized on every app update, so
-    #    it is never persisted into any file). Steady-state exporter: the
-    #    shim runs at every boot, while bootstrap()/ensure_shims() only run
-    #    at provisioning or repair. If the Chaquopy java bridge is not ready
-    #    yet, leave unset — bootstrap() seeds it later (§4.3).
-    try:
-        from moch.linux_env import _native_lib_dir
-
-        os.environ.setdefault("MOCH_NATIVE_LIB_DIR", _native_lib_dir())
-    except Exception:  # noqa: BLE001 — java bridge not ready; bootstrap() seeds it
-        pass
-    # 2. HERMES_EXEC_TRAMPOLINE — hermes execs the resolved shell (our PATH
-    #    shim, an app-data script) through /system/bin/sh: the kernel cannot
-    #    execve an app-data script under untrusted_app, but /system/bin/sh
-    #    (a system file) reading it is fine. UNCONDITIONAL, not gated on the
-    #    guest existing: the setup wizard provisions the guest mid-session
-    #    in this same process and boot() never re-runs _prepare_home — a
-    #    shim-gated trampoline would leave the agent's first post-wizard
-    #    commands dying EACCES until a manual restart.
-    if os.path.exists("/system/bin/sh"):
-        os.environ["HERMES_EXEC_TRAMPOLINE"] = "/system/bin/sh"
-    # Android child-VM shim (M5 hotfix): hermes spawns child interpreters
-    # (slash worker = automations "Run now", cron jobs, one-shots) via
-    # sys.executable, which under Chaquopy is an app_process64 launcher. The
-    # child VM needs a writable dalvik-cache; default $ANDROID_DATA (/data)
-    # is root-only and the spawn died with "Error changing dalvik-cache
-    # ownership: Permission denied". Point ANDROID_DATA at app storage.
-    android_data = home / "cache" / "android-data"
-    (android_data / "dalvik-cache").mkdir(parents=True, exist_ok=True)
-    # Unconditional: the app process inherits ANDROID_DATA=/data from zygote,
-    # and setdefault kept the unwritable root path (first hotfix miss).
-    os.environ["ANDROID_DATA"] = str(android_data)
+        if os.path.exists("/system/bin/sh"):
+            os.environ["HERMES_EXEC_TRAMPOLINE"] = "/system/bin/sh"
+        android_data = home / "cache" / "android-data"
+        (android_data / "dalvik-cache").mkdir(parents=True, exist_ok=True)
+        os.environ["ANDROID_DATA"] = str(android_data)
     # before importing run_agent and reset tempfile's cache so it takes hold.
     scratch = home / "cache" / "scratch"
     scratch.mkdir(parents=True, exist_ok=True)
     os.environ["TMPDIR"] = str(scratch)
     os.environ.setdefault("HERMES_SCRATCH_DIR", str(scratch))
-    # Moch Browser: the Kotlin CdpRelay publishes its endpoint to
-    # <home>/browser/relay.json. When present, point the stock browser tools
-    # at it — no config edit, no schema change; the supervisor's
-    # Moch-Browser-Level probe picks per-page (WebView) mode automatically.
-    # Absent file ⇒ feature off, everything else unchanged (rollback = the
-    # Browser screen simply never starts the relay).
-    #
-    # BUG-105: the file OUTLIVES the process — stop() never deletes it (the
-    # token is deliberately stable per install) — so its presence only proves
-    # the relay ran at SOME point. Arm solely when its `pid` is THIS process:
-    # the relay is in-process (CdpRelay + this Python share the app pid), so
-    # a stale pid means the relay is DOWN right now. Arming on a stale file
-    # advertised the browser tools against a dead endpoint after every app
-    # restart, and every call died as "No browser page…" (the "the browser
-    # is dead" report). The live flip stays BrowserRelayModule →
-    # moch.browser_gate.activate on relay start: opening the Browser screen
-    # arms the tools mid-session with no restart, in either open order. A
-    # preset BROWSER_CDP_URL (manual PC runs) is left untouched here either
-    # way — this branch only ever arms FROM the file.
-    _arm_browser_gate_from_relay_file(home)
+    # Moch Browser: nothing to arm here any more. The browser is the host's
+    # `moch-browser` MCP server; the host starts it before this process is
+    # spawned and passes its URL in MOCH_BROWSER_MCP_URL, which the gateway
+    # applies right before it starts serving (moch.browser_gate.arm_from_env).
     tempfile.tempdir = None
 
 
-def _arm_browser_gate_from_relay_file(home) -> None:
-    """BUG-105/BUG-132: arm the browser gate from a live-process relay.json.
+def _import_agent_tree(report: dict) -> None:
+    """Import ``run_agent`` + check ``jiter_preload`` (heavy agent tree)."""
+    global _AGENT_PRELOADED
+    before = set(sys.modules)
+    import run_agent  # noqa: F401 — the real hermes agent module tree
 
-    Idempotent and safe to call repeatedly — including LATE in boot (the
-    gateway re-invokes this right before start_server), which closes the
-    cold-start race where CdpRelay.start lands after this file was first
-    read: a relay started mid-boot then writes the CURRENT pid, and this
-    re-check picks it up instead of leaving the gateway serving an
-    un-armed catalog.
-    """
+    report["newModules"] = len(set(sys.modules) - before)
+    report["deferred"] = False
     try:
-        relay_state = home / "browser" / "relay.json"
-        if relay_state.exists():
-            import json as _json
+        from agent import jiter_preload
 
-            relay = _json.loads(relay_state.read_text(encoding="utf-8"))
-            _port, _token = int(relay.get("port") or 0), str(relay.get("token") or "")
-            _pid = int(relay.get("pid") or 0)
-            if _port > 0 and _token and _pid == os.getpid():
-                os.environ["BROWSER_CDP_URL"] = f"http://127.0.0.1:{_port}/{_token}"
-                os.environ.setdefault("MOCH_BROWSER_RELAY", "1")
-    except Exception:  # noqa: BLE001 — never let the browser feature break boot
-        pass
+        report["jiter"] = bool(jiter_preload._JITER_PRELOADED)
+    except Exception:  # noqa: BLE001 — diagnostic only
+        report["jiter"] = False
+    _AGENT_PRELOADED = True
+
+
+def preload_agent() -> dict:
+    """Finish deferred ``run_agent`` + ``jiter_preload`` import off the listen path.
+
+    Idempotent and thread-safe. Safe to call after the gateway port is already
+    serving: first agent construction (``from run_agent import AIAgent``) shares
+    Python's module import lock if it races preloading.
+    """
+    global _BOOT_REPORT
+    with _PRELOAD_LOCK:
+        if _AGENT_PRELOADED and _BOOT_REPORT is not None:
+            return _BOOT_REPORT
+        if _BOOT_REPORT is None:
+            _BOOT_REPORT = {
+                "ok": True,
+                "version": version(),
+                "commit": (_vendor_stamp().get("commit") or "unknown")[:7],
+                "home": str(_hermes_home()),
+                "jiter": False,
+                "errors": [],
+            }
+        try:
+            _import_agent_tree(_BOOT_REPORT)
+            _boot_timing("hermes_boot.preload_agent done")
+        except Exception:  # noqa: BLE001 — background prewarm must not crash caller
+            _BOOT_REPORT.setdefault("errors", []).append(traceback.format_exc(limit=12))
+        return _BOOT_REPORT
 
 
 def boot() -> dict:
-    """Import the vendored hermes runtime; idempotent, returns the report."""
+    """Establish the hermes home and import (or defer) the vendored runtime; idempotent."""
     global _BOOT_REPORT
     if _BOOT_REPORT is not None:
         return _BOOT_REPORT
@@ -221,18 +212,18 @@ def boot() -> dict:
         home = _hermes_home()
         _prepare_home(home)
         report["home"] = str(home)
+        _boot_timing("hermes_boot._prepare_home done")
 
-        before = set(sys.modules)
-        import run_agent  # noqa: F401 — the real hermes agent module tree
-
-        report["newModules"] = len(set(sys.modules) - before)
-        report["ok"] = True
-        try:
-            from agent import jiter_preload
-
-            report["jiter"] = bool(jiter_preload._JITER_PRELOADED)
-        except Exception:  # noqa: BLE001 — diagnostic only
-            report["jiter"] = False
+        if os.environ.get("MOCH_DEFER_AGENT_BOOT") == "1":
+            # Defer the heavy run_agent/model_tools/jiter import tree until
+            # after the gateway socket is listening.
+            report["ok"] = True
+            report["deferred"] = True
+            _boot_timing("hermes_boot.boot deferred run_agent")
+        else:
+            _import_agent_tree(report)
+            report["ok"] = True
+            _boot_timing("hermes_boot.boot done")
     except Exception:  # noqa: BLE001 — the report IS the error surface
         report["errors"].append(traceback.format_exc(limit=12))
 

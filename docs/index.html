@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Moch: your agent runs on your phone. Your model is your choice.</title>
-  <meta name="description" content="Moch is an open-source Android AI workspace with Hermes built in and OpenCode inside an optional Ubuntu Linux guest. Your agent and workspace live on the phone; you choose the model.">
+  <meta name="description" content="Moch is an open-source Android AI workspace with Hermes built in and OpenCode inside a bundled Alpine Linux guest. Your agent and workspace live on the phone; you choose the model.">
   <meta name="theme-color" content="#0B0C12">
   <meta name="color-scheme" content="dark">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
@@ -14,14 +14,14 @@
   <meta property="og:site_name" content="Moch">
   <meta property="og:url" content="https://moch.softland.tech/">
   <meta property="og:title" content="Moch: your agent runs on your phone. Your model is your choice.">
-  <meta property="og:description" content="Hermes built in. OpenCode inside an optional Ubuntu Linux guest. Download the current Android beta and choose your model.">
+  <meta property="og:description" content="Hermes built in. OpenCode inside a bundled Alpine Linux guest. Download the current Android beta and choose your model.">
   <meta property="og:image" content="https://moch.softland.tech/assets/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Moch: your agent runs on your phone. Your model is your choice. Mochi beside the words Hermes built in and OpenCode in an optional Ubuntu guest.">
+  <meta property="og:image:alt" content="Moch: your agent runs on your phone. Your model is your choice. Mochi beside the words Hermes built in and OpenCode in a bundled Alpine guest.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Moch: your agent runs on your phone. Your model is your choice.">
-  <meta name="twitter:description" content="Hermes built in. OpenCode inside an optional Ubuntu Linux guest. Your model is your choice.">
+  <meta name="twitter:description" content="Hermes built in. OpenCode inside a bundled Alpine Linux guest. Your model is your choice.">
   <meta name="twitter:image" content="https://moch.softland.tech/assets/og-image.png">
   <meta name="twitter:image:alt" content="Moch: your agent runs on your phone. Your model is your choice.">
   <link rel="stylesheet" href="moch.css">
@@ -41,6 +41,7 @@
     <symbol id="i-browser" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6l-8-3Z"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14 6a5 5 0 0 0-6 6L3 17a3 3 0 0 0 4 4l5-5a5 5 0 0 0 6-6l-4 3-3-3 3-4Z"/></symbol>
   </svg>
 
   <header class="site-header">
@@ -72,7 +73,7 @@
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-copy">
           <h1 id="hero-title">Your agent runs on your phone.<br> <span class="warm">Your model is your choice.</span></h1>
-          <p class="lede">An open-source AI workspace with Hermes built in and OpenCode inside an optional Ubuntu Linux guest. No Moch account, relay or remote gateway required.</p>
+          <p class="lede">An open-source AI workspace with Hermes built in and OpenCode inside a bundled Alpine Linux guest (Ubuntu 24.04 and Debian 12 available as downloads). No Moch account, relay or remote gateway required.</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="/Moch.apk">
               <svg aria-hidden="true"><use href="#i-download"></use></svg>
@@ -86,7 +87,7 @@
           <div class="product-bar">
             <img src="assets/logo.png" alt="" width="800" height="608">
             <span class="product-title">Mochi</span>
-            <span class="product-env mono">Hermes · Ubuntu 24.04</span>
+            <span class="product-env mono">Hermes · Alpine 3.22</span>
           </div>
           <div class="chat">
             <div class="bubble user">Run the site verifier in my workspace and check the build.</div>
@@ -118,7 +119,7 @@
       <div class="facts" aria-label="At a glance">
         <div class="fact"><span class="k">Runtime</span><span class="v">On your phone</span></div>
         <div class="fact"><span class="k">Built in</span><span class="v">Hermes agent</span></div>
-        <div class="fact"><span class="k">Optional</span><span class="v">OpenCode + Ubuntu</span></div>
+        <div class="fact"><span class="k">Optional</span><span class="v">OpenCode + Linux tools</span></div>
         <div class="fact"><span class="k">Models</span><span class="v">Hosted or local</span></div>
       </div>
     </div>
@@ -143,7 +144,7 @@
               <svg aria-hidden="true"><use href="#i-terminal"></use></svg>
               <h3>Terminal</h3>
             </div>
-            <p>Real Linux tabs inside Ubuntu 24.04 with packages, compilers and local servers.</p>
+            <p>Real Linux tabs inside a bundled Alpine guest (Ubuntu 24.04 and Debian 12 optional) with packages, compilers and local servers.</p>
           </article>
           <article class="feature">
             <div class="feature-head">
@@ -172,7 +173,41 @@
               <svg aria-hidden="true"><use href="#i-shield"></use></svg>
               <h3>On-device</h3>
             </div>
-            <p>Control plane and workspace live on the device, not a relay.</p>
+            <p>A Rust JNI runtime supervises Moch Linux, Hermes and OpenCode on the phone, not a relay.</p>
+          </article>
+        </div>
+        <div class="section-head" style="margin-top:48px">
+          <h2 id="runtime-title">Faster, explicit runtime</h2>
+          <p>This beta replaces the old embedded CPython bridge with a cross-compiled Rust runtime and makes Moch setup visible and recoverable.</p>
+        </div>
+        <div class="features" aria-labelledby="runtime-title">
+          <article class="feature feature-lead">
+            <div class="feature-head">
+              <svg aria-hidden="true"><use href="#i-shield"></use></svg>
+              <h3>Rust JNI runtime</h3>
+            </div>
+            <p>The APK now ships <span class="mono">libmoch_runtime.so</span>, cross-compiled for Android arm64. It owns Moch Linux guest launch, Hermes and OpenCode supervision, terminal sessions and the local browser/MCP bridge instead of the old Chaquopy/embedded CPython layer.</p>
+          </article>
+          <article class="feature feature-lead">
+            <div class="feature-head">
+              <svg aria-hidden="true"><use href="#i-wrench"></use></svg>
+              <h3>Explicit Moch setup</h3>
+            </div>
+            <p>Choosing Moch, finishing onboarding or tapping Reconnect runs the guest setup through the normal Linux shell: installs <span class="mono">python3</span>/<span class="mono">pip</span>/<span class="mono">venv</span>/<span class="mono">bash</span>/<span class="mono">ripgrep</span> when missing, installs the bundled Hermes requirements, verifies imports and starts the gateway on <span class="mono">127.0.0.1:9119</span>. Failures surface the real <span class="mono">apk</span>/<span class="mono">pip</span> output.</p>
+          </article>
+          <article class="feature">
+            <div class="feature-head">
+              <svg aria-hidden="true"><use href="#i-clock"></use></svg>
+              <h3>Fast later launches</h3>
+            </div>
+            <p>After provisioning, a venv-ready marker and host-side checks make Moch launches fast without spawning proot just to probe packages. If the runtime is incomplete, the supervisor reports the real error and waits for explicit setup instead of silently spawning a missing interpreter.</p>
+          </article>
+          <article class="feature">
+            <div class="feature-head">
+              <svg aria-hidden="true"><use href="#i-browser"></use></svg>
+              <h3>OpenCode on its own path</h3>
+            </div>
+            <p>Switching to OpenCode is saved natively and skips booting the Hermes gateway. OpenCode chats use stored local IDs and direct HTTP/SSE to <span class="mono">127.0.0.1:4096</span>, with locally persisted projects and a Personal workspace; Hermes session APIs are not required. If a switch to Moch fails, OpenCode stays selected and running.</p>
           </article>
         </div>
       </div>
@@ -189,25 +224,26 @@
           <article class="thinker default">
             <span class="tag hot mono">Default · full workspace</span>
             <h3>Moch (Hermes)</h3>
-            <p>Runs embedded in the app. The broadest Moch experience, and it does not need the Linux guest.</p>
+            <p>Runs inside Moch Linux using the Hermes runtime packaged in the APK. Provisioned explicitly on first setup or from Settings → Reconnect, with visible progress and errors; later launches use the host-side venv-ready fast path.</p>
             <ul>
               <li>Chat, Projects, Terminal and Browser</li>
               <li>Fleet, Crew and Automations</li>
               <li>Skills, Connectors and Inbox</li>
+              <li>Moch Linux required; Alpine installs offline</li>
             </ul>
           </article>
           <article class="thinker">
             <span class="tag mono">Optional · coding agent</span>
             <h3>OpenCode</h3>
-            <p>Runs inside Moch Linux. A focused coding agent with Chat, Projects, Terminal and Browser.</p>
+            <p>Runs inside Moch Linux with its own local server path at 127.0.0.1:4096. Selecting it stores the thinker natively and skips the Hermes gateway; sessions and projects are local persisted state.</p>
             <ul>
-              <li>Ubuntu guest required</li>
+              <li>Linux guest required</li>
               <li>Downloaded from opencode.ai on first use</li>
               <li>Hermes-only surfaces are hidden</li>
             </ul>
           </article>
         </div>
-        <p class="fine"><strong>Note:</strong> OpenCode is integrated, not the official OpenCode app, and is not bundled in the APK. Existing chats keep the thinker they were created with.</p>
+        <p class="fine"><strong>Note:</strong> OpenCode is integrated, not the official OpenCode app, and is not bundled in the APK. Both thinkers run inside Moch Linux; existing chats keep the thinker they were created with.</p>
       </div>
     </section>
 
@@ -219,9 +255,9 @@
           <p>Download, choose your environment and thinker, connect a model, then start working. Read the full walkthrough in the <a class="text-link" href="setup.html">setup guide</a>.</p>
         </div>
         <div class="steps">
-          <div class="step"><span class="num mono">01</span><h3>Install the beta</h3><p>Download the current Android APK and open Moch.</p></div>
-          <div class="step"><span class="num mono">02</span><h3>Pick an environment</h3><p>Install Ubuntu for OpenCode, or skip it for Hermes.</p></div>
-          <div class="step"><span class="num mono">03</span><h3>Choose a thinker</h3><p>Hermes is built in; OpenCode is optional.</p></div>
+          <div class="step"><span class="num mono">01</span><h3>Install the beta</h3><p>Download the current Android APK and open Moch. Because the Rust runtime is new, install this build as a fresh APK; automatic OTA publishing is disabled for this migration.</p></div>
+          <div class="step"><span class="num mono">02</span><h3>Pick an environment</h3><p>Alpine 3.22 is the default and installs offline from the APK. Both thinkers run inside it; Moch's Python dependencies are provisioned on first setup and need network for package downloads. Ubuntu 24.04 and Debian 12 are optional downloads.</p></div>
+          <div class="step"><span class="num mono">03</span><h3>Choose a thinker</h3><p>Moch (Hermes) is built in but provisioned explicitly on first selection or Reconnect. OpenCode is optional and starts its own local server without the Hermes gateway.</p></div>
           <div class="step"><span class="num mono">04</span><h3>Connect a model</h3><p>Use a hosted provider or a local endpoint.</p></div>
         </div>
       </div>
@@ -234,15 +270,15 @@
             <p class="eyebrow">Local-first, honestly</p>
             <h2 id="honest-title">Local-first boundary</h2>
             <p class="lead">Local-first means the agent and your workspace live on the phone. Hosted models, OpenCode’s free hosted models, downloads, OTA updates, web browsing and optional services can still use the internet. Connect a local model for on-device inference.</p>
-            <p class="release">Current beta <span class="mono release-val"><span data-version>1.0.53-beta.12</span></span> · build <span class="mono release-val"><span data-version-code>67</span></span>. Stable v1.0.0 is the legacy linked/relay build and does not include the embedded runtime or OpenCode.</p>
+            <p class="release">Current beta <span class="mono release-val"><span data-version>1.0.53-beta.13</span></span> · build <span class="mono release-val"><span data-version-code>68</span></span>. This migration replaces the embedded CPython bridge with the Rust JNI runtime, so install it as a fresh APK; automatic OTA publishing is disabled for this build. Stable v1.0.0 is the legacy linked/relay build and does not include the on-device runtime or OpenCode.</p>
           </div>
           <div class="columns">
             <div>
               <h3>On the phone</h3>
               <ul>
-                <li>Moch control plane and loopback gateway</li>
+                <li>Rust JNI runtime and Moch loopback gateway</li>
                 <li>Sessions, projects and workspace files</li>
-                <li>Embedded Hermes or OpenCode in Ubuntu</li>
+                <li>Packaged Hermes or OpenCode in Moch Linux</li>
               </ul>
             </div>
             <div>
@@ -263,7 +299,7 @@
         <div class="faq-intro">
           <p class="eyebrow">FAQ</p>
           <h2 id="faq-title">Common questions</h2>
-          <p>Answers about the Android beta, Ubuntu guest, thinkers, and what stays on your phone. For step-by-step instructions, read the <a class="text-link" href="setup.html">setup guide</a>.</p>
+          <p>Answers about the Android beta, the Linux guest, thinkers, and what stays on your phone. For step-by-step instructions, read the <a class="text-link" href="setup.html">setup guide</a>.</p>
         </div>
         <div class="faq" data-faq-group>
           <details>
@@ -272,7 +308,7 @@
           </details>
           <details>
             <summary>Do I need to install Linux?</summary>
-            <p>No, not for Hermes. Ubuntu is the default selection but can be skipped. OpenCode, the terminal and Linux tools need the guest.</p>
+            <p>Yes. Both Moch (Hermes) and OpenCode run inside Moch Linux. Alpine 3.22 is the default and installs offline from the APK. Moch's Python dependencies are provisioned into the guest on first explicit setup and need network for package downloads; Ubuntu 24.04 and Debian 12 are optional downloads.</p>
           </details>
           <details>
             <summary>Is everything offline?</summary>
@@ -284,7 +320,11 @@
           </details>
           <details>
             <summary>Which build should I download?</summary>
-            <p>Use the current beta for the local-first runtime and OpenCode. Stable v1.0.0 is the older linked/relay-only build.</p>
+            <p>Use the current beta for the Rust JNI runtime and OpenCode. This migration is a fresh APK install: OTA publishing is disabled for it. Stable v1.0.0 is the older linked/relay-only build.</p>
+          </details>
+          <details>
+            <summary>What changed in this beta?</summary>
+            <p>A cross-compiled Rust runtime now supervises Moch Linux, Hermes and OpenCode instead of the old Chaquopy/embedded CPython bridge. Moch runtime setup is explicit and shows the real apk/pip errors before starting its gateway, with a fast host-side check on later boots. OpenCode no longer waits for the Hermes gateway and keeps sessions, projects and the Personal workspace as local state.</p>
           </details>
         </div>
       </div>
@@ -326,7 +366,7 @@
         <a href="setup.html">Setup</a>
         <a href="https://github.com/SoftLand-Tech/Moch">GitHub</a>
       </nav>
-      <span class="copy">MIT © <span data-year>2026</span> Mamoun Hisham · Android beta <span class="mono" data-version>1.0.53-beta.12</span> · build <span class="mono" data-version-code>67</span> · Stable v1.0.0 is legacy.</span>
+      <span class="copy">MIT © <span data-year>2026</span> Mamoun Hisham · Android beta <span class="mono" data-version>1.0.53-beta.13</span> · build <span class="mono" data-version-code>68</span> · Stable v1.0.0 is legacy.</span>
     </div>
   </footer>
 </body>

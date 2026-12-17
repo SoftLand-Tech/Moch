@@ -188,7 +188,7 @@
   <h3>Settings — <span class="route">app/app/(tabs)/settings.tsx</span> · route <code>/(tabs)/settings</code></h3>
   <div class="grid">
     <div class="k">Header/title</div><div class="v"><strong>"Settings"</strong> + brand.</div>
-    <div class="k">Sections</div><div class="v"><strong>Connection hero</strong> (host, state, secure/plain, error). <strong>RUNTIME</strong> (embedded gateway rows + Linux install/update/reset). <strong>APPEARANCE</strong> (theme cards mocheme/relay + Language EN/AR). <strong>AGENT</strong> (→ Skills, → Models). <strong>THIS PHONE</strong> (local-only note, approvals-off note, Reconnect, Disconnect). <strong>THINKER</strong> (active brain, retry-server-mode when one-shot, Switch thinker dialog, Providers →). <strong>MEMORY</strong> (About me viewer). <strong>NOTIFICATIONS</strong> (toggle + enable). <strong>ABOUT</strong> (Copy diagnostics, Export transcript, version row).</div>
+    <div class="k">Sections</div><div class="v"><strong>Connection hero</strong> (host, state, secure/plain, error). <strong>RUNTIME</strong> (embedded gateway rows + Linux install/update/reset). <strong>APPEARANCE</strong> (theme cards mocheme/relay + Language EN/AR). <strong>AGENT</strong> (→ Skills, → Models). <strong>THIS PHONE</strong> (local-only note, approvals-off note, Reconnect, Disconnect). <strong>THINKER</strong> (active brain, Switch thinker dialog, Providers →). <strong>MEMORY</strong> (About me viewer). <strong>NOTIFICATIONS</strong> (toggle + enable). <strong>ABOUT</strong> (Copy diagnostics, Export transcript, version row).</div>
     <div class="k">States</div><div class="v">Connection-state hero colors; Linux install progress/size; busy flags on about/diagnostics. Alerts for failures.</div>
     <div class="k">CTAs/inputs</div><div class="v">Theme cards, language dialog, nav rows, reconnect/disconnect, thinker switch, provider nav, notification switch, copy/export.</div>
   </div>
@@ -214,23 +214,23 @@
 <div class="card">
   <h3>Setup wizard — <span class="route">app/app/setup.tsx</span> · route <code>/setup</code> (modal)</h3>
   <div class="grid">
-    <div class="k">Renders</div><div class="v">FIRST-RUN SETUP, step title + progress dots. <strong>1 Choose an environment</strong>: Ubuntu 24.04 / Debian 12 / None cards + Install/Continue + Skip setup. <strong>2 Connect a model</strong>: provider cards (ready tags), ProviderKeyForm, Continue/Skip. <strong>3 Basics</strong>: notifications + battery-exemption cards, Finish setup. <strong>4 Installing</strong>: spinner or success check + Enter Moch.</div>
-    <div class="k">States</div><div class="v">Bootstrap busy + error, provider list loading, install polling + on-disk size, skipped-Linux path.</div>
+    <div class="k">Renders</div><div class="v">FIRST-RUN SETUP, step title + progress dots. <strong>1 Choose an environment</strong>: Alpine 3.22 (default, offline) / Ubuntu 24.04 / Debian 12 cards + Install &amp; Continue, no Skip. <strong>2 Connect a model</strong>: provider cards (ready tags), ProviderKeyForm, Continue/Skip. <strong>3 Basics</strong>: notifications + battery-exemption cards, Finish setup. <strong>4 Installing</strong>: spinner or success check + Enter Moch.</div>
+    <div class="k">States</div><div class="v">Bootstrap busy + error, provider list loading, install polling + on-disk size.</div>
     <div class="k">CTAs/inputs</div><div class="v">Distro cards, provider cards + key input, permission cards, per-step Continue/Skip/Finish/Enter.</div>
   </div>
 </div>
 <div class="card">
   <h3>Onboarding 1 · Environment — <span class="route">app/app/onboarding/environment.tsx</span> · route <code>/onboarding/environment</code></h3>
   <div class="grid">
-    <div class="k">Renders</div><div class="v">Distro picker (Ubuntu 24.04 / Debian 12 / none) + install; <strong>categorised package picker</strong> (npm/php/… one-tap; per-item results; "apt-get update…" stage text); Continue/Skip. Non-fatal: failed packages reported per item.</div>
-    <div class="k">CTAs/inputs</div><div class="v">Distro select, package toggles, install, continue/skip.</div>
+    <div class="k">Renders</div><div class="v">Distro picker (Alpine 3.22 default, offline / Ubuntu 24.04 / Debian 12) + install; <strong>categorised package picker</strong> (npm/php/… one-tap; per-item results; package-manager stage text); Continue. Non-fatal: failed packages reported per item.</div>
+    <div class="k">CTAs/inputs</div><div class="v">Distro select, package toggles, install, continue.</div>
   </div>
 </div>
 <div class="card">
   <h3>Onboarding 2 · Thinker — <span class="route">app/app/onboarding/thinker.tsx</span> · route <code>/onboarding/thinker</code></h3>
   <div class="grid">
-    <div class="k">Renders</div><div class="v"><strong>Moch (hermes)</strong> vs <strong>OpenCode</strong> choice; OpenCode requires Linux guest (points back to step 1 if missing). Install/server-start flow with busy + error, auto-collected diagnostics (expandable), manual one-shot probe, one-shot fallback offer after server failure.</div>
-    <div class="k">CTAs/inputs</div><div class="v">Thinker pick, install/start, diagnostics expand, probe run, continue.</div>
+    <div class="k">Renders</div><div class="v"><strong>Moch (hermes)</strong> vs <strong>OpenCode</strong> choice; OpenCode requires Linux guest (points back to step 1 if missing). Install/server-start flow with busy + error, auto-collected diagnostics (expandable).</div>
+    <div class="k">CTAs/inputs</div><div class="v">Thinker pick, install/start, diagnostics expand, continue.</div>
   </div>
 </div>
 <div class="card">

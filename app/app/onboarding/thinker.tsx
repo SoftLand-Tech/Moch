@@ -11,15 +11,15 @@ import {
   opencodeInstalled,
   installOpencode,
   diagnoseOpencodeServer,
-  probeOpencodeRun,
-  setOpencodeOneShot,
+  provisionMochRuntime,
   startOpencodeServer,
   setThinker,
   thinkerAtom,
   opencodeBaseUrl,
   type Thinker,
 } from '../../src/lib/thinker'
-import { linuxStatus } from '../../src/lib/mochiRuntime'
+import { bootstrapDefaultDistro, linuxStatus } from '../../src/lib/mochiRuntime'
+import { connectThisPhone } from '../../src/lib/gateway'
 
 /**
  * Onboarding step 2 — whose brain answers (mockup 17).
@@ -46,11 +46,6 @@ export default function ThinkerChoice() {
   const [showDiag, setShowDiag] = useState(false)
   const [diagBusy, setDiagBusy] = useState(false)
   const [diagOpen, setDiagOpen] = useState(false)
-  // One-shot probe state (manual trigger — spends a real model call).
-  const [runReport, setRunReport] = useState<string | null>(null)
-  const [runBusy, setRunBusy] = useState(false)
-  // Offered after a server start failure: continue with one-shot instead.
-  const [oneShotOffer, setOneShotOffer] = useState(false)
 
   const runDiagnostics = async () => {
     setDiagBusy(true)
@@ -61,19 +56,6 @@ export default function ThinkerChoice() {
       setDiag(t('setup.thinker.diag.failed', { why: e instanceof Error ? e.message : String(e) }))
     } finally {
       setDiagBusy(false)
-    }
-  }
-
-  const runOneShotProbe = async () => {
-    setRunBusy(true)
-    setRunReport(null)
-    try {
-      const p = await probeOpencodeRun()
-      setRunReport(p.report)
-    } catch (e) {
-      setRunReport(t('setup.thinker.probe.failed', { why: e instanceof Error ? e.message : String(e) }))
-    } finally {
-      setRunBusy(false)
     }
   }
 
@@ -89,7 +71,6 @@ export default function ThinkerChoice() {
 
   const commit = async () => {
     setErr(null)
-    setOneShotOffer(false)
     if (selected === 'opencode') {
       if (!guest) {
         setErr(t('setup.thinker.err.guestFirst'))
@@ -113,20 +94,16 @@ export default function ThinkerChoice() {
         setBusyMsg({ key: 'setup.thinker.progress.starting' })
         const up = await startOpencodeServer()
         if (!up.ok) {
-          // Server mode failed — but one-shot mode (no server) may still
-          // work. Offer it right here instead of a dead end: the pick below
-          // records the fallback and continues onboarding normally.
+          // The server could not start — a plain failure. Collect the
+          // evidence now, while it is fresh (stale log included) so the
+          // expander can show it verbatim.
           setErr(t('setup.thinker.err.serverFailed'))
-          // Collect the evidence now, while the failure is fresh (stale log
-          // included) — the expander shows it verbatim.
           setDiag(null)
           setShowDiag(false)
-          setOneShotOffer(true)
           setDiagOpen(true)
           void runDiagnostics().then(() => setShowDiag(true))
           return
         }
-        await setOpencodeOneShot(false)
         await setThinker('opencode')
         router.push('/onboarding/providers')
       } finally {
@@ -137,21 +114,29 @@ export default function ThinkerChoice() {
     }
     setBusy(true)
     try {
+      if (!guest) {
+        setBusyMsg({ key: 'setup.thinker.progress.starting' })
+        // bootstrapDefaultDistro: an OTA JS on a pre-Alpine native gets
+        // "unsupported distro" for 'alpine' and falls back to ubuntu-24.04.
+        const boot = await bootstrapDefaultDistro()
+        if (!boot || !boot.ok) {
+          setErr(t('setup.env.installFailed'))
+          return
+        }
+        setGuest(true)
+      }
+      setBusyMsg({ key: 'setup.thinker.progress.starting' })
+      const ensured = await provisionMochRuntime()
+      if (!ensured.ok) {
+        setErr(ensured.stderr || t('setup.env.installFailed'))
+        return
+      }
       await setThinker('moch')
+      await connectThisPhone({ timeoutMs: 90_000 }).catch(() => {})
       router.push('/onboarding/providers')
     } finally {
       setBusy(false)
-    }
-  }
-
-  const continueOneShot = async () => {
-    setBusy(true)
-    try {
-      await setOpencodeOneShot(true)
-      await setThinker('opencode')
-      router.push('/onboarding/providers')
-    } finally {
-      setBusy(false)
+      setBusyMsg(null)
     }
   }
 
@@ -221,7 +206,7 @@ export default function ThinkerChoice() {
           ) : null}
         </Pressable>
 
-        {/* Expandable diagnostics + one-shot probe */}
+        {/* Expandable diagnostics */}
         <Card>
           <Pressable
             style={[s.diagHead, { flexDirection: dir.row }]}
@@ -256,16 +241,6 @@ export default function ThinkerChoice() {
                         : t('setup.thinker.diag.show')}
                   </Txt>
                 </Pressable>
-                <Pressable
-                  style={({ pressed }) => [s.diagBtn, pressed && s.pressed]}
-                  onPress={() => { if (!runBusy) void runOneShotProbe() }}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('setup.thinker.probe.a11y')}
-                >
-                  <Txt size={11.5} weight="800" color={C.accent}>
-                    {runBusy ? t('setup.thinker.probe.busy') : t('setup.thinker.probe')}
-                  </Txt>
-                </Pressable>
               </View>
               {showDiag && diag ? (
                 <ScrollView style={s.diagScroll} nestedScrollEnabled>
@@ -276,11 +251,6 @@ export default function ThinkerChoice() {
                 <Txt size={11.5} color={C.textFaint} style={s.diagHint}>
                   {t('setup.thinker.diag.copyHint')}
                 </Txt>
-              ) : null}
-              {runReport ? (
-                <View style={s.logBox}>
-                  <Txt size={10.5} color={C.textDim} mono ltr selectable style={s.diagText}>{runReport}</Txt>
-                </View>
               ) : null}
             </View>
           ) : null}
@@ -293,16 +263,6 @@ export default function ThinkerChoice() {
           </View>
         ) : null}
         {err ? <Txt size={12.5} color={C.red} style={s.error}>{err}</Txt> : null}
-
-        {oneShotOffer && !busy ? (
-          <PrimaryBtn
-            onPress={() => void continueOneShot()}
-            accessibilityLabel={t('setup.thinker.oneshot.a11y')}
-            style={s.cta}
-          >
-            <Txt size={13} weight="700" color={C.onAccent}>{t('setup.thinker.oneshot.cta')}</Txt>
-          </PrimaryBtn>
-        ) : null}
 
         {guest === false ? (
           <GhostBtn
@@ -357,18 +317,8 @@ const makeS = () => StyleSheet.create({
   },
   diagText: { lineHeight: 15 },
   diagHint: { lineHeight: 16, marginTop: 6 },
-  logBox: {
-    maxHeight: 220,
-    marginTop: 8,
-    backgroundColor: C.bgCard,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: C.borderSoft,
-    padding: 10,
-  },
   progress: { alignItems: 'center', gap: 10, marginTop: 4, marginBottom: 4 },
   error: { lineHeight: 18, marginTop: 8 },
-  cta: { marginTop: 14 },
   installLinux: { marginTop: 8 },
   continueBtn: { marginTop: 14 },
 })

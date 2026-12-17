@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useFocusEffect } from 'expo-router'
-import { View, FlatList, StyleSheet, Pressable, Modal, ScrollView, Linking } from 'react-native'
+import { View, FlatList, StyleSheet, Pressable, Modal, ScrollView, Linking, Image } from 'react-native'
 import { KeyboardAvoidingView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -12,19 +12,26 @@ import { Icon } from '../../src/components/Icon'
 import { C, useStyles } from '../../src/lib/theme'
 import { tr, useDir, useT } from '../../src/lib/strings'
 import {
-  Card,
+  Accordion,
+  DataChip,
   Dot,
   Elev,
   Field,
   GhostBtn,
   HeaderButton,
-  Pill,
+  IconTile,
+  InfoRow,
+  NestedCard,
+  OptionCard,
   PrimaryBtn,
+  SectionLabel,
   Segmented,
   SheetBackdrop,
   SheetCard,
   SheetGrabber,
+  SheetHeader,
   Spinner,
+  Tag,
   Txt,
   type DotKind,
 } from '../../src/components/ui'
@@ -36,6 +43,7 @@ import {
   startMcpOauth, pollMcpOauth, cancelMcpOauth,
   type McpServer, type McpRuntime, type McpTestResult,
 } from '../../src/lib/mcpState'
+import { MCP_LOGOS } from '../../src/lib/mcpLogos'
 
 /**
  * Connectors — manage the agent's MCP servers from the phone. The gateway's
@@ -43,17 +51,17 @@ import {
  * everything done here lands in that machine's config.yaml / .env — the app
  * holds no connector state of its own.
  *
- * Redesign pass (mockup screen 11): search + "+ Add" row, a Yours (n) |
- * Browse segmented switch, server cards with an accent letter tile, mono
- * transport badge, amber desktop-only pill and a colored status line;
- * a two-column browse grid with full-width Install buttons; and the server
- * detail / add / API-key bottom sheets rebuilt on the shared sheet kit.
- * Every behavior is unchanged: refresh-on-focus + 5s runtime poll, the
- * deduped refresh, OAuth sign-in/poll/cancel, API-key save, tool tester,
- * remove confirm, custom-server form, desktop-only flags, the offline and
- * unsupported states, and the BUG-133 keyboard-avoidance patterns (kbPad on
- * the lists, RNKC KeyboardAvoidingView as every sheet Modal's full-screen
- * root).
+ * Redesign (showcase `#connectors/yours` · `#connectors/browse` ·
+ * `#connectors/detail`): search + "+ Add", a Yours | Browse switch, server
+ * option cards with a brand (or letter) lead, one status sentence and a
+ * transport tag; a catalog accordion of nested cards with the Install action
+ * and the API-key tag; and the server detail / add / API-key sheets rebuilt on
+ * the shared sheet kit. Every behavior is unchanged: refresh-on-focus + 5s
+ * runtime poll, the deduped refresh, OAuth sign-in/poll/cancel, API-key save,
+ * tool tester, remove confirm, custom-server form, desktop-only flags, the
+ * offline and unsupported states, and the BUG-133 keyboard-avoidance patterns
+ * (kbPad on the lists, RNKC KeyboardAvoidingView as every sheet Modal's
+ * full-screen root).
  */
 
 // ── Status line ─────────────────────────────────────────────────────────────
@@ -103,22 +111,13 @@ function isCommandServer(srv: McpServer): boolean {
   return srv.transport === 'stdio' || !!srv.command
 }
 
-// ── Brand-less letter tile (mockup: accentSoft square, accent ink) ──────────
+// ── Server lead: bundled brand mark, else the mockup's letter tile ─────────
 
-function LetterTile({ name, size }: { name: string; size: number }) {
-  const s = useStyles(makeS)
+function ServerLead({ name, size }: { name: string; size: number }) {
+  const src = MCP_LOGOS[name.trim().toLowerCase()]
+  if (src) return <Image source={src} resizeMode="contain" style={{ width: size, height: size }} />
   const letter = name.replace(/[^a-z0-9]/gi, '').charAt(0).toUpperCase() || '?'
-  return (
-    <View
-      style={[s.tile, { width: size, height: size, borderRadius: size >= 36 ? 10 : 8 }]}
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-    >
-      <Txt size={size * 0.42} weight="800" color={C.accent}>
-        {letter}
-      </Txt>
-    </View>
-  )
+  return <IconTile letter={letter} size={size >= 32 ? 'lg' : size >= 26 ? 'md' : 'sm'} />
 }
 
 // ── Form error (validation key, or a raw RPC message) ──────────────────────
@@ -152,6 +151,7 @@ export default function Connectors() {
   const loopbackHost = !!connCfg?.host && connCfg.host.startsWith('127.0.0.1')
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<'yours' | 'browse'>('yours')
+  const [browseOpen, setBrowseOpen] = useState(true)
   const [open, setOpen] = useState<McpServer | null>(null)
   const [adding, setAdding] = useState(false)
   /** Post-install key prompt: the server name awaiting an API key. */
@@ -263,7 +263,7 @@ export default function Connectors() {
             <Txt size={16} weight="700" center style={s.unsupportedTitle}>
               {t('connectors.unsupported.title')}
             </Txt>
-            <Txt size={13.5} color={C.textDim} center style={s.unsupportedBody}>
+            <Txt size={12.5} color={C.textDim} center style={s.unsupportedBody}>
               {t('connectors.unsupported.body')}
             </Txt>
           </View>
@@ -276,27 +276,27 @@ export default function Connectors() {
     ? null
     : online
       ? query
-        ? <Txt size={13} color={C.textFaint} center style={s.emptyText}>{t('connectors.empty.noMatches')}</Txt>
+        ? <Txt size={12.5} color={C.textFaint} center style={s.emptyText}>{t('connectors.empty.noMatches')}</Txt>
         : (
           <View style={s.emptyState}>
             <MochiMark size={56} />
-            <Txt size={13} color={C.textFaint} center>{t('connectors.empty.noServers')}</Txt>
+            <Txt size={12.5} color={C.textFaint} center>{t('connectors.empty.noServers')}</Txt>
           </View>
         )
-      : <Txt size={13} color={C.textFaint} center style={s.emptyText}>{t('common.offline')}</Txt>
+      : <Txt size={12.5} color={C.textFaint} center style={s.emptyText}>{t('common.offline')}</Txt>
 
   const emptyBrowse = catLoading
     ? null
     : online
       ? query
-        ? <Txt size={13} color={C.textFaint} center style={s.emptyText}>{t('connectors.empty.noMatches')}</Txt>
-        : <Txt size={13} color={C.textFaint} center style={s.emptyText}>{t('connectors.empty.browse')}</Txt>
-      : <Txt size={13} color={C.textFaint} center style={s.emptyText}>{t('common.offline')}</Txt>
+        ? <Txt size={12.5} color={C.textFaint} center style={s.emptyText}>{t('connectors.empty.noMatches')}</Txt>
+        : <Txt size={12.5} color={C.textFaint} center style={s.emptyText}>{t('connectors.empty.browse')}</Txt>
+      : <Txt size={12.5} color={C.textFaint} center style={s.emptyText}>{t('common.offline')}</Txt>
 
   return (
     <SafeAreaView style={s.safe} edges={['bottom']}>
       <ScreenShell title={t('connectors.title')} showBrand>
-        {/* Search + Add (mockup: 14px gutter, 6px gap, compact primary) */}
+        {/* Search + Add */}
         <View style={[s.searchRow, { flexDirection: dir.row }]}>
           <Field
             value={query}
@@ -311,7 +311,7 @@ export default function Connectors() {
             accessibilityLabel={t('connectors.addA11y')}
             style={s.addBtn}
           >
-            <Txt size={13} weight="700" color={C.onAccent}>{`+ ${t('common.add')}`}</Txt>
+            <Txt size={12.5} weight="600" color={C.onAccent}>{`+ ${t('common.add')}`}</Txt>
           </PrimaryBtn>
         </View>
 
@@ -328,8 +328,8 @@ export default function Connectors() {
 
         {listError ? (
           <Elev style={[s.errBanner, { flexDirection: dir.row }]}>
-            <Icon name="alert-circle" size={14} color={C.amber} />
-            <Txt size={12.5} color={C.textDim} numberOfLines={2} style={s.errBannerText}>
+            <Icon name="triangle-alert" size={14} color={C.amber} />
+            <Txt size={11.5} color={C.textDim} numberOfLines={2} style={s.errBannerText}>
               {t('connectors.error.load', { why: listError })}
             </Txt>
             <Pressable
@@ -338,15 +338,15 @@ export default function Connectors() {
               accessibilityRole="button"
               accessibilityLabel={t('connectors.error.retryA11y')}
             >
-              <Txt size={13} weight="800" color={C.accent}>{t('common.retry')}</Txt>
+              <Txt size={12.5} weight="700" color={C.accent}>{t('common.retry')}</Txt>
             </Pressable>
           </Elev>
         ) : null}
 
         {tab === 'yours' ? (
           // Distinct keys: without them React reconciles the two lists into
-          // one instance across the tab switch, and numColumns can't change
-          // on the fly (RN throws).
+          // one instance across the tab switch, and the column config can't
+          // change on the fly (RN throws).
           <Animated.View style={[s.kbListWrap, kbPad]}>
             <FlatList
               key="yours"
@@ -361,45 +361,19 @@ export default function Connectors() {
                 const st = statusOf(item, runtime[item.name])
                 const desktopOnly = loopbackHost && isCommandServer(item)
                 return (
-                  <Card
-                    style={s.serverCard}
+                  <OptionCard
+                    lead={<ServerLead name={item.name} size={28} />}
+                    title={item.name}
+                    subtitle={t(st.key, st.vars)}
                     onPress={() => setOpen(item)}
-                    accessibilityLabel={item.name}
-                  >
-                    <View style={[s.serverRow, { flexDirection: dir.row }]}>
-                      <LetterTile name={item.name} size={36} />
-                      <View style={s.serverBody}>
-                        <View style={[s.serverHead, { flexDirection: dir.row }]}>
-                          <Txt size={13} weight="700" numberOfLines={1} style={s.serverName}>
-                            {item.name}
-                          </Txt>
-                          <View style={s.transportBadge}>
-                            <Txt size={9.5} mono color={C.textDim}>
-                              {item.transport.toUpperCase()}
-                            </Txt>
-                          </View>
-                          {desktopOnly ? (
-                            <Pill kind="amber" style={s.desktopPill} textStyle={s.desktopPillText}>
-                              {t('connectors.desktopOnly')}
-                            </Pill>
-                          ) : null}
-                        </View>
-                        <Txt size={11} weight="600" color={st.color} numberOfLines={2} style={s.serverStatus}>
-                          {t(st.key, st.vars)}
-                        </Txt>
-                        {item.url ? (
-                          <Txt size={10} mono ltr color={C.textFaint} numberOfLines={1}>
-                            {item.url}
-                          </Txt>
-                        ) : null}
-                        {item.command ? (
-                          <Txt size={10} mono ltr color={C.textFaint} numberOfLines={1}>
-                            {[item.command, ...(item.args ?? [])].join(' ')}
-                          </Txt>
-                        ) : null}
-                      </View>
-                    </View>
-                  </Card>
+                    end={
+                      <>
+                        {desktopOnly ? <Tag kind="amber">{t('connectors.desktopOnly')}</Tag> : null}
+                        <Tag kind="gray">{item.transport.toUpperCase()}</Tag>
+                        <Icon name={dir.icon.forward} size={18} color={C.textDim} />
+                      </>
+                    }
+                  />
                 )
               }}
             />
@@ -408,49 +382,55 @@ export default function Connectors() {
           <Animated.View style={[s.kbListWrap, kbPad]}>
             <FlatList
               key="browse"
-              data={catalogList}
-              keyExtractor={(x) => x.name}
-              numColumns={2}
-              columnWrapperStyle={s.gridRow}
-              contentContainerStyle={s.gridContent}
+              data={catalogList.length ? ['catalog'] : []}
+              keyExtractor={(x) => x}
+              contentContainerStyle={s.browseContent}
               keyboardShouldPersistTaps="handled"
               refreshing={catLoading && online}
               onRefresh={refresh}
+              ListHeaderComponent={
+                <SectionLabel icon="layout-grid">{t('connectors.tab.browse')}</SectionLabel>
+              }
               ListEmptyComponent={emptyBrowse}
-              renderItem={({ item }) => (
-                <Card style={s.gridCard}>
-                  <View style={[s.gridTop, { flexDirection: dir.row }]}>
-                    <LetterTile name={item.name} size={30} />
-                    {item.requires.length > 0 ? (
-                      <Txt size={9.5} mono color={C.textFaint} numberOfLines={1}>
-                        {t('connectors.apiKeyTag')}
-                      </Txt>
-                    ) : null}
-                  </View>
-                  <Txt size={13} weight="700" numberOfLines={2}>{item.name}</Txt>
-                  {item.installed ? (
-                    <GhostBtn
-                      label={t('connectors.browse.installed')}
-                      disabled
-                      style={[s.installBtn, s.installedBtn]}
-                      textStyle={s.installBtnText}
-                      accessibilityLabel={t('connectors.browse.installed')}
+              renderItem={() => (
+                <Accordion
+                  lead={<IconTile name="layout-grid" size="sm" />}
+                  title={t('connectors.browse.catalog')}
+                  count={catalogList.length}
+                  open={browseOpen}
+                  onToggle={() => setBrowseOpen((v) => !v)}
+                >
+                  {catalogList.map((item) => (
+                    <NestedCard
+                      key={item.name}
+                      lead={<ServerLead name={item.name} size={24} />}
+                      title={
+                        <View style={[s.nestedTitle, { flexDirection: dir.row }]}>
+                          <Txt size={13} weight="600" numberOfLines={1} style={s.nestedName}>{item.name}</Txt>
+                          {item.requires.length > 0 ? (
+                            <Tag kind="gray">{t('connectors.apiKeyTag')}</Tag>
+                          ) : null}
+                        </View>
+                      }
+                      end={
+                        item.installed ? (
+                          <Tag kind="green" accessibilityLabel={t('connectors.browse.installed')}>{t('connectors.browse.installed')}</Tag>
+                        ) : busy === item.name ? (
+                          <Spinner size="small" color={C.accentText} />
+                        ) : (
+                          <PrimaryBtn
+                            small
+                            onPress={() => void install(item.name, item.requires)}
+                            disabled={busy === item.name}
+                            accessibilityLabel={t('connectors.browse.installA11y', { name: item.name })}
+                          >
+                            <Txt size={11} weight="600" color={C.onAccent}>{t('common.install')}</Txt>
+                          </PrimaryBtn>
+                        )
+                      }
                     />
-                  ) : (
-                    <PrimaryBtn
-                      onPress={() => void install(item.name, item.requires)}
-                      disabled={busy === item.name}
-                      style={s.installBtn}
-                      accessibilityLabel={t('connectors.browse.installA11y', { name: item.name })}
-                    >
-                      {busy === item.name ? (
-                        <Spinner size="small" color={C.onAccent} />
-                      ) : (
-                        <Txt size={11} weight="700" color={C.onAccent}>{t('common.install')}</Txt>
-                      )}
-                    </PrimaryBtn>
-                  )}
-                </Card>
+                  ))}
+                </Accordion>
               )}
             />
           </Animated.View>
@@ -663,49 +643,67 @@ function ServerSheet({
         <SheetBackdrop onPress={onClose} />
         <SheetCard style={s.sheetCard}>
           <SheetGrabber />
-          <View style={[s.sheetHead, { flexDirection: dir.row }]}>
-            <LetterTile name={server.name} size={36} />
+          <View style={[s.sheetHeadRow, { flexDirection: dir.row }]}>
             <View style={s.sheetHeadBody}>
-              <View style={[s.sheetTitleRow, { flexDirection: dir.row }]}>
-                <Txt size={13.5} weight="800" numberOfLines={1} style={s.sheetTitleText}>{server.name}</Txt>
-                <View style={s.transportBadge}>
-                  <Txt size={9} mono color={C.textDim}>{server.transport.toUpperCase()}</Txt>
-                </View>
-              </View>
-              <View style={[s.detailStatusRow, { flexDirection: dir.row }]}>
-                <Dot kind={st.dot} size={7} />
-                <Txt size={11.5} weight="600" color={st.color} numberOfLines={1} style={s.detailStatusText}>
-                  {statusText}
-                </Txt>
-              </View>
+              <SheetHeader
+                title={server.name}
+                sub={
+                  <>
+                    <Dot kind={st.dot} size={7} />
+                    <Txt size={11.5} weight="600" color={st.color} numberOfLines={1}>{statusText}</Txt>
+                  </>
+                }
+                link={{ label: t('connectors.detail.test'), icon: 'zap', onPress: () => void runTest(), accessibilityLabel: t('connectors.detail.testA11y') }}
+              />
             </View>
-            <HeaderButton style={s.sheetClose} onPress={onClose} accessibilityLabel={t('common.close')}>
-              <Icon name="close" size={13} color={C.textDim} />
+            <HeaderButton onPress={onClose} accessibilityLabel={t('common.close')}>
+              <Icon name="x" size={14} color={C.textDim} />
             </HeaderButton>
           </View>
 
           <ScrollView style={s.sheetScroll} contentContainerStyle={s.sheetScrollBody} keyboardShouldPersistTaps="handled">
-            {server.url ? (
-              <Txt size={12.5} mono ltr color={C.textDim} numberOfLines={2}>{server.url}</Txt>
-            ) : null}
-            {server.command ? (
-              <Txt size={12.5} mono ltr color={C.textDim} numberOfLines={3}>
-                {[server.command, ...(server.args ?? [])].join(' ')}
-              </Txt>
-            ) : null}
-            {server.auth === 'oauth' ? (
-              <Txt size={12.5} color={C.textDim}>
-                {server.oauth_tokens_present ? t('connectors.oauth.labelSignedIn') : t('connectors.oauth.label')}
-              </Txt>
-            ) : null}
-            {server.env && server.env.length > 0 ? (
-              <Txt size={12.5} color={C.textDim} numberOfLines={2}>
-                {t('connectors.detail.env', { keys: server.env.join(', ') })}
-              </Txt>
-            ) : null}
+            <View style={s.info}>
+              <InfoRow icon="server">
+                <View style={[s.infoText, { flexDirection: dir.row }]}>
+                  <Txt size={11.5} color={C.text}>{t('connectors.detail.transport')}</Txt>
+                  <View style={s.grow} />
+                  <Txt size={11} mono color={C.accentText}>{server.transport}</Txt>
+                </View>
+              </InfoRow>
+              <InfoRow icon="key">
+                <View style={[s.infoText, { flexDirection: dir.row }]}>
+                  <Txt size={11.5} color={C.text}>{t('connectors.detail.auth')}</Txt>
+                  <View style={s.grow} />
+                  <Txt size={11} mono color={C.accentText}>
+                    {server.auth === 'oauth'
+                      ? (server.oauth_tokens_present ? t('connectors.oauth.labelSignedIn') : t('connectors.oauth.label'))
+                      : (server.auth ?? '—')}
+                  </Txt>
+                </View>
+              </InfoRow>
+              {server.url ? (
+                <InfoRow icon="link">
+                  <Txt size={11} mono ltr color={C.textDim} numberOfLines={2}>{server.url}</Txt>
+                </InfoRow>
+              ) : null}
+              {server.command ? (
+                <InfoRow icon="square-terminal">
+                  <Txt size={11} mono ltr color={C.textDim} numberOfLines={3}>
+                    {[server.command, ...(server.args ?? [])].join(' ')}
+                  </Txt>
+                </InfoRow>
+              ) : null}
+              {server.env && server.env.length > 0 ? (
+                <InfoRow icon="key">
+                  <Txt size={11} mono ltr color={C.textDim} numberOfLines={2}>
+                    {t('connectors.detail.env', { keys: server.env.join(', ') })}
+                  </Txt>
+                </InfoRow>
+              ) : null}
+            </View>
 
             {desktopOnly ? (
-              <Txt size={12.5} color={C.textFaint}>{t('connectors.detail.desktopHint')}</Txt>
+              <Txt size={11.5} color={C.textFaint} style={s.hint}>{t('connectors.detail.desktopHint')}</Txt>
             ) : null}
 
             {oauthMissing ? (
@@ -713,20 +711,20 @@ function ServerSheet({
                 oauthFlow.phase === 'waiting' ? (
                   <View style={[s.oauthRow, { flexDirection: dir.row }]}>
                     <Spinner size="small" color={C.textDim} />
-                    <Txt size={12.5} color={C.textDim} style={s.oauthMsg}>{t('connectors.oauth.waiting')}</Txt>
+                    <Txt size={11.5} color={C.textDim} style={s.oauthMsg}>{t('connectors.oauth.waiting')}</Txt>
                     <Pressable
                       onPress={cancelSignIn}
                       hitSlop={8}
                       accessibilityRole="button"
                       accessibilityLabel={t('connectors.oauth.cancelA11y')}
                     >
-                      <Txt size={12.5} weight="700" color={C.accent}>{t('common.cancel')}</Txt>
+                      <Txt size={12} weight="700" color={C.accent}>{t('common.cancel')}</Txt>
                     </Pressable>
                   </View>
                 ) : (
                   <View style={[s.oauthRow, { flexDirection: dir.row }]}>
-                    <Icon name={oauthFlow.phase === 'timeout' ? 'time-outline' : 'alert-circle'} size={14} color={C.amber} />
-                    <Txt size={12.5} color={C.amber} numberOfLines={3} style={s.oauthMsg}>
+                    <Icon name={oauthFlow.phase === 'timeout' ? 'clock' : 'triangle-alert'} size={14} color={C.amber} />
+                    <Txt size={11.5} color={C.amber} numberOfLines={3} style={s.oauthMsg}>
                       {oauthFlow.message
                         ? oauthFlow.message
                         : oauthFlow.phase === 'timeout'
@@ -739,20 +737,19 @@ function ServerSheet({
                       accessibilityRole="button"
                       accessibilityLabel={t('connectors.oauth.tryAgain')}
                     >
-                      <Txt size={12.5} weight="700" color={C.accent}>{t('connectors.oauth.tryAgain')}</Txt>
+                      <Txt size={12} weight="700" color={C.accent}>{t('connectors.oauth.tryAgain')}</Txt>
                     </Pressable>
                   </View>
                 )
               ) : (
                 <View style={[s.oauthRow, { flexDirection: dir.row }]}>
-                  <Txt size={12.5} color={C.textFaint} style={s.oauthMsg}>{t('connectors.oauth.hint')}</Txt>
+                  <Txt size={11.5} color={C.textFaint} style={s.oauthMsg}>{t('connectors.oauth.hint')}</Txt>
                   <PrimaryBtn
                     onPress={() => void startSignIn()}
                     small
                     accessibilityLabel={t('connectors.oauth.signIn')}
-                    textStyle={s.sheetBtnText}
                   >
-                    <Txt size={11.5} weight="700" color={C.onAccent}>{t('connectors.oauth.signIn')}</Txt>
+                    <Txt size={11.5} weight="600" color={C.onAccent}>{t('connectors.oauth.signIn')}</Txt>
                   </PrimaryBtn>
                 </View>
               )
@@ -761,7 +758,7 @@ function ServerSheet({
             {testing ? (
               <View style={[s.oauthRow, { flexDirection: dir.row }]}>
                 <Spinner size="small" color={C.textDim} />
-                <Txt size={12.5} color={C.textDim} style={s.oauthMsg}>{t('connectors.detail.testProgress')}</Txt>
+                <Txt size={11.5} color={C.textDim} style={s.oauthMsg}>{t('connectors.detail.testProgress')}</Txt>
               </View>
             ) : null}
 
@@ -769,21 +766,21 @@ function ServerSheet({
               <View style={s.testResult}>
                 {result.ok ? (
                   <>
-                    <Txt size={12.5} color={C.greenSoft}>{testLine}</Txt>
-                    {result.tools.slice(0, 20).map((tool) => (
-                      <Txt key={tool.name} size={12} color={C.textFaint} numberOfLines={1}>
-                        <Txt size={12} weight="600" color={C.textDim}>{tool.name}</Txt>
-                        {tool.description ? ` — ${tool.description}` : ''}
-                      </Txt>
-                    ))}
-                    {result.tools.length > 20 ? (
-                      <Txt size={11.5} color={C.textFaint}>
-                        {t('connectors.detail.moreTools', { n: result.tools.length - 20 })}
-                      </Txt>
-                    ) : null}
+                    <View style={[s.statusLine, { flexDirection: dir.row }]}>
+                      <IconTile name="circle-check" size="sm" />
+                      <Txt size={11.5} color={C.greenSoft} style={s.grow}>{testLine}</Txt>
+                    </View>
+                    <View style={[s.toolChips, { flexDirection: dir.row }]}>
+                      {result.tools.slice(0, 20).map((tool) => (
+                        <DataChip key={tool.name}>{tool.name}</DataChip>
+                      ))}
+                      {result.tools.length > 20 ? (
+                        <DataChip>{t('connectors.detail.moreTools', { n: result.tools.length - 20 })}</DataChip>
+                      ) : null}
+                    </View>
                   </>
                 ) : (
-                  <Txt size={12.5} color={C.red}>
+                  <Txt size={11.5} color={C.red}>
                     {t('connectors.detail.testFailed', { why: result.error ?? '' })}
                   </Txt>
                 )}
@@ -792,22 +789,13 @@ function ServerSheet({
           </ScrollView>
 
           <View style={[s.sheetActions, { flexDirection: dir.row }]}>
-            <PrimaryBtn
-              onPress={() => void runTest()}
-              disabled={testing}
-              style={s.actionPrimary}
-              accessibilityLabel={t('connectors.detail.testA11y')}
-            >
-              <Txt size={11.5} weight="700" color={C.onAccent} numberOfLines={1}>
-                {testing ? t('connectors.detail.testing') : t('connectors.detail.test')}
-              </Txt>
-            </PrimaryBtn>
             <GhostBtn
               onPress={() => onNeedKey(server.name)}
               small
               style={s.actionGhost}
               accessibilityLabel={t('connectors.detail.apiKeyA11y')}
             >
+              <Icon name="key" size={14} color={C.text} />
               <Txt size={11.5} weight="600" color={C.text} numberOfLines={1}>{t('connectors.apiKeyTag')}</Txt>
             </GhostBtn>
             <GhostBtn
@@ -817,6 +805,7 @@ function ServerSheet({
               style={s.actionGhost}
               accessibilityLabel={t('connectors.detail.removeA11y')}
             >
+              <Icon name="trash-2" size={14} color={C.red} />
               <Txt size={11.5} weight="600" color={C.red} numberOfLines={1}>
                 {removing ? t('connectors.detail.removing') : t('common.remove')}
               </Txt>
@@ -895,10 +884,12 @@ function AddSheet({
         <SheetBackdrop onPress={onClose} />
         <SheetCard style={s.sheetCard}>
           <SheetGrabber />
-          <View style={[s.sheetHead, { flexDirection: dir.row }]}>
-            <Txt size={13.5} weight="800" style={s.sheetTitleFlex}>{t('connectors.add.title')}</Txt>
-            <HeaderButton style={s.sheetClose} onPress={onClose} accessibilityLabel={t('common.close')}>
-              <Icon name="close" size={13} color={C.textDim} />
+          <View style={[s.sheetHeadRow, { flexDirection: dir.row }]}>
+            <View style={s.sheetHeadBody}>
+              <SheetHeader title={t('connectors.add.title')} />
+            </View>
+            <HeaderButton onPress={onClose} accessibilityLabel={t('common.close')}>
+              <Icon name="x" size={14} color={C.textDim} />
             </HeaderButton>
           </View>
 
@@ -950,9 +941,9 @@ function AddSheet({
               accessibilityLabel={t('connectors.field.bearerA11y')}
             />
             {kind === 'command' ? (
-              <Txt size={12.5} color={C.textFaint} style={s.hint}>{t('connectors.add.commandHint')}</Txt>
+              <Txt size={11.5} color={C.textFaint} style={s.hint}>{t('connectors.add.commandHint')}</Txt>
             ) : null}
-            {err ? <Txt size={13} color={C.red} style={s.hint}>{errText(err, t)}</Txt> : null}
+            {err ? <Txt size={12} color={C.red} style={s.hint}>{errText(err, t)}</Txt> : null}
           </ScrollView>
 
           <View style={[s.sheetActions, { flexDirection: dir.row }]}>
@@ -968,7 +959,7 @@ function AddSheet({
               style={s.formBtn}
               accessibilityLabel={t('connectors.addA11y')}
             >
-              <Txt size={13} weight="700" color={C.onAccent}>
+              <Txt size={12.5} weight="600" color={C.onAccent}>
                 {saving ? t('connectors.add.adding') : t('common.add')}
               </Txt>
             </PrimaryBtn>
@@ -1025,17 +1016,17 @@ function KeySheet({
         <SheetBackdrop onPress={onClose} />
         <SheetCard style={s.sheetCard}>
           <SheetGrabber />
-          <View style={[s.sheetHead, { flexDirection: dir.row }]}>
-            <Txt size={13.5} weight="800" numberOfLines={1} style={s.sheetTitleFlex}>
-              {t('connectors.key.title', { name })}
-            </Txt>
-            <HeaderButton style={s.sheetClose} onPress={onClose} accessibilityLabel={t('common.close')}>
-              <Icon name="close" size={13} color={C.textDim} />
+          <View style={[s.sheetHeadRow, { flexDirection: dir.row }]}>
+            <View style={s.sheetHeadBody}>
+              <SheetHeader title={t('connectors.key.title', { name })} />
+            </View>
+            <HeaderButton onPress={onClose} accessibilityLabel={t('common.close')}>
+              <Icon name="x" size={14} color={C.textDim} />
             </HeaderButton>
           </View>
-          <Txt size={12.5} color={C.textFaint} style={s.hint}>
+          <Txt size={11.5} color={C.textFaint} style={s.hint}>
             {t('connectors.key.hintPre')}
-            <Txt size={12.5} mono ltr color={C.textFaint}>{envRef}</Txt>
+            <Txt size={11.5} mono ltr color={C.textFaint}>{envRef}</Txt>
             {t('connectors.key.hintPost')}
           </Txt>
           <Field
@@ -1047,7 +1038,7 @@ function KeySheet({
             secureTextEntry
             accessibilityLabel={t('connectors.key.fieldA11y')}
           />
-          {err ? <Txt size={13} color={C.red} style={s.hint}>{errText(err, t)}</Txt> : null}
+          {err ? <Txt size={12} color={C.red} style={s.hint}>{errText(err, t)}</Txt> : null}
           <View style={[s.sheetActions, { flexDirection: dir.row }]}>
             <GhostBtn
               label={t('common.cancel')}
@@ -1061,7 +1052,7 @@ function KeySheet({
               style={s.formBtn}
               accessibilityLabel={t('common.save')}
             >
-              <Txt size={13} weight="700" color={C.onAccent}>
+              <Txt size={12.5} weight="600" color={C.onAccent}>
                 {saving ? t('connectors.key.saving') : t('common.save')}
               </Txt>
             </PrimaryBtn>
@@ -1077,47 +1068,22 @@ function KeySheet({
 const makeS = () => StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
   kbListWrap: { flex: 1 },
+  grow: { flex: 1, minWidth: 0 },
 
-  // Search + "+ Add" (mockup: flex row, gap 6, margin-bottom 8)
-  searchRow: { alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingTop: 10, marginBottom: 8 },
+  // Search + "+ Add"
+  searchRow: { alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingTop: 10, marginBottom: 8 },
   searchWrap: { flex: 1 },
-  addBtn: { paddingHorizontal: 12, paddingVertical: 0, height: 36, flexShrink: 0 },
+  addBtn: { paddingHorizontal: 12, height: 36, flexShrink: 0 },
 
-  // Yours (n) | Browse segmented
-  segmented: { marginHorizontal: 14, marginBottom: 10 },
+  // Yours (n) | Browse
+  segmented: { marginHorizontal: 12, marginBottom: 8 },
 
   // Lists
-  listContent: { paddingHorizontal: 14, paddingBottom: 18 },
-  gridContent: { paddingHorizontal: 14, paddingBottom: 18, gap: 8 },
-  gridRow: { gap: 8 },
+  listContent: { paddingHorizontal: 12, paddingBottom: 18 },
+  browseContent: { paddingHorizontal: 12, paddingBottom: 18 },
 
-  // Server cards (mockup: m-card row, 36px tile, gap 10)
-  serverCard: { padding: 12 },
-  serverRow: { alignItems: 'center', gap: 10 },
-  serverBody: { flex: 1, minWidth: 0 },
-  serverHead: { alignItems: 'center', gap: 5, flexWrap: 'wrap' },
-  serverName: { flexShrink: 1 },
-  serverStatus: { marginTop: 2 },
-  transportBadge: {
-    paddingVertical: 1,
-    paddingHorizontal: 5,
-    borderRadius: 5,
-    borderWidth: 1,
-    borderColor: C.border,
-    backgroundColor: C.bgElev,
-  },
-  desktopPill: { paddingVertical: 1, paddingHorizontal: 5 },
-  desktopPillText: { fontSize: 9 },
-
-  // Browse grid cards (mockup: m-card column, gap 8, full-width CTA)
-  gridCard: { flex: 1, marginBottom: 0, gap: 8, justifyContent: 'space-between' },
-  gridTop: { alignItems: 'center', justifyContent: 'space-between', gap: 6 },
-  installBtn: { width: '100%', minHeight: 30, paddingVertical: 5, paddingHorizontal: 5 },
-  installedBtn: { opacity: 0.8 },
-  installBtnText: { fontSize: 11 },
-
-  // Letter tile (accentSoft square, accent ink — the mockup's brand-less tile)
-  tile: { alignItems: 'center', justifyContent: 'center', backgroundColor: C.accentSoft, flexShrink: 0 },
+  nestedTitle: { alignItems: 'center', gap: 6, minWidth: 0 },
+  nestedName: { flexShrink: 1 },
 
   // Empty / centered states
   emptyText: { marginTop: 48 },
@@ -1127,32 +1093,33 @@ const makeS = () => StyleSheet.create({
   unsupportedBody: { marginTop: 2 },
 
   // Error banner
-  errBanner: { alignItems: 'center', gap: 8, marginHorizontal: 14, marginBottom: 8, padding: 10 },
+  errBanner: { alignItems: 'center', gap: 8, marginHorizontal: 12, marginBottom: 8, padding: 10 },
   errBannerText: { flex: 1 },
-
-  pressed: { opacity: 0.55 },
 
   // Sheets
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
   sheetCard: { gap: 10 },
-  sheetHead: { alignItems: 'center', gap: 10 },
+  sheetHeadRow: { alignItems: 'flex-start', gap: 8 },
   sheetHeadBody: { flex: 1, minWidth: 0 },
-  sheetTitleRow: { alignItems: 'center', gap: 5 },
-  sheetTitleText: { flexShrink: 1 },
-  sheetTitleFlex: { flex: 1 },
-  sheetClose: { width: 26, height: 26, borderRadius: 8, flexShrink: 0 },
-  detailStatusRow: { alignItems: 'center', gap: 4, marginTop: 2 },
-  detailStatusText: { flexShrink: 1 },
-  sheetScroll: { maxHeight: 320, flexGrow: 0 },
-  sheetScrollBody: { gap: 6 },
+  sheetScroll: { maxHeight: 340, flexGrow: 0 },
+  sheetScrollBody: { gap: 8 },
+  info: {
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 10,
+    backgroundColor: C.bgWell,
+    overflow: 'hidden',
+  },
+  infoText: { alignItems: 'center', gap: 10, flex: 1 },
   hint: { lineHeight: 17 },
   oauthRow: { alignItems: 'center', gap: 8 },
   oauthMsg: { flex: 1 },
-  testResult: { gap: 4, paddingTop: 4 },
+  testResult: { gap: 8, paddingTop: 2 },
+  statusLine: { alignItems: 'center', gap: 8 },
+  toolChips: { flexWrap: 'wrap', gap: 6 },
   sheetActions: { gap: 8, marginTop: 6 },
-  actionPrimary: { flex: 1, minHeight: 36, paddingVertical: 6, paddingHorizontal: 10 },
-  actionGhost: { minHeight: 36, paddingVertical: 6, paddingHorizontal: 10, flexShrink: 0 },
-  sheetBtnText: { fontSize: 11.5 },
+  actionGhost: { flex: 1, minHeight: 36, paddingVertical: 6, paddingHorizontal: 10 },
   formBody: { gap: 8 },
   formBtn: { flex: 1, minHeight: 40 },
 })

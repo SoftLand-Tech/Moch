@@ -63,8 +63,9 @@ FORBIDDEN_SEGMENTS = {"redesign", "bug-hunter", "tests"}
 
 HEADLINE = "Your agent runs on your phone. Your model is your choice."
 SUPPORTING_COPY = (
-    "An open-source AI workspace with Hermes built in and OpenCode inside an "
-    "optional Ubuntu Linux guest. No Moch account, relay or remote gateway required."
+    "An open-source AI workspace with Hermes built in and OpenCode inside a "
+    "bundled Alpine Linux guest (Ubuntu 24.04 and Debian 12 available as "
+    "downloads). No Moch account, relay or remote gateway required."
 )
 NETWORK_CAVEAT = (
     "Local-first means the agent and your workspace live on the phone. Hosted "

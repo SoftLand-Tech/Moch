@@ -2,26 +2,31 @@ package com.hermes.pocket.hermes
 
 import android.content.Context
 import android.util.Log
-import com.chaquo.python.PyException
-import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
 import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
 
 /**
- * Lifecycle owner for the embedded Hermes agent runtime.
- *
- * Milestone 1 boots the bundled CPython (Chaquopy) on a background thread and
- * runs moch.bootstrap.selftest() to prove the interpreter is alive; the agent
- * itself attaches to the same start() entry point in Milestone 2+. Python
- * startup is hundreds of milliseconds under the GIL — never call this from the
- * UI or JS thread.
+ * Lifecycle owner for the Moch native Rust runtime + proot-hosted Hermes gateway.
  */
 object HermesRuntime {
   private const val TAG = "MochHermes"
+  const val PREFS_NAME = "moch_runtime_prefs"
+  const val THINKER_KEY = "thinker"
   private val bootAttempted = AtomicBoolean(false)
 
   val isRunning: Boolean
-    get() = Python.isStarted()
+    get() = MochNative.isInitialized()
+
+  /** True when OpenCode is the selected thinker (mirrored from JS). */
+  fun isOpenCodeThinker(context: Context): Boolean {
+    return try {
+      context.applicationContext
+          .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+          .getString(THINKER_KEY, "moch") == "opencode"
+    } catch (_: Throwable) {
+      false
+    }
+  }
 
   /** Idempotent; safe to call from Application.onCreate. */
   fun start(context: Context) {
@@ -29,23 +34,32 @@ object HermesRuntime {
     val appContext = context.applicationContext
     Thread(
         {
+          val timing =
+              try {
+                android.system.Os.getenv("MOCH_BOOT_TIMING") == "1" ||
+                    java.io.File(appContext.filesDir, ".hermes/boot-timing.flag").isFile
+              } catch (_: Throwable) {
+                false
+              }
+          val t0 = if (timing) android.os.SystemClock.elapsedRealtime() else 0L
           try {
-            if (!Python.isStarted()) Python.start(AndroidPlatform(appContext))
-            val info = Python.getInstance().getModule("moch.bootstrap").callAttr("selftest")
-            Log.i(TAG, "python alive: $info")
-            val boot = Python.getInstance().getModule("moch.hermes_boot").callAttr("boot")
-            Log.i(TAG, "hermes boot: $boot")
-            val gateway = Python.getInstance().getModule("moch.gateway_server").callAttr("start")
-            Log.i(TAG, "hermes gateway: $gateway")
-            Python.getInstance()
-                .getModule("moch.cron_knocks")
-                .callAttr("start", CronKnockNotifier(appContext))
-            Log.i(TAG, "cron knocks armed")
-
-          } catch (e: PyException) {
-            Log.e(TAG, "python boot failed", e)
-          } catch (e: RuntimeException) {
-            Log.e(TAG, "runtime boot failed", e)
+            MochNative.ensureInitialized(appContext)
+            val tInit = if (timing) android.os.SystemClock.elapsedRealtime() else 0L
+            if (isOpenCodeThinker(appContext)) {
+              Log.i(TAG, "rust runtime initialized; Hermes gateway skipped (OpenCode thinker)")
+              return@Thread
+            }
+            val launched = MochNative.nativeStartHermesGateway()
+            if (timing) {
+              val tLaunch = android.os.SystemClock.elapsedRealtime()
+              Log.i(
+                  TAG,
+                  "[moch-boot-timing] HermesRuntime.start ensureInitialized=${tInit - t0}ms nativeStartHermesGateway=${tLaunch - tInit}ms",
+              )
+            }
+            Log.i(TAG, "rust runtime initialized; hermes proot gateway launched=$launched")
+          } catch (e: Throwable) {
+            Log.e(TAG, "native runtime boot failed", e)
           }
         },
         "moch-hermes-boot",
@@ -55,27 +69,28 @@ object HermesRuntime {
   }
 
   fun status(): Map<String, Any?> {
-    val running = isRunning
-    var version: String? = null
-    var hermesVersion: String? = null
-    if (running) {
-      try {
-        version = Python.getInstance().getModule("moch.bootstrap").callAttr("python_version").toString()
-        hermesVersion =
-            Python.getInstance().getModule("moch.hermes_boot").callAttr("version").toString()
-      } catch (e: PyException) {
-        Log.w(TAG, "status probe failed", e)
-      }
+    if (!isRunning) {
+      return mapOf("running" to false, "pythonVersion" to null, "hermesVersion" to null)
     }
-    return mapOf("running" to running, "pythonVersion" to version, "hermesVersion" to hermesVersion)
+    return try {
+      val obj = JSONObject(MochNative.nativeStatusJson())
+      mapOf(
+          "running" to obj.optBoolean("running", false),
+          "pythonVersion" to obj.optString("pythonVersion", "").ifEmpty { null },
+          "hermesVersion" to obj.optString("hermesVersion", "").ifEmpty { null },
+      )
+    } catch (e: Throwable) {
+      Log.w(TAG, "status probe failed", e)
+      mapOf("running" to false, "pythonVersion" to null, "hermesVersion" to null)
+    }
   }
 
-  /** JSON snapshot of the embedded gateway (port/token/state) for the bridge. */
+  /** JSON snapshot of the proot-hosted gateway (port/token/state) for the bridge. */
   fun gatewayInfoJson(): String? {
     if (!isRunning) return null
     return try {
-      Python.getInstance().getModule("moch.gateway_server").callAttr("info_json").toString()
-    } catch (e: PyException) {
+      MochNative.nativeGatewayInfoJson()
+    } catch (e: Throwable) {
       Log.w(TAG, "gateway probe failed", e)
       null
     }

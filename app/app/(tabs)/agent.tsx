@@ -9,6 +9,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { useStore } from '@nanostores/react'
 import { Icon } from '../../src/components/Icon'
+import { BrandLogo, type BrandId } from '../../src/components/BrandLogo'
 import { isConnected as isConnectedAtom, retryNow, rpc } from '../../src/lib/gateway'
 import { activeSession, ensureSession, sessionsById } from '../../src/lib/chat'
 import {
@@ -24,9 +25,28 @@ import { ScreenShell } from '../../src/components/ScreenShell'
 import { ModelPickerSheet } from '../../src/components/ModelPickerSheet'
 import { showAlert } from '../../src/components/AlertDialog'
 import { ProviderKeyForm } from '../../src/components/ProviderKeyForm'
-import { Card, Divider, Field, Kicker, Pill, PrimaryBtn, Spinner, Toggle, Txt } from '../../src/components/ui'
+import {
+  Accordion,
+  Card,
+  DataChip,
+  Field,
+  FilterChip,
+  IconTile,
+  ListGroup,
+  ModelChip,
+  PillBtn,
+  PrimaryBtn,
+  ProjectCard,
+  Row,
+  SectionLabel,
+  SheetTabs,
+  Spinner,
+  Tag,
+  Toggle,
+  Txt,
+} from '../../src/components/ui'
 
-/** Reasoning levels render four per row (mockup grid), labels localized. */
+/** Reasoning levels render as a wrapping filter-chip row, labels localized. */
 const EFFORT_LABEL_KEYS: Record<string, string> = {
   none: 'agent.effort.none',
   minimal: 'agent.effort.minimal',
@@ -36,6 +56,50 @@ const EFFORT_LABEL_KEYS: Record<string, string> = {
   xhigh: 'agent.effort.xhigh',
   max: 'agent.effort.max',
   ultra: 'agent.effort.ultra',
+}
+
+/** Provider slug → the committed maker logo used as a row lead. */
+const PROVIDER_BRANDS: Record<string, BrandId> = {
+  anthropic: 'anthropic',
+  openai: 'openai',
+  google: 'googlegemini',
+  gemini: 'googlegemini',
+  googlegemini: 'googlegemini',
+  deepseek: 'deepseek',
+  mistral: 'mistralai',
+  mistralai: 'mistralai',
+  meta: 'meta',
+  llama: 'meta',
+  qwen: 'qwen',
+  alibaba: 'qwen',
+  dashscope: 'qwen',
+  kimi: 'kimi',
+  moonshot: 'kimi',
+  zai: 'glm',
+  zhipu: 'glm',
+  glm: 'glm',
+  ollama: 'ollama',
+  openrouter: 'openrouter',
+  opencode: 'opencode',
+  nvidia: 'nvidia',
+  context7: 'context7',
+  local: 'ollama',
+}
+
+/** Best-effort maker mark for a provider slug. */
+function brandForProvider(provider: string): BrandId {
+  const key = provider.trim().toLowerCase()
+  const direct = PROVIDER_BRANDS[key]
+  if (direct) return direct
+  if (key.includes('anthropic') || key.includes('claude')) return 'anthropic'
+  if (key.includes('gemini') || key.includes('google')) return 'googlegemini'
+  if (key.includes('deepseek')) return 'deepseek'
+  if (key.includes('mistral')) return 'mistralai'
+  if (key.includes('qwen')) return 'qwen'
+  if (key.includes('kimi') || key.includes('moonshot')) return 'kimi'
+  if (key.includes('glm') || key.includes('zai') || key.includes('zhipu')) return 'glm'
+  if (key.includes('openai')) return 'openai'
+  return 'openrouter'
 }
 
 export default function Controls() {
@@ -261,13 +325,8 @@ export default function Controls() {
       ? (defaultModel.model === model ? t('agent.model.savedEverywhere') : t('agent.model.thisChat'))
       : ''
     : t('agent.model.tapChange')
-  const modelSub = [providerLabel, scopeLabel].filter(Boolean).join(' · ')
-
-  const effortRows = React.useMemo(() => {
-    const rows: ReasoningEffort[][] = []
-    for (let i = 0; i < REASONING_EFFORTS.length; i += 4) rows.push(REASONING_EFFORTS.slice(i, i + 4))
-    return rows
-  }, [])
+  const maker = brandForProvider(provider)
+  const isDefaultModel = !model || defaultModel?.model === model
 
   const renderUnconfiguredRow = (p: ProviderOption) => {
     const open = keyFor != null && keyFor.slug === p.slug
@@ -294,58 +353,63 @@ export default function Controls() {
           {!online ? (
             <Card style={s.offlineCard}>
               <View style={[s.offlineRow, { flexDirection: dir.row }]}>
-                <Txt size={12.5} weight="700" color={C.amber} style={s.flex} numberOfLines={2}>
+                <Txt size={12} weight="700" color={C.amber} style={s.flex} numberOfLines={2}>
                   {t('agent.offline')}
                 </Txt>
                 <PrimaryBtn
                   small
                   label={t('agent.reconnect')}
                   onPress={() => { void retryNow().catch(() => {}) }}
-                  style={s.offlineBtn}
                 />
               </View>
             </Card>
           ) : null}
 
           {/* ── Model ───────────────────────────────────────────────────── */}
-          <View style={[s.kickerRow, { flexDirection: dir.row }]}>
-            <Kicker style={s.firstKicker}>{t('agent.model.kicker')}</Kicker>
-            {loading ? <Spinner /> : null}
-          </View>
-          <Card
+          <SectionLabel icon="cpu" action={loading ? <Spinner /> : undefined}>
+            {t('agent.model.kicker')}
+          </SectionLabel>
+          <Pressable
             onPress={openPickerFromCard}
+            accessibilityRole="button"
             accessibilityLabel={t('agent.model.a11y', { model: model || t('agent.model.default') })}
           >
-            <View style={[s.modelRow, { flexDirection: dir.row }]}>
-              <View style={s.modelText}>
-                <Txt mono ltr size={13.5} weight="700" numberOfLines={1}>
+            <ProjectCard
+              lead={<BrandLogo id={maker} size={32} />}
+              title={
+                <Txt size={14.5} weight="700" mono ltr numberOfLines={1}>
                   {model || t('agent.model.default')}
                 </Txt>
-                <Txt size={11.5} color={C.textDim} numberOfLines={1} style={s.modelSub}>
-                  {modelSub}
-                </Txt>
-              </View>
-              <PrimaryBtn
-                small
-                label={t('agent.model.change')}
-                accessibilityLabel={t('agent.model.changeA11y')}
-                onPress={openPickerFromCard}
-                style={s.changeBtn}
-              />
-            </View>
-          </Card>
+              }
+              chips={
+                <>
+                  {providerLabel ? <DataChip icon="server">{providerLabel}</DataChip> : null}
+                  {isDefaultModel ? <Tag kind="accent">{t('agent.model.default')}</Tag> : null}
+                </>
+              }
+              subtitle={scopeLabel || undefined}
+              foot={
+                <>
+                  {effort ? (
+                    <ModelChip maker={maker}>{`${t('agent.reasoning.kicker')} · ${effortLabel(effort)}`}</ModelChip>
+                  ) : null}
+                  <View style={s.grow} />
+                  <PillBtn label={t('agent.model.change')} icon="sliders-horizontal" onPress={openPickerFromCard} accessibilityLabel={t('agent.model.changeA11y')} />
+                </>
+              }
+            />
+          </Pressable>
           {defaultModel?.model && defaultModel.model !== model ? (
-            <Txt size={11.5} color={C.textFaint} numberOfLines={1} style={s.defaultLine}>
+            <Txt size={11} color={C.textFaint} numberOfLines={1} style={s.defaultLine}>
               {t('agent.model.savedEverywhereLine', { model: defaultModel.model })}
               {defaultModel.provider && defaultModel.provider !== 'unknown' ? ` · ${defaultModel.provider}` : ''}
             </Txt>
           ) : null}
 
           {/* ── Providers ───────────────────────────────────────────────── */}
-          <View style={[s.kickerRow, { flexDirection: dir.row }]}>
-            <Kicker>{t('agent.providers.kicker')}</Kicker>
-            {optsLoading ? <Spinner /> : null}
-          </View>
+          <SectionLabel icon="plug" action={optsLoading ? <Spinner /> : undefined}>
+            {t('agent.providers.kicker')}
+          </SectionLabel>
           <View style={[s.filterRow, { flexDirection: dir.row }]}>
             <Field
               value={providerQuery}
@@ -365,145 +429,107 @@ export default function Controls() {
                 accessibilityLabel={t('agent.providers.clear')}
                 style={({ pressed }) => [s.clearBtn, pressed && s.pressed]}
               >
-                <Icon name="close-circle" size={16} color={C.textFaint} />
+                <Icon name="x" size={16} color={C.textFaint} />
               </Pressable>
             ) : null}
           </View>
 
           {shownConnected.length ? (
-            <Card style={s.providerCard}>
-              {shownConnected.map((p, i) => (
-                <React.Fragment key={p.slug}>
-                  {i > 0 ? <Divider style={s.providerDivider} /> : null}
-                  <ConnectedProviderRow
-                    p={p}
-                    busy={busySlug === p.slug}
-                    onPick={() => openPickerFor(p.slug)}
-                    onDisconnect={() => confirmDisconnect(p)}
-                  />
-                </React.Fragment>
+            <ListGroup>
+              {shownConnected.map((p) => (
+                <ConnectedProviderRow
+                  key={p.slug}
+                  p={p}
+                  busy={busySlug === p.slug}
+                  onPick={() => openPickerFor(p.slug)}
+                  onDisconnect={() => confirmDisconnect(p)}
+                />
               ))}
-            </Card>
+            </ListGroup>
           ) : null}
 
-          {unconfigured.length && !pq ? (
-            <Card style={s.notSetupCard}>
-              <Pressable
-                style={({ pressed }) => [s.notSetupHead, { flexDirection: dir.row }, pressed && s.pressed]}
-                onPress={() => setUnconfiguredOpen((v) => !v)}
-                accessibilityRole="button"
-                accessibilityState={{ expanded: unconfiguredOpen }}
-                accessibilityLabel={
-                  unconfiguredOpen
-                    ? t('agent.providers.hideNotSetUp')
-                    : t('agent.providers.showNotSetUp', { n: unconfigured.length })
-                }
-              >
-                <Txt size={12} weight="700" color={C.textDim} style={s.flex}>
-                  {t('agent.providers.notSetUp', { n: unconfigured.length })}
-                </Txt>
-                <Icon name={unconfiguredOpen ? 'chevron-up' : dir.icon.forward} size={15} color={C.textFaint} />
-              </Pressable>
-              {unconfiguredVisible ? (
-                <View>
-                  <Divider style={s.notSetupDivider} />
-                  {shownUnconfigured.map(renderUnconfiguredRow)}
-                </View>
-              ) : null}
-            </Card>
-          ) : null}
-
-          {pq && shownUnconfigured.length ? (
-            <Card style={s.providerCard}>{shownUnconfigured.map(renderUnconfiguredRow)}</Card>
+          {unconfigured.length > 0 && (!pq || shownUnconfigured.length > 0) ? (
+            <Accordion
+              title={t('agent.providers.notSetUpTitle')}
+              count={unconfigured.length}
+              open={unconfiguredVisible}
+              onToggle={() => setUnconfiguredOpen((v) => !v)}
+            >
+              <ListGroup>{shownUnconfigured.map(renderUnconfiguredRow)}</ListGroup>
+            </Accordion>
           ) : null}
 
           {pq && !shownConnected.length && !shownUnconfigured.length ? (
-            <Txt size={12.5} color={C.textFaint} style={s.empty}>
+            <Txt size={12} color={C.textFaint} style={s.empty}>
               {t('agent.providers.noMatch', { query: providerQuery })}
             </Txt>
           ) : null}
           {!providers.length && !optsLoading ? (
-            <Txt size={12.5} color={C.textFaint} style={s.empty}>
+            <Txt size={12} color={C.textFaint} style={s.empty}>
               {t('agent.providers.empty')}
             </Txt>
           ) : null}
 
           {/* ── Reasoning effort ────────────────────────────────────────── */}
-          <View style={[s.kickerRow, { flexDirection: dir.row }]}>
-            <Kicker>{t('agent.reasoning.kicker')}</Kicker>
-            {saving?.startsWith('effort:') ? <Spinner /> : null}
+          <SectionLabel icon="gauge" action={saving?.startsWith('effort:') ? <Spinner /> : undefined}>
+            {t('agent.reasoning.kicker')}
+          </SectionLabel>
+          {prefs ? (
+            <Txt size={11.5} color={C.textDim} style={s.prefsLine} numberOfLines={2}>
+              {t('agent.reasoning.default', { value: prefs.global ? effortLabel(prefs.global) : '—' })}
+              {prefs.effective && prefs.global && prefs.effective !== prefs.global
+                ? ` · ${t('agent.reasoning.thisChat', { value: effortLabel(prefs.effective) })}`
+                : ''}
+            </Txt>
+          ) : null}
+          <SheetTabs
+            tabs={[
+              {
+                key: 'global' as const,
+                label: t('agent.reasoning.scopeGlobal'),
+                icon: 'globe' as const,
+                accessibilityLabel: t('agent.reasoning.scopeGlobalA11y'),
+              },
+              {
+                key: 'session' as const,
+                label: t('agent.reasoning.scopeSession'),
+                icon: 'message-square' as const,
+                accessibilityLabel: t('agent.reasoning.scopeSessionA11y'),
+              },
+            ]}
+            value={effortScope}
+            onChange={setEffortScope}
+          />
+          <View style={[s.chipWrap, { flexDirection: dir.row }]}>
+            {REASONING_EFFORTS.map((e) => (
+              <FilterChip
+                key={e}
+                selected={effort === e}
+                onPress={() => void setAndSave(e)}
+                accessibilityLabel={t('agent.reasoning.effortA11y', { level: effortLabel(e) })}
+              >
+                {effortLabel(e)}
+              </FilterChip>
+            ))}
           </View>
-          <Card>
-            {prefs ? (
-              <Txt size={11.5} color={C.textDim} style={s.prefsLine} numberOfLines={2}>
-                {t('agent.reasoning.default', { value: prefs.global ? effortLabel(prefs.global) : '—' })}
-                {prefs.effective && prefs.global && prefs.effective !== prefs.global
-                  ? ` · ${t('agent.reasoning.thisChat', { value: effortLabel(prefs.effective) })}`
-                  : ''}
-              </Txt>
-            ) : null}
-            <View style={[s.scopeRow, { flexDirection: dir.row }]}>
-              {(['global', 'session'] as const).map((sc) => {
-                const on = effortScope === sc
-                return (
-                  <Pressable
-                    key={sc}
-                    onPress={() => setEffortScope(sc)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: on }}
-                    accessibilityLabel={sc === 'global' ? t('agent.reasoning.scopeGlobalA11y') : t('agent.reasoning.scopeSessionA11y')}
-                    style={({ pressed }) => [s.scopePill, on && s.scopePillOn, pressed && s.pressed]}
-                  >
-                    <Txt size={11} weight="700" color={on ? C.accent : C.textDim}>
-                      {sc === 'global' ? t('agent.reasoning.scopeGlobal') : t('agent.reasoning.scopeSession')}
-                    </Txt>
-                  </Pressable>
-                )
-              })}
-            </View>
-            <View style={s.effortGrid}>
-              {effortRows.map((row) => (
-                <View key={row.join('-')} style={[s.effortRow, { flexDirection: dir.row }]}>
-                  {row.map((e) => {
-                    const on = effort === e
-                    return (
-                      <Pressable
-                        key={e}
-                        onPress={() => void setAndSave(e)}
-                        hitSlop={2}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: on }}
-                        accessibilityLabel={t('agent.reasoning.effortA11y', { level: effortLabel(e) })}
-                        style={({ pressed }) => [s.effortPill, on && s.effortPillOn, pressed && s.pressed]}
-                      >
-                        <Txt size={11.5} weight="700" color={on ? C.onAccent : C.text} numberOfLines={1}>
-                          {effortLabel(e)}
-                        </Txt>
-                      </Pressable>
-                    )
-                  })}
-                </View>
-              ))}
-            </View>
-          </Card>
 
           {/* ── Show reasoning ──────────────────────────────────────────── */}
-          <Card>
-            <View style={[s.toggleRow, { flexDirection: dir.row }]}>
-              <View style={s.flex}>
-                <Txt size={13} weight="700">{t('agent.reasoning.showTitle')}</Txt>
-                <Txt size={11} color={C.textDim} style={s.subLine} numberOfLines={2}>
-                  {t('agent.reasoning.showSub')}
-                </Txt>
-              </View>
-              <Toggle
-                value={showReasoning === 'show'}
-                onChange={(v) => void toggleReasoning(v)}
-                accessibilityLabel={t('agent.reasoning.showA11y')}
-                style={dir.rtl ? s.toggleRtl : undefined}
-              />
-            </View>
-          </Card>
+          <View style={s.gap} />
+          <ListGroup>
+            <Row
+              lead={<IconTile name="eye" size="md" />}
+              title={t('agent.reasoning.showTitle')}
+              subtitle={t('agent.reasoning.showSub')}
+              wrapSubtitle
+              end={
+                <Toggle
+                  value={showReasoning === 'show'}
+                  onChange={(v) => void toggleReasoning(v)}
+                  accessibilityLabel={t('agent.reasoning.showA11y')}
+                />
+              }
+            />
+          </ListGroup>
         </KeyboardAwareScrollView>
       </ScreenShell>
       <ModelPickerSheet
@@ -532,52 +558,41 @@ function ConnectedProviderRow({
   onPick: () => void
   onDisconnect: () => void
 }) {
-  const s = useStyles(makeS)
   const t = useT()
-  const dir = useDir()
   const count = p.total_models ?? p.models?.length ?? 0
   const status = count === 1
     ? t('agent.providers.connectedOne', { n: count })
     : t('agent.providers.connectedMany', { n: count })
   return (
-    <View style={[s.providerRow, { flexDirection: dir.row }]}>
-      <Pressable
-        style={({ pressed }) => [s.providerMain, { flexDirection: dir.row }, pressed && s.pressed]}
-        onPress={onPick}
-        accessibilityRole="button"
-        accessibilityLabel={t('agent.providers.rowA11y', { name: p.name, status })}
-      >
-        <View style={s.flex}>
-          <View style={[s.providerNameLine, { flexDirection: dir.row }]}>
-            <Txt size={13} weight="700" numberOfLines={1} style={s.providerName}>{p.name}</Txt>
-            {p.is_current ? <Pill kind="accent">{t('agent.providers.active')}</Pill> : null}
-          </View>
-          <Txt size={11} color={C.greenSoft} numberOfLines={1} style={s.providerSub}>{status}</Txt>
-        </View>
-      </Pressable>
-      {busy ? (
-        <Spinner />
-      ) : (
-        <View style={[s.providerActions, { flexDirection: dir.row }]}>
-          <Pill
-            kind="accent"
-            onPress={onPick}
-            accessibilityLabel={t('agent.providers.pickModelA11y', { name: p.name })}
-          >
-            {t('agent.providers.pickModel')}
-          </Pill>
-          <Pressable
-            onPress={onDisconnect}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={t('agent.providers.disconnectA11y', { name: p.name })}
-            style={({ pressed }) => [s.disconnectLink, pressed && s.pressed]}
-          >
-            <Txt size={11} color={C.textFaint}>{t('agent.providers.disconnect')}</Txt>
-          </Pressable>
-        </View>
-      )}
-    </View>
+    <Row
+      lead={<BrandLogo id={brandForProvider(p.slug)} size={20} />}
+      title={p.name}
+      subtitle={status}
+      end={
+        <>
+          {p.is_current ? (
+            <Tag kind="accent">{t('agent.providers.active')}</Tag>
+          ) : (
+            <Tag kind="green">{t('agent.providers.connectedTag')}</Tag>
+          )}
+          {busy ? (
+            <Spinner />
+          ) : (
+            <Pressable
+              onPress={onDisconnect}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={t('agent.providers.disconnectA11y', { name: p.name })}
+            >
+              <Txt size={11} color={C.textFaint}>{t('agent.providers.disconnect')}</Txt>
+            </Pressable>
+          )}
+        </>
+      }
+      chevron
+      onPress={onPick}
+      accessibilityLabel={t('agent.providers.rowA11y', { name: p.name, status })}
+    />
   )
 }
 
@@ -590,101 +605,47 @@ function UnconfiguredProviderRow({
   open: boolean
   onPress: () => void
 }) {
-  const s = useStyles(makeS)
   const t = useT()
-  const dir = useDir()
   const status = p.auth_type === 'api_key'
     ? t('agent.providers.notConnected')
     : t('agent.providers.hostSetup')
   return (
-    <Pressable
-      style={({ pressed }) => [s.unconfiguredRow, { flexDirection: dir.row }, pressed && s.pressed]}
+    <Row
+      lead={<BrandLogo id={brandForProvider(p.slug)} size={20} />}
+      title={p.name}
+      subtitle={status}
+      end={open ? <Icon name="chevron-up" size={16} color={C.textDim} /> : undefined}
+      chevron={!open}
       onPress={onPress}
-      accessibilityRole="button"
       accessibilityLabel={t('agent.providers.rowA11y', { name: p.name, status })}
-      accessibilityState={{ expanded: open }}
-    >
-      <View style={s.flex}>
-        <Txt size={13} weight="700" numberOfLines={1} style={s.providerName}>{p.name}</Txt>
-        <Txt size={11} color={C.textDim} numberOfLines={1} style={s.providerSub}>{status}</Txt>
-      </View>
-      <Icon name={open ? 'chevron-up' : dir.icon.forward} size={14} color={C.textFaint} />
-    </Pressable>
+    />
   )
 }
 
 const makeS = () => StyleSheet.create({
   frame: { flex: 1, backgroundColor: C.bg },
   root: { flex: 1, backgroundColor: C.bg },
-  content: { paddingTop: 10, paddingHorizontal: 14, paddingBottom: 18 },
+  content: { paddingTop: 10, paddingHorizontal: 12, paddingBottom: 18 },
   pressed: { opacity: 0.6 },
   flex: { flex: 1, minWidth: 0 },
-
-  kickerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  firstKicker: { marginTop: 2 },
+  grow: { flex: 1, minWidth: 0 },
+  gap: { height: 8 },
 
   offlineCard: {
     backgroundColor: C.amberSoft,
     borderColor: 'rgba(245,165,36,0.35)',
+    marginBottom: 4,
   },
   offlineRow: { alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  offlineBtn: { paddingVertical: 5, paddingHorizontal: 10 },
 
-  modelRow: { alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  modelText: { flex: 1, minWidth: 0 },
-  modelSub: { marginTop: 2 },
-  changeBtn: { paddingVertical: 7, paddingHorizontal: 12 },
   defaultLine: { marginTop: -2, marginBottom: 6, marginHorizontal: 2 },
 
   filterRow: { alignItems: 'center', gap: 8, marginBottom: 8 },
   clearBtn: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
 
-  providerCard: { paddingVertical: 10, paddingHorizontal: 12 },
-  providerDivider: { marginVertical: 8 },
-  providerRow: { alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  providerMain: { flex: 1, minWidth: 0 },
-  providerNameLine: { alignItems: 'center', gap: 7 },
-  providerName: { flexShrink: 1 },
-  providerSub: { marginTop: 2 },
-  providerActions: { alignItems: 'center', gap: 8 },
-  disconnectLink: { paddingVertical: 2 },
-
-  notSetupCard: { paddingVertical: 10, paddingHorizontal: 12 },
-  notSetupHead: { alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 30, paddingVertical: 2 },
-  notSetupDivider: { marginTop: 8 },
-  keyFormWrap: { paddingTop: 2, paddingBottom: 6 },
-
-  unconfiguredRow: { alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingVertical: 8 },
-
+  keyFormWrap: { paddingTop: 2, paddingBottom: 6, paddingHorizontal: 10 },
   empty: { padding: 8 },
 
-  prefsLine: { marginBottom: 8 },
-  scopeRow: { gap: 6, marginBottom: 8, flexWrap: 'wrap' },
-  scopePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: C.border,
-    backgroundColor: 'transparent',
-  },
-  scopePillOn: { borderColor: C.accent, backgroundColor: C.accentSoft },
-  effortGrid: { gap: 5 },
-  effortRow: { gap: 5 },
-  effortPill: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 6,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: C.border,
-    backgroundColor: C.bgElev,
-    minHeight: 32,
-  },
-  effortPillOn: { backgroundColor: C.accent, borderColor: C.accent },
-
-  toggleRow: { alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  subLine: { marginTop: 2 },
-  toggleRtl: { transform: [{ scaleX: -1 }] },
+  prefsLine: { marginBottom: 8, marginHorizontal: 2 },
+  chipWrap: { flexWrap: 'wrap', gap: 6, paddingVertical: 10 },
 })

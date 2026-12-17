@@ -403,7 +403,7 @@ review). Python changes stay stdlib-only and match `linux_env.py` house style
   `.research/termux-proot/COPYING`) + a short notice in the script header and
   in §7.3: Moch redistributes an **unmodified, separately-built** GPLv2
   binary; source offer = the pinned termux fork tag
-  (`github.com/termux/proot` @ `v5.1.107.96`).
+  (`github.com/termux/proot` @ `v5.1.107.105`).
 
 ### 4.2 `app/android/app/build.gradle`
 
@@ -760,7 +760,7 @@ M1 covers everything with an unmodified binary, so no fork, no NDK toolchain
 dependency, no build-time compile step. GPLv2 obligations that *do* apply to
 redistributing the unmodified Termux-built loader in Moch's APK/repo: ship
 the license text (`embedded/licenses/proot-COPYING`) and name the
-corresponding source (termux/proot @ v5.1.107.96) in `vendor-proot-loader.sh`
+corresponding source (termux/proot @ v5.1.107.105) in `vendor-proot-loader.sh`
 — exactly what this design specifies. Moch aggregates a separate, unmodified
 GPLv2 work (the proot process + its loader), makes no derivative of proot
 source, and links nothing against it; that is standard GPL aggregation, the

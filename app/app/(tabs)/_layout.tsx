@@ -14,8 +14,8 @@ import { thinkerAtom } from '../../src/lib/thinker'
  * inbox) drop out of the tab registry with `href: null` — still routed for
  * deep links, but not part of this app's surface. Chat, Terminal, Settings
  * stay — and so does the Browser (issue 15): OpenCode drives it through the
- * moch-browser MCP adapter (oc_browser_mcp + the CDP relay), so the screen
- * is the tool's live target, not a hermes-only surface.
+ * host's moch-browser MCP server (the same one Hermes uses, over the CDP
+ * relay), so the screen is the tool's live target, not a hermes-only surface.
  */
 export default function TabsLayout() {
   // Subscribe so a theme switch re-reads C.bg for the scene backgrounds —
@@ -32,6 +32,7 @@ export default function TabsLayout() {
         tabBarHideOnKeyboard: true,
       }}
     >
+      <Tabs.Screen name="projects" />
       <Tabs.Screen name="chat" />
       <Tabs.Screen name="crew" options={ocHidden} />
       <Tabs.Screen name="fleet" options={ocHidden} />

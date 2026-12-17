@@ -31,18 +31,15 @@ import type { CommandMeta } from './slash'
 // runOpencodeTurn (prompt + SSE pump) instead of hermes prompt.submit, and the
 // drawer's OpenCode sessions hydrate through loadOcHistory. The hermes paths
 // below are untouched.
-import { thinkerAtom, ocOneShotAtom, guestRun, type Thinker } from './thinker'
+import { thinkerAtom, type Thinker } from './thinker'
 import {
   runOpencodeTurn,
-  runOneShotTurn,
   ocSessionFor,
   ocRememberSession,
   ocForgetSession,
   findStoredIdForOcSession,
   ocPickFor,
   rememberOcPick,
-  ocOneShotModelFor,
-  ocSelectedProjectCwd,
   ocSessionDirectory,
   noteOcSessionDir,
   loadOcHistory,
@@ -1141,6 +1138,8 @@ export async function createSession(
     background?: boolean
   },
 ): Promise<ResumeResult> {
+  const requestedThinker = opts?.thinker ?? thinkerAtom.get()
+  const isOc = requestedThinker === 'opencode'
   // Bot Mode rule (audit: BOT-MODE.md): an ordinary chat is NEVER scoped to a
   // bot profile. A bot's only conversation is its canonical `Bot Chat`,
   // resolved/created by lib/botChat.ts through the native exact-title
@@ -1152,31 +1151,48 @@ export async function createSession(
   // the embedded runtime's workspace root.
   // Re-read projects.tree once when the selected row has no folder: the
   // embedded gateway heals phantom/stale/external project paths there.
-  const projectCwd = await ensureActiveProjectCwd()
+  // OpenCode chats never mint a Hermes session (session.create) — the
+  // persistent handle is local; the actual OpenCode session is minted over
+  // direct HTTP by runOpencodeTurn. This keeps OpenCode usable with the
+  // Hermes gateway intentionally not booted, and removes the "Not connected"
+  // failure that used to hit the first send before the OC submit branch.
+  const projectCwd = isOc
+    ? await ensureActiveProjectCwd().catch(() => undefined)
+    : await ensureActiveProjectCwd()
   if (activeProjectIdAtom.get() && !projectCwd) {
     const selected = projectsAtom.get().find((p) => p.id === activeProjectIdAtom.get())
     chatBanner.set({
       text: `Project ${selected?.name ?? activeProjectIdAtom.get()} has no usable workspace folder. This chat will open in the workspace; open the drawer to refresh and repair the project.`,
     })
   }
-  const res = await createSessionRpc<{ session_id?: string; stored_session_id?: string; messages?: Array<Record<string, unknown>>; info?: { model?: string; provider?: string; reasoning_effort?: string } }>(
-    // A create-time title is MANUAL authority server-side: it is applied at
-    // the end of turn 1, clobbering the auto-title and permanently blocking
-    // its upgrades. Only send one when the caller explicitly has a name;
-    // "New chat" stays a client-side placeholder.
-    // The gateway still gives the live agent its runtime-default cwd for file
-    // tools, but omitting cwd here keeps the stored chat in Home. A selected
-    // project is the only source of a persisted folder association.
-    { ...(title ? { title } : {}), cols: CREATE_COLS, source: 'mobile', ...(projectCwd ? { cwd: projectCwd } : {}) },
-  )
-  const id = res?.session_id
-  if (!id) throw new Error('session.create returned no id')
-  noteSessionInfo(res.info)
-  const storedId = res.stored_session_id ?? id
+  let id = ''
+  let storedId = ''
+  let messages: Array<Record<string, unknown>> = []
+  if (isOc) {
+    id = `oclocal:${nid()}`
+    storedId = id
+  } else {
+    const res = await createSessionRpc<{ session_id?: string; stored_session_id?: string; messages?: Array<Record<string, unknown>>; info?: { model?: string; provider?: string; reasoning_effort?: string } }>(
+      // A create-time title is MANUAL authority server-side: it is applied at
+      // the end of turn 1, clobbering the auto-title and permanently blocking
+      // its upgrades. Only send one when the caller explicitly has a name;
+      // "New chat" stays a client-side placeholder.
+      // The gateway still gives the live agent its runtime-default cwd for file
+      // tools, but omitting cwd here keeps the stored chat in Home. A selected
+      // project is the only source of a persisted folder association.
+      { ...(title ? { title } : {}), cols: CREATE_COLS, source: 'mobile', ...(projectCwd ? { cwd: projectCwd } : {}) },
+    )
+    const rpcId = res?.session_id
+    if (!rpcId) throw new Error('session.create returned no id')
+    noteSessionInfo(res.info)
+    id = rpcId
+    storedId = res.stored_session_id ?? rpcId
+    messages = res.messages ?? []
+  }
   // OPENCODE-MODE: a chat's brain is fixed at creation — stamp it once with
   // the thinker active right now (never re-stamped; unstamped legacy chats
   // are moch).
-  stampChatThinker(storedId, opts?.thinker ?? thinkerAtom.get())
+  stampChatThinker(storedId, requestedThinker)
   // Fire-and-forget: rememberStoredId's in-memory map update runs
   // synchronously; only the AsyncStorage write is async, and the visible
   // swap must not wait on it.
@@ -1195,9 +1211,9 @@ export async function createSession(
   // replace what the user gets on the next cold start.
   if (!opts?.background) {
     void AsyncStorage.setItem(LAST_SESSION_KEY, storedId)
-    if (!res.messages?.length) unusedDraftStoredIds.add(storedId)
+    if (!messages.length) unusedDraftStoredIds.add(storedId)
   }
-  return { sessionId: id, storedId, messages: res.messages ?? [] }
+  return { sessionId: id, storedId, messages }
 }
 
 /** Resume a stored session. Takes the DURABLE id (what `session.list` returns
@@ -1215,12 +1231,6 @@ function migrateOcLiveMaps(fromLiveId: string | undefined, toLiveId: string): bo
     ocTurns.set(toLiveId, turnCancel)
     ocBusy = true
   }
-  const oneShotCancel = ocOneShotCancel.get(fromLiveId)
-  if (oneShotCancel) {
-    ocOneShotCancel.delete(fromLiveId)
-    ocOneShotCancel.set(toLiveId, oneShotCancel)
-    ocBusy = true
-  }
   const oldPerm = ocPermissions.get(fromLiveId)
   if (oldPerm) {
     ocPermissions.delete(fromLiveId)
@@ -1234,7 +1244,59 @@ function migrateOcLiveMaps(fromLiveId: string | undefined, toLiveId: string): bo
   return ocBusy
 }
 
+/** OpenCode chats are local-only identities: no Hermes session.resume RPC.
+ *  Restores/carries the entry (placeholder or prior live id), loads cached
+ *  transcript + tools, and hydrates history directly over OpenCode HTTP. */
+async function runLocalOcResume(storedId: string): Promise<ResumeResult> {
+  const oldLive = liveIdFor(storedId)
+  const id = oldLive ?? storedId
+  const pendKey = `pending:${storedId}`
+  const before = sessionsById.get()
+  const prev =
+    (oldLive ? before[oldLive] : undefined) ??
+    before[pendKey] ??
+    before[id] ??
+    Object.values(before).find((x) => x.storedId === storedId && x.id !== id)
+  void rememberStoredId(id, storedId)
+  bindLiveId(storedId, id)
+  const next = { ...sessionsById.get() }
+  const pend = { ...pendingBySession.get() }
+  let pendDirty = false
+  const staleKeys = new Set<string>([pendKey])
+  if (oldLive && oldLive !== id) staleKeys.add(oldLive)
+  for (const k of staleKeys) {
+    if (k === id) continue
+    if (next[k]) delete next[k]
+    if (pend[k]) {
+      delete pend[k]
+      pendDirty = true
+    }
+  }
+  const ocBusy = migrateOcLiveMaps(oldLive, id)
+  next[id] = {
+    ...(prev ?? makeSession(id, storedId)),
+    id,
+    storedId,
+    detached: false,
+    provisional: false,
+    busy: ocBusy || !!prev?.busy,
+  }
+  sessionsById.set(next)
+  if (pendDirty) pendingBySession.set(pend)
+  const cur = activeSession.get()
+  if (cur === oldLive || cur === pendKey) activeSession.set(id)
+  await loadCachedTools(storedId)
+  await loadCachedTranscript(storedId)
+  if (!ocBusy) {
+    void hydrateOcHistory(id, { force: !!(sessionsById.get()[id]?.messages.length) }).catch(() => {})
+  }
+  maybeFlushQueue(id)
+  setSessionLoading(storedId, false)
+  return { sessionId: id, storedId, messages: [] }
+}
+
 async function runResume(storedId: string, profile?: string): Promise<ResumeResult> {
+  if (thinkerForChat(storedId) === 'opencode') return runLocalOcResume(storedId)
   // A bot chat / bot task session lives in THAT profile's state.db. Callers
   // like boot paint and notification taps have no profile argument, so fall
   // back to the profile we recorded when the chat was first opened.
@@ -2102,8 +2164,6 @@ export async function resetSessionCaches(): Promise<void> {
   // permission ask and hydration marks keyed by them.
   for (const cancel of ocTurns.values()) cancel()
   ocTurns.clear()
-  for (const c of ocOneShotCancel.values()) c.current = true
-  ocOneShotCancel.clear()
   ocPermissions.clear()
   ocPermissionLive.set(null)
   ocQuestions.clear()
@@ -2544,9 +2604,6 @@ function ocHooksFor(sid: string): OcTurnHooks {
   }
 }
 
-/** One-shot cancellers (one CLI per chat at most). The pump owns busy/queue. */
-const ocOneShotCancel = new Map<string, { current: boolean }>()
-
 /** The OpenCode submit leg of sendPrompt: prompt + SSE pump, cancellable. */
 async function runOcSubmit(sid: string, text: string, title: string | undefined): Promise<void> {
   const stored = sessionsById.get()[sid]?.storedId ?? ''
@@ -2563,7 +2620,6 @@ async function runOcSubmit(sid: string, text: string, title: string | undefined)
       // (registry loaded from the server) submits via the session command
       // endpoint after the session is ensured — same SSE pump, so output
       // renders like any OC turn. Unknown/empty registry → plain prompt.
-      // One-shot never reaches here (it runs runOcOneShot, commands untouched).
       command: ocCommandTurnPayload(text) ?? undefined,
       hooks: ocHooksFor(sid),
       isCancelled: () => cancel.current,
@@ -2577,36 +2633,6 @@ async function runOcSubmit(sid: string, text: string, title: string | undefined)
     // The turn may have created or renamed the OC session — the drawer's
     // 15s cache is now stale by definition.
     invalidateOcSessionsCache()
-  }
-}
-
-/** One-shot submit leg: one `opencode run` per turn, whole answer at once. */
-async function runOcOneShot(sid: string, text: string): Promise<void> {
-  const stored = sessionsById.get()[sid]?.storedId ?? ''
-  const mapKey = stored || sid
-  const cancel = { current: false }
-  ocOneShotCancel.set(sid, cancel)
-  try {
-    const hooks = ocHooksFor(sid)
-    hooks.start()
-    const model = await ocOneShotModelFor(stored || '').catch(() => null)
-    const out = await runOneShotTurn({
-      mapKey,
-      text,
-      model: model ?? undefined,
-      cwd: await ocSelectedProjectCwd(),
-      isCancelled: () => cancel.current,
-    })
-    // Tool usage renders as finished rows (same reducers, no fake stream).
-    for (const t of out.tools) {
-      hooks.tool(t.id, t.name, t.ok ? 'done' : 'failed', undefined, undefined)
-    }
-    if (out.thinking) hooks.thinking(out.thinking)
-    if (out.text) hooks.text(out.text)
-    hooks.complete(out.text, out.failed, out.error)
-    invalidateOcSessionsCache()
-  } finally {
-    ocOneShotCancel.delete(sid)
   }
 }
 
@@ -3068,12 +3094,10 @@ export async function sendPrompt(
         throw err
       })
     if (thinkerForChat(s?.storedId ?? null) === 'opencode') {
-      // OpenCode mode: server turns stream over SSE; one-shot turns run the
-      // CLI once and land whole. Setup failures propagate into sendPrompt's
-      // catch below — the user row fails honestly with the message.
-      if (ocOneShotAtom.get()) {
-        await runOcOneShot(sid, submitText)
-      } else try {
+      // OpenCode mode: the turn streams over SSE. Setup failures propagate
+      // into sendPrompt's catch below — the user row fails honestly with the
+      // message.
+      try {
         await runOcSubmit(sid, submitText, s?.title)
       } catch (err) {
         // OcError(0): the POST frame was already on the wire when the local
@@ -3198,17 +3222,6 @@ export async function stopRun() {
   const sid = activeSession.get()
   if (!sid) return
   if (thinkerForChat(sessionsById.get()[sid]?.storedId) === 'opencode') {
-    if (ocOneShotAtom.get()) {
-      // One-shot: flag the runner + kill the guest CLI. The runner's
-      // complete hook owns busy/queue (same no-early-patch rule as server
-      // mode) — pkill just hurries the blocked guest call to its grave.
-      const c = ocOneShotCancel.get(sid)
-      if (c) c.current = true
-      void guestRun(`pkill -f '[o]pencode run' >/dev/null 2>&1 || true`, 15_000)
-      flushStreams()
-      mochiMoment.set({ kind: 'apologetic', sid, at: Date.now() })
-      return
-    }
     // OpenCode mode: cancel the local SSE pump AND tell the server to stop
     // the turn. The hermes session.interrupt RPC does not apply to an
     // OpenCode chat. busy + the queued follow-up are owned by the cancelled
@@ -3251,6 +3264,7 @@ export async function steerRun(text: string) {
   const sid = activeSession.get()
   const t = text.trim().slice(0, 4000)
   if (!sid || !t) return
+  if (thinkerForChat(sessionsById.get()[sid]?.storedId) === 'opencode') return
   const userRow = { id: nid(), role: 'user' as const, text: t, ts: Date.now() }
   // BUG-015: the user row belongs to `sid` — read THAT session's messages
   // from the map at patch time, never the computed ACTIVE view. The old
@@ -3292,7 +3306,7 @@ function maybeFlushQueue(liveId: string): void {
   const s = sessionsById.get()[liveId]
   if (!s?.storedId || s.busy || s.detached) return
   if (pendingBySession.get()[liveId]?.length) return // a question still blocks it
-  if (!isConnected.get()) return // the reconnect edge retries
+  if (!isConnected.get() && thinkerForChat(s.storedId) !== 'opencode') return // the reconnect edge retries
   if (sendingSessions.has(liveId)) return // a manual send is mid-ack
   if (queueFlushes.has(liveId)) return
   const head = peekQueued(s.storedId)
@@ -4182,10 +4196,12 @@ activeProjectIdAtom.listen((nextPid) => {
         // one instead.
         if (activeProjectIdAtom.get() === null && activeSession.get() === curSessionId) {
           const discardDraft = async () => {
-            try {
-              await rpc('session.close', { session_id: curSessionId })
-            } catch {
-              // A not-yet-built or already-closed draft has no durable row.
+            if (thinkerForChat(stored) !== 'opencode') {
+              try {
+                await rpc('session.close', { session_id: curSessionId })
+              } catch {
+                // A not-yet-built or already-closed draft has no durable row.
+              }
             }
             await forgetSession(curSessionId)
             await newChat()
@@ -4195,12 +4211,27 @@ activeProjectIdAtom.listen((nextPid) => {
         return
       }
       if (!isPseudoStoredId(stored)) {
-        // An explicit server-side move clears its detach marker. Re-read the
-        // tree on success so the chat is grouped normally right away; a
-        // failed move (offline) must not refresh a stale tree.
-        await rpc('session.workspace.move', { session_key: stored, cwd })
-          .then(() => refreshProjects({ force: true }))
-          .catch(() => {})
+        if (thinkerForChat(stored) === 'opencode') {
+          // OpenCode chats have no Hermes session row; keep the local
+          // optimistic drawer row scoped to the new project instead.
+          const pid = activeProjectIdAtom.get()
+          const title = sessionsById.get()[curSessionId]?.title || 'New chat'
+          const rows = sessionRows.get()
+          if (rows.some((r) => r.id === stored)) {
+            sessionRows.set(rows.map((r) =>
+              r.id === stored ? { ...r, project_id: pid ?? undefined, cwd } : r,
+            ))
+          } else {
+            upsertOptimisticRow(stored, title, { project_id: pid ?? undefined, cwd })
+          }
+        } else {
+          // An explicit server-side move clears its detach marker. Re-read the
+          // tree on success so the chat is grouped normally right away; a
+          // failed move (offline) must not refresh a stale tree.
+          await rpc('session.workspace.move', { session_key: stored, cwd })
+            .then(() => refreshProjects({ force: true }))
+            .catch(() => {})
+        }
       }
     } catch {
       // If moving the unused draft fails, drop back to a clean provisional chat

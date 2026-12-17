@@ -2,7 +2,6 @@ apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 apply plugin: "com.google.gms.google-services"
-apply plugin: "com.chaquo.python"
 
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
 
@@ -132,8 +131,8 @@ android {
         // See embedded/EXEC-DESIGN.md §1/§4.2. The raise and the loader
         // fix ship together in this versionCode.
         targetSdkVersion 36
-        versionCode 67
-        versionName "1.0.53-beta.12"
+        versionCode 68
+        versionName "1.0.53-beta.13"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
@@ -184,71 +183,65 @@ android {
     }
     androidResources {
         ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+        noCompress 'tgz'
     }
 }
 
-// Embedded Hermes runtime (Chaquopy 17.0).
-//
-// - Python 3.11: matches the hermes-agent runtime (~/.hermes/hermes-agent runs
-//   3.11.16); Chaquopy 17.0's python builds for arm64-v8a.
-// - buildPython must be a real 3.11 interpreter for builds (pip features need
-//   matching major.minor). System python3 here is 3.14, so we pin uv's
-//   cpython 3.11; override with -PchaquopyBuildPython=<path>.
-// - ABIs: no explicit abiFilters here — the RN gradle plugin already sets them
-//   from reactNativeArchitectures (arm64-v8a only) at DSL finalize, and
-//   Chaquopy packages python only for the variant's abiFilters.
-// - Python sources live in app/python-runtime (outside android/, which is
-//   expo-prebuild output and would be regenerated away).
-chaquopy {
-    defaultConfig {
-        version = "3.11"
-        // buildPython: -PchaquopyBuildPython always wins; otherwise the
-        // newest uv-managed cpython 3.11 (~/.local/share/uv/python —
-        // installed by the EAS pre-install hook on build servers), else
-        // python3.11 from PATH (local dev machines).
-        def buildPythonDefault = "python3.11"
-        def uvPythonRoot = new File(System.getProperty("user.home"), ".local/share/uv/python")
-        if (uvPythonRoot.isDirectory()) {
-            def cands = uvPythonRoot.listFiles()?.findAll { it.name.startsWith("cpython-3.11") }?.sort { it.name }
-            if (cands) {
-                def bin31 = new File(cands.last(), "bin/python3.11")
-                if (bin31.exists()) buildPythonDefault = bin31.absolutePath
-            }
+// Build the Rust JNI runtime (libmoch_runtime.so) and package the guest
+// Hermes Python tarball into assets before Gradle packages native libs/assets.
+tasks.register("buildRustRuntime", Exec) {
+    workingDir = file("../../rust-runtime")
+    def cargoBin = new File(System.getProperty("user.home"), ".cargo/bin/cargo")
+    def cargoExe = cargoBin.exists() ? cargoBin.absolutePath : "cargo"
+    commandLine cargoExe, "build", "--release", "--locked", "--target", "aarch64-linux-android"
+    doFirst {
+        def ndkEnv = System.getenv("ANDROID_NDK_HOME") ?: System.getenv("ANDROID_NDK_ROOT")
+        def ndkDir = ndkEnv ? file(ndkEnv) : android.ndkDirectory
+        if (!ndkDir.exists()) {
+            throw new GradleException(
+                "Android NDK not found at ${ndkDir}. Install ndk;${android.ndkVersion} or set ANDROID_NDK_HOME."
+            )
         }
-        buildPython(findProperty("chaquopyBuildPython") ?: buildPythonDefault)
-        pip {
-            // Locally built aarch64-android wheels (pydantic-core, jiter)
-            // plus the Chaquopy-prebuilt psutil land here — see
-            // embedded/build-android-wheels.sh.
-            options("--find-links", "../../wheels-android")
-            // Chaquopy's prebuilt Android wheel repo — required for compiled
-            // deps (aiohttp chain, Pillow) that have no PyPI Android wheels.
-            options("--extra-index-url", "https://chaquo.com/pypi-13.1")
-            // Exact import closure of the vendored hermes runtime (M2);
-            // psutil is the only native build. jiter deferred to M3.
-            install("-r", "../../python-runtime/requirements-embedded.txt")
-            // BUG-132 cold-window closers (Tier A, ~+1.2MB): the on-device
-            // warm-up retried these every boot — edge-tts is pure-python but
-            // its aiohttp dep is compiled and only exists as a Chaquopy
-            // prebuilt, so a runtime PyPI install can NEVER succeed on
-            // Android. Bundling kills the churn and enables TTS + vision
-            // resize. (Pillow 11 = newest prebuilt; the 12.3.0 lazy pin never
-            // fires because the import succeeds.)
-            install("edge-tts==7.2.7")
-            install("aiohttp==3.10.10")
-            install("Pillow==11.0.0")
+        def os = System.getProperty("os.name").toLowerCase(Locale.ROOT)
+        def hostTag = os.contains("mac") ? "darwin-x86_64" : (os.contains("win") ? "windows-x86_64" : "linux-x86_64")
+        def llvmBin = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin")
+        if (!llvmBin.exists() && hostTag == "darwin-x86_64") {
+            def armBin = new File(ndkDir, "toolchains/llvm/prebuilt/darwin-arm64/bin")
+            if (armBin.exists()) llvmBin = armBin
         }
+        def arName = os.contains("win") ? "llvm-ar.exe" : "llvm-ar"
+        def linkerName = os.contains("win") ? "aarch64-linux-android24-clang.cmd" : "aarch64-linux-android24-clang"
+        def arFile = new File(llvmBin, arName)
+        def linkerFile = new File(llvmBin, linkerName)
+        if (!linkerFile.exists()) {
+            throw new GradleException("Android NDK clang linker not found at ${linkerFile}")
+        }
+        environment "CARGO_TARGET_AARCH64_LINUX_ANDROID_AR", arFile.absolutePath
+        environment "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", linkerFile.absolutePath
     }
-    sourceSets {
-        getByName("main") {
-            srcDir("../../python-runtime")
-            // Vendored hermes-agent tree (flat layout, synced by
-            // embedded/vendor-hermes.sh). Own source root so it stays a
-            // pristine, diffable copy of upstream.
-            srcDir("../../hermes-src")
+    doLast {
+        def dstDir = file("src/main/jniLibs/arm64-v8a")
+        dstDir.mkdirs()
+        copy {
+            from file("../../rust-runtime/target/aarch64-linux-android/release/libmoch_runtime.so")
+            into dstDir
         }
     }
 }
+
+tasks.register("packageHermesGuestRuntime", Exec) {
+    workingDir = file("../../..")
+    commandLine "bash", "scripts/package-hermes-runtime.sh"
+}
+
+// Pack the ready-to-run Alpine guest (proot + libs + Alpine 3.22.8 rootfs)
+// into assets — the "alpine" distro bootstraps offline from this bundle.
+tasks.register("packageAlpineGuest", Exec) {
+    workingDir = file("../../..")
+    commandLine "bash", "scripts/package-alpine-guest.sh"
+}
+
+preBuild.dependsOn("buildRustRuntime", "packageHermesGuestRuntime", "packageAlpineGuest")
 
 // Apply static values from `gradle.properties` to the `android.packagingOptions`
 // Accepts values in comma delimited lists, example:

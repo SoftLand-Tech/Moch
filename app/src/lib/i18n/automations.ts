@@ -1,7 +1,7 @@
 import type { Catalog } from './types'
 
 /**
- * Catalog domain: automations (mockup screen 9).
+ * Catalog domain: automations (showcase #automations/list).
  *
  * Scheduled cron jobs on the gateway. Job names, schedules, prompts, job ids
  * and server status tokens are data and stay untranslated; this catalog owns
@@ -12,7 +12,11 @@ import type { Catalog } from './types'
 export const automations: Catalog = {
   en: {
     'automations.title': 'Automations',
+    'automations.section.jobs': 'Jobs',
+    'automations.new.cta': 'New',
     'automations.intro': 'Jobs run on gateway · Persistent across restarts',
+    'automations.oc.badSchedule': 'Use a cron expression, "every 30m", or a time like 09:00',
+    'automations.oc.editUnsupported': 'OpenCode automations cannot be edited — delete and create a new one',
     'automations.newA11y': 'New automation',
 
     'automations.error.load': 'Could not load automations',
@@ -42,6 +46,8 @@ export const automations: Catalog = {
     'automations.detail.repeat': 'Repeat',
     'automations.detail.pausedBecause': 'Paused because',
     'automations.detail.lastError': 'Last error',
+    'automations.detail.deliver': 'Deliver',
+    'automations.detail.id': 'ID',
 
     'automations.action.run': 'Run now',
     'automations.action.pause': 'Pause',
@@ -82,7 +88,11 @@ export const automations: Catalog = {
   },
   ar: {
     'automations.title': 'الأتمتة',
+    'automations.section.jobs': 'المهام',
+    'automations.new.cta': 'جديد',
     'automations.intro': 'تُشغَّل المهام على البوابة · وتبقى بعد إعادة التشغيل',
+    'automations.oc.badSchedule': 'استخدم تعبير cron أو "every 30m" أو وقت مثل 09:00',
+    'automations.oc.editUnsupported': 'لا يمكن تعديل أتمتات OpenCode — احذفها وأنشئ واحدة جديدة',
     'automations.newA11y': 'أتمتة جديدة',
 
     'automations.error.load': 'تعذّر تحميل الأتمتات',
@@ -112,6 +122,8 @@ export const automations: Catalog = {
     'automations.detail.repeat': 'التكرار',
     'automations.detail.pausedBecause': 'أُوقف لأن',
     'automations.detail.lastError': 'آخر خطأ',
+    'automations.detail.deliver': 'التسليم',
+    'automations.detail.id': 'المعرّف',
 
     'automations.action.run': 'شغّل الآن',
     'automations.action.pause': 'إيقاف مؤقت',
@@ -152,7 +164,11 @@ export const automations: Catalog = {
   },
   zh: {
     'automations.title': '自动化',
+    'automations.section.jobs': '任务',
+    'automations.new.cta': '新建',
     'automations.intro': '任务在网关上运行 · 重启后依然保留',
+    'automations.oc.badSchedule': '请使用 cron 表达式、"every 30m" 或 09:00 这样的时间',
+    'automations.oc.editUnsupported': 'OpenCode 自动化不可编辑 — 请删除后重新创建',
     'automations.newA11y': '新建自动化',
 
     'automations.error.load': '无法加载自动化',
@@ -182,6 +198,8 @@ export const automations: Catalog = {
     'automations.detail.repeat': '重复',
     'automations.detail.pausedBecause': '暂停原因',
     'automations.detail.lastError': '上次错误',
+    'automations.detail.deliver': '投递',
+    'automations.detail.id': 'ID',
 
     'automations.action.run': '立即运行',
     'automations.action.pause': '暂停',
@@ -221,7 +239,11 @@ export const automations: Catalog = {
   },
   fr: {
     'automations.title': 'Automatisations',
+    'automations.section.jobs': 'Tâches',
+    'automations.new.cta': 'Nouvelle',
     'automations.intro': "Les tâches s'exécutent sur la passerelle · Persistantes après redémarrage",
+    'automations.oc.badSchedule': 'Utilisez une expression cron, « every 30m » ou une heure comme 09:00',
+    'automations.oc.editUnsupported': "Les automatisations OpenCode ne sont pas modifiables — supprimez et recréez",
     'automations.newA11y': 'Nouvelle automatisation',
 
     'automations.error.load': 'Impossible de charger les automatisations',
@@ -252,6 +274,8 @@ export const automations: Catalog = {
     'automations.detail.repeat': 'Répétition',
     'automations.detail.pausedBecause': 'Mise en pause car',
     'automations.detail.lastError': 'Dernière erreur',
+    'automations.detail.deliver': 'Livraison',
+    'automations.detail.id': 'ID',
 
     'automations.action.run': 'Exécuter',
     'automations.action.pause': 'Pause',

@@ -18,8 +18,8 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useStore } from '@nanostores/react'
 import { Icon } from '../../src/components/Icon'
-import { Dot, GhostBtn, HeaderButton, Pill, PrimaryBtn, SheetBackdrop, SheetCard, SheetGrabber, Spinner, Txt } from '../../src/components/ui'
-import { MochiMark } from '../../src/components/MochiMark'
+import { Dot, GhostBtn, HeaderButton, Hero, ModelChip, Pill, PrimaryBtn, Row, SheetBackdrop, SheetCard, SheetGrabber, Spinner, Txt } from '../../src/components/ui'
+import type { BrandId } from '../../src/components/BrandLogo'
 import * as Haptics from 'expo-haptics'
 import * as ImagePicker from 'expo-image-picker'
 import * as DocumentPicker from 'expo-document-picker'
@@ -36,7 +36,6 @@ import {
   pendingRequest,
   todos,
   outbox,
-  activeTitle,
   activeStoredId,
   activeSession,
   sessionLoadings,
@@ -82,9 +81,9 @@ import { BotAvatar } from '../../src/components/BotAvatar'
 import { shareInInbox, ackShareIn, applySharedToDraft, type SharedFile } from '../../src/lib/shareIn'
 import { isConnected as isConnectedAtom, everConnected, connectionState, gatewayError, retryNow } from '../../src/lib/gateway'
 import { completeSlash, loadCatalog, runCommand, parseSlashCommand, canonicalName, interactiveTarget, describeCommand, subsFor, argumentModeFor, slashLabel, localCompleteSync, resolveSlashRoute, type CompletionItem, type SlashOutcome } from '../../src/lib/slash'
-import { liveModel, liveReasoning, liveReasoningDisplay, fetchReasoningDisplay } from '../../src/lib/modelState'
-import { thinkerAtom, ocOneShotAtom } from '../../src/lib/thinker'
-import { ocOneShotModelFor, readOcDefaultPick, rememberOcPick } from '../../src/lib/opencodeChat'
+import { liveModel, liveProvider, liveReasoning, liveReasoningDisplay, fetchReasoningDisplay } from '../../src/lib/modelState'
+import { thinkerAtom } from '../../src/lib/thinker'
+import { readOcDefaultPick, rememberOcPick } from '../../src/lib/opencodeChat'
 import { ocDefaultModel, ocEnsureServer } from '../../src/lib/opencodeClient'
 import { ModelPickerSheet } from '../../src/components/ModelPickerSheet'
 import { CommandOptionsSheet } from '../../src/components/CommandOptionsSheet'
@@ -92,11 +91,11 @@ import { CommandCatalogSheet } from '../../src/components/CommandCatalogSheet'
 import { MessageBubble, ToolRow } from '../../src/components/Chat'
 import { Mascot } from '../../src/components/Mascot'
 import { useMochiState } from '../../src/components/mochi/useMochiState'
-import { ScreenShell } from '../../src/components/ScreenShell'
+import { ScreenShell, useScreenShell } from '../../src/components/ScreenShell'
 import { showAlert } from '../../src/components/AlertDialog'
 import { localeAtom, useDir, useT } from '../../src/lib/strings'
 import { countUnanswered } from '../../src/lib/clarifyGate'
-import { C, useStyles } from '../../src/lib/theme'
+import { C, S, useStyles } from '../../src/lib/theme'
 
 /** Empty-state prompts — the mockup's four starter rows (label from the chat
  *  catalog; `slash` focuses the composer so the palette opens, BUG-043). */
@@ -109,11 +108,56 @@ const STARTERS = [
 
 const MAX_SLASH_ITEMS = 120
 
+/** Provider slug → the committed maker logo used by `ModelChip`. */
+const PROVIDER_BRANDS: Record<string, BrandId> = {
+  anthropic: 'anthropic',
+  openai: 'openai',
+  google: 'googlegemini',
+  gemini: 'googlegemini',
+  googlegemini: 'googlegemini',
+  deepseek: 'deepseek',
+  mistral: 'mistralai',
+  mistralai: 'mistralai',
+  meta: 'meta',
+  llama: 'meta',
+  qwen: 'qwen',
+  alibaba: 'qwen',
+  dashscope: 'qwen',
+  kimi: 'kimi',
+  moonshot: 'kimi',
+  zai: 'glm',
+  zhipu: 'glm',
+  glm: 'glm',
+  ollama: 'ollama',
+  openrouter: 'openrouter',
+  opencode: 'opencode',
+  nvidia: 'nvidia',
+  context7: 'context7',
+  local: 'ollama',
+}
+
+/** Best-effort maker mark for a live provider slug. */
+function brandForProvider(provider: string): BrandId {
+  const key = provider.trim().toLowerCase()
+  const direct = PROVIDER_BRANDS[key]
+  if (direct) return direct
+  if (key.includes('anthropic') || key.includes('claude')) return 'anthropic'
+  if (key.includes('gemini') || key.includes('google')) return 'googlegemini'
+  if (key.includes('deepseek')) return 'deepseek'
+  if (key.includes('mistral')) return 'mistralai'
+  if (key.includes('qwen')) return 'qwen'
+  if (key.includes('kimi') || key.includes('moonshot')) return 'kimi'
+  if (key.includes('glm') || key.includes('zai') || key.includes('zhipu')) return 'glm'
+  if (key.includes('openai')) return 'openai'
+  return 'openrouter'
+}
+
 // Module scope so the hook keeps one recorder across renders — and so the
 // VoiceRecStrip waveform gets live dB levels (voice.ts records .m4a).
 const REC_OPTIONS: RecordingOptions = { ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true }
 
 export default function Chat() {
+  const shell = useScreenShell()
   const s = useStyles(makeS)
   const t = useT()
   const dir = useDir()
@@ -142,7 +186,6 @@ export default function Chat() {
   const req = useStore(pendingRequest)
   const td = useStore(todos)
   const qb = useStore(outbox)
-  const title = useStore(activeTitle)
   const storedId = useStore(activeStoredId)
   const loadings = useStore(sessionLoadings)
   // This chat's content is still on its way (optimistic placeholder waiting
@@ -151,6 +194,13 @@ export default function Chat() {
   const banner = useStore(chatBanner)
   const online = useStore(isConnectedAtom)
   const sharedIn = useStore(shareInInbox)
+  // ── OpenCode mode (OPENCODE-MODE contract) ── same transcript atoms, a
+  // different wire. Everything hermes-specific on this screen (model chip,
+  // bot chip, steer chip, gateway question cards) is gated off; the OpenCode
+  // thinker chip, its model sheet and the OC permission card take their
+  // places.
+  const thinker = useStore(thinkerAtom)
+  const ocMode = thinker === 'opencode'
   // A short drop (background socket death + ~2s rebuild) must not flash the
   // offline banner — the chat renders fine from cache meanwhile. The banner
   // only appears when the outage outlasts this grace window.
@@ -173,22 +223,13 @@ export default function Chat() {
   // there is continuous feedback through the whole outage instead of the
   // old inverted attempt-gate that hid the banner exactly when the outage
   // was real.
-  const showOfflineBanner = !online && !offlineGrace
+  const showOfflineBanner = !ocMode && !online && !offlineGrace
   const conn = useStore(connectionState)
   const gerr = useStore(gatewayError)
   const curModel = useStore(liveModel)
+  const curProvider = useStore(liveProvider)
   const curEffort = useStore(liveReasoning)
   const showThinking = useStore(liveReasoningDisplay) !== 'hide'
-  // ── OpenCode mode (OPENCODE-MODE contract) ── same transcript atoms, a
-  // different wire. Everything hermes-specific on this screen (model chip,
-  // bot chip, steer chip, gateway question cards) is gated off; the OpenCode
-  // thinker chip, its model sheet and the OC permission card take their
-  // places.
-  const thinker = useStore(thinkerAtom)
-  const ocMode = thinker === 'opencode'
-  // One-shot mode (no server): chip says so, the sheet lists CLI models and
-  // picks are passed per turn (see rememberOcPick).
-  const ocOneShot = useStore(ocOneShotAtom)
   // The OpenCode permission ask blocking the ACTIVE chat (reactive mirror in
   // chat.ts; the sync accessor is ocActivePermission).
   const ocPerm = useStore(ocPermissionLive)
@@ -226,22 +267,11 @@ export default function Chat() {
   const [ocModel, setOcModel] = useState('')
   // Session-scoped picks: the chip must keep showing what THIS chat picked —
   // the server default would clobber it right after the sheet closes.
-  // In one-shot mode there IS no server default: hydrate from the persisted
-  // pick store so the chip survives restarts.
   const [ocPicks, setOcPicks] = useState<Record<string, string>>({})
   const ocModelForChip = (storedId && ocPicks[storedId]) || ocModel
   useEffect(() => {
     if (!ocMode) return
     let alive = true
-    if (ocOneShot) {
-      setOcModel('')
-      if (storedId) {
-        ocOneShotModelFor(storedId)
-          .then((m) => { if (alive && m) setOcPicks((p) => ({ ...p, [storedId]: m })) })
-          .catch(() => {})
-      }
-      return () => { alive = false }
-    }
     ocEnsureServer()
       .catch(() => {})
       .then(() => Promise.all([ocDefaultModel(), readOcDefaultPick()]))
@@ -253,7 +283,7 @@ export default function Chat() {
       })
       .catch(() => {})
     return () => { alive = false }
-  }, [ocMode, ocOneShot, modelPickerOpen, storedId, online])
+  }, [ocMode, modelPickerOpen, storedId])
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [optionSheet, setOptionSheet] = useState<{ command: string; allowText: boolean } | null>(null)
   const listRef = useRef<FlatList>(null)
@@ -311,6 +341,9 @@ export default function Chat() {
   const lastChatsRef = useRef(storedId)
   // The ChatGPT-style attach action sheet (library / camera / file).
   const [attachOpen, setAttachOpen] = useState(false)
+  // The add button's menu: attach sources and the microphone, so the composer
+  // row can be the showcase's single add/model/send line (SPEC-NEXT §5).
+  const [addMenuOpen, setAddMenuOpen] = useState(false)
 
   useFocusEffect(
     useCallback(() => {
@@ -437,25 +470,27 @@ export default function Chat() {
   )
 
   useEffect(() => {
-    if (!online) return
+    if (!online && !ocMode) return
     void (async () => {
       try {
-        await loadCatalog()
+        // OpenCode mode has its own command registry over direct HTTP; never
+        // call the Hermes commands.catalog RPC while OC is the thinker.
+        if (!ocMode) await loadCatalog()
         await flushOutbox().catch(() => {})
       } catch {
         /* the offline banner already explains it */
       }
     })()
-  }, [online])
+  }, [online, ocMode])
 
   // Mirror the gateway's reasoning-display config so the chat renderer honors
   // the "Show thinking in the chat" toggle (Agent tab) even when the user
   // never visits that tab this run. Re-reads on session switch — the config
   // is session-scoped, and a different chat may hide thinking.
   useEffect(() => {
-    if (!online || !sid) return
+    if (ocMode || !online || !sid) return
     void fetchReasoningDisplay(sid)
-  }, [online, sid])
+  }, [online, ocMode, sid])
 
   // ── Bottom-of-list tracking (inverted coordinates) ─────────────────────
   // The FlatList is inverted (`data={reversedMsgs}`): offset 0 is the visual
@@ -524,7 +559,9 @@ export default function Chat() {
       try {
         // Resolve the optimistic switch/create windows to a real live id so
         // the completion RPC never sees a `pending:` placeholder key.
-        const live = await activeLiveId().catch(() => null)
+        // OpenCode completion comes from the OC command registry over HTTP;
+        // it must not touch the Hermes session-resume path.
+        const live = ocMode ? null : await activeLiveId().catch(() => null)
         const items = await completeSlash(slashQuery, live ?? undefined)
         if (seq === slashSeq.current) setSlashItems(items.slice(0, MAX_SLASH_ITEMS))
       } catch {
@@ -532,7 +569,7 @@ export default function Chat() {
       }
     }, 120)
     return () => clearTimeout(t)
-  }, [slashQuery, storedId])
+  }, [slashQuery, storedId, ocMode])
 
   const runSlash = async (text: string) => {
     const trimmed = text.trim()
@@ -976,63 +1013,82 @@ export default function Chat() {
     return (
     <>
       {r.method === 'approval' ? (
-        <View style={s.sheet}>
-          <View style={[s.sheetHead, { flexDirection: dir.row }]}>
-            <Icon name="shield-checkmark-outline" size={15} color={C.amber} />
-            <Txt size={13} weight="800" style={s.sheetTitle}>
-              {r.replayed ? t('chat.approval.restored') : t('chat.approval.title')}
-            </Txt>
-          </View>
+        <View style={s.askCard}>
+          <Txt size={14} weight="600" color={C.text} numberOfLines={1}>
+            {r.replayed ? t('chat.approval.restored') : t('chat.approval.title')}
+          </Txt>
+          <Txt size={11.5} color={C.textFaint} numberOfLines={1} style={s.askSub}>
+            {r.description && r.description !== r.command ? r.description : t('chat.approval.defaultCommand')}
+          </Txt>
           {/* BUG-082: the body scrolls inside a height-capped card; the
               choices row below stays pinned and always reachable, no
               matter how long the command/description is. */}
           <ScrollView style={s.sheetScroll} nestedScrollEnabled>
+            <View style={s.codeBlock}>
+              <Txt size={11} mono ltr selectable>
+                {r.command ?? r.description ?? t('chat.approval.defaultCommand')}
+              </Txt>
+            </View>
             {r.toolName ? (
               <Txt size={10.5} weight="700" color={C.textFaint} mono ltr style={s.sheetKicker}>{r.toolName}</Txt>
             ) : null}
-            <Text style={[s.sheetBody, rtlText]} selectable>
-              {r.command ?? r.description ?? t('chat.approval.defaultCommand')}
-            </Text>
-            {r.description && r.description !== r.command ? (
-              <Text style={[s.sheetDesc, rtlText]}>{r.description}</Text>
-            ) : null}
           </ScrollView>
-          <View style={[s.sheetRow, { flexDirection: dir.row }]}>
-            {approvalChoicesFor(r).map((c) => {
+          {/* Showcase `#chat/approve`: Deny then Allow in the row; the session
+              / always grants read as quiet text beneath. Which choices exist is
+              still the gateway's (`approvalChoicesFor`). */}
+          {(() => {
+            const choices = approvalChoicesFor(r)
+            const rowChoices = choices.filter((c) => c === 'deny' || c === 'once')
+            const quietChoices = choices.filter((c) => c === 'session' || c === 'always')
+            const fire = (c: string) => {
+              // BUG-050: refusing the agent is a warning, not a success — the
+              // haptic language must match the red Deny styling.
               const deny = c === 'deny'
-              const onPress = () => {
-                // BUG-050: refusing the agent is a warning, not a
-                // success — the haptic language must match the red
-                // Deny styling (AlertDialog uses Warning for
-                // destructive choices too).
-                void Haptics.notificationAsync(
-                  deny ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success,
-                )
-                void respondApproval(c as 'once' | 'session' | 'always' | 'deny', false, r)
-              }
-              if (deny) {
-                return (
-                  <GhostBtn
-                    key={c}
-                    onPress={onPress}
-                    accessibilityLabel={approvalLabel(c)}
-                    label={approvalLabel(c)}
-                    style={[s.sheetBtn, s.denyBtn]}
-                    textStyle={s.denyText}
-                  />
-                )
-              }
-              return (
-                <PrimaryBtn
-                  key={c}
-                  onPress={onPress}
-                  accessibilityLabel={approvalLabel(c)}
-                  label={approvalLabel(c)}
-                  style={[s.sheetBtn, c === 'always' && { backgroundColor: C.accentDark }]}
-                />
+              void Haptics.notificationAsync(
+                deny ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success,
               )
-            })}
-          </View>
+              void respondApproval(c as 'once' | 'session' | 'always' | 'deny', false, r)
+            }
+            return (
+              <>
+                {rowChoices.length ? (
+                  <View style={[s.askRow, { flexDirection: dir.row }]}>
+                    {rowChoices.map((c) =>
+                      c === 'deny' ? (
+                        <GhostBtn
+                          key={c}
+                          onPress={() => fire(c)}
+                          accessibilityLabel={approvalLabel(c)}
+                          label={approvalLabel(c)}
+                          style={[s.sheetBtn, s.denyBtn]}
+                          textStyle={s.denyText}
+                        />
+                      ) : (
+                        <PrimaryBtn
+                          key={c}
+                          onPress={() => fire(c)}
+                          accessibilityLabel={approvalLabel(c)}
+                          label={approvalLabel(c)}
+                          style={s.sheetBtn}
+                        />
+                      ),
+                    )}
+                  </View>
+                ) : null}
+                {quietChoices.map((c) => (
+                  <Pressable
+                    key={c}
+                    onPress={() => fire(c)}
+                    accessibilityRole="button"
+                    accessibilityLabel={approvalLabel(c)}
+                    style={({ pressed }) => [s.askQuiet, pressed && s.btnPressed]}
+                  >
+                    <Txt size={12} color={C.textDim} center>{approvalLabel(c)}</Txt>
+                  </Pressable>
+                ))}
+              </>
+            )
+          })()}
         </View>
       ) : null}
 
@@ -1248,68 +1304,56 @@ export default function Chat() {
     // inset above the keys) and doubled the resting gap. ScreenShell already
     // pads the top; composerPad above owns the bottom inset exclusively.
     <SafeAreaView style={s.safe} edges={[]}>
-      <ScreenShell
-        // Mockup: a brand-new chat is titled "New chat"; real sessions keep
-        // their title or fall back to the app name.
-        title={title || (msgs.length === 0 && !booting ? t('chat.newChat') : 'Moch')}
-        onSearch={ocMode ? undefined : () => router.navigate('/(tabs)/sessions')}
-        right={
-          <>
-            {/* New chat — the header's "+" (same flow as the drawer's startNew
-                → newChat). Always available, even when the model chip is
-                hidden (tray header / no model yet). */}
-            <HeaderButton
-              onPress={() => {
-                router.navigate('/(tabs)/chat')
-                void newChat().catch((e) => alertOk(t('chat.newChatFailed'), e instanceof Error ? e.message : String(e)))
-              }}
-              accessibilityLabel={t('chat.newChat')}
-            >
-              <Icon name="add" size={18} color={C.text} />
-            </HeaderButton>
-            {/* OpenCode thinker chip — replaces the hermes model chip in
-                OpenCode mode (never hermes provider state on an OC chat).
-                Tapping opens the model sheet, which talks to the OC server. */}
-            {ocMode ? (
-              <Pressable
-                style={({ pressed }) => [s.modelChip, pressed && s.btnPressed]}
-                onPress={() => setModelPickerOpen(true)}
-                hitSlop={6}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  ocModelForChip
-                    ? (ocOneShot
-                        ? t('chat.oc.a11yOneShot', { model: ocModelForChip })
-                        : t('chat.oc.a11yThinker', { model: ocModelForChip }))
-                    : (ocOneShot ? t('chat.oc.a11yOneShotDefault') : t('chat.oc.a11yThinkerDefault'))
-                }
-              >
-                <Text style={s.modelChipText} numberOfLines={1}>
-                  {ocOneShot
-                    ? (ocModelForChip ? t('chat.oc.oneShotModel', { model: ocModelForChip }) : t('chat.oc.oneShot'))
-                    : (ocModelForChip ? t('chat.oc.thinkerModel', { model: ocModelForChip }) : t('chat.oc.thinker'))}
-                </Text>
-              </Pressable>
-            ) : null}
-            {!ocMode ? (
-              <Pressable
-                style={({ pressed }) => [s.modelChip, !curModel && s.modelChipEmpty, pressed && s.btnPressed]}
-                onPress={() => setModelPickerOpen(true)}
-                hitSlop={6}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  curModel ? t('chat.model.a11y', { model: curModel }) : t('chat.model.connectA11y')
-                }
-              >
-                <Text style={s.modelChipText} numberOfLines={1}>
-                  {curModel || t('chat.model.connect')}
-                </Text>
-              </Pressable>
-            ) : null}
-          </>
-        }
-      >
+      {/* BUG-133: flat chrome — the shell draws no bar here, so the whole top
+          stays free for the floating controls below. It still owns the drawer,
+          its edge swipe and every drawer action; the composer's composerPad
+          below remains the SINGLE bottom-inset owner. */}
+      <ScreenShell mode="flat">
         <Animated.View style={[s.root, kbPad]}>
+          {/* Floating controls (SPEC-NEXT §5): a sidebar pill on the start side
+              and a Browser + Terminal pill group on the end side. Two floating
+              groups, not a bar — the highlighted icon is the state. */}
+          <View
+            style={[s.floats, { top: insets.top + 6, flexDirection: dir.row }]}
+            pointerEvents="box-none"
+          >
+            <View style={[s.pgroup, { flexDirection: dir.row }]}>
+              {/* SPEC-NEXT §5: this pill opens the workspace sidebar. The opener
+                  comes from the shell's context; the edge swipe still works. */}
+              <Pressable
+                onPress={() => shell?.openDrawer()}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel={t('chat.float.sidebar')}
+                style={({ pressed }) => [s.pbtn, pressed && s.btnPressed]}
+              >
+                <Icon name="panel-left" size={19} color={C.text} />
+              </Pressable>
+            </View>
+            <View style={[s.pgroup, { flexDirection: dir.row }]}>
+              <Pressable
+                onPress={() => router.navigate('/(tabs)/browser')}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel={t('chat.float.browser')}
+                style={({ pressed }) => [s.pbtn, pressed && s.btnPressed]}
+              >
+                <Icon name="globe" size={19} color={C.textDim} />
+              </Pressable>
+              <Pressable
+                onPress={() => router.navigate('/(tabs)/terminal')}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel={t('chat.float.terminal')}
+                style={({ pressed }) => [s.pbtn, s.pbtnOn, pressed && s.btnPressed]}
+              >
+                <Icon name="square-terminal" size={19} color={C.text} />
+              </Pressable>
+            </View>
+          </View>
+          {/* Flat mode removed the bar's top inset; reserve the floats' height so
+              the bot row, banners and transcript never sit underneath them. */}
+          <View style={{ height: insets.top + 44 }} pointerEvents="none" />
           {/* Active-bot profile chip (BUG-111 → round-2 feedback): the pill
               IS the bot switcher — tapping it opens the Bot Switcher sheet
               (the old "Switch back" link is gone; switching is direct).
@@ -1336,16 +1380,19 @@ export default function Chat() {
             <Pressable
               style={({ pressed }) => [s.banner, { flexDirection: dir.row }, pressed && s.btnPressed]}
               onPress={() => { void retryNow().catch(() => {}) }}
+              // A failed start names its cause here: the strip has room for one
+              // line, the dialog has room for the whole message.
+              onLongPress={gerr ? () => showAlert(t('chat.offline.plain'), gerr) : undefined}
               accessibilityRole="button"
               accessibilityLabel={t('chat.offline.reconnectA11y')}
             >
               <Text style={[s.bannerText, rtlText]} numberOfLines={2}>
                 {conn === 'connecting'
                   ? t('chat.offline.connecting')
-                  : !everOpen
-                    ? t('chat.offline.starting')
-                    : gerr
-                      ? t('chat.offline.retry')
+                  : gerr
+                    ? t('chat.offline.retry')
+                    : !everOpen
+                      ? t('chat.offline.starting')
                       : t('chat.offline.plain')}
                 {qb.length ? ` · ${t('chat.offline.queued', { n: qb.length })}` : ''}
               </Text>
@@ -1437,13 +1484,11 @@ export default function Chat() {
                   <Txt size={12} color={C.textFaint}>{t('chat.loading')}</Txt>
                 </View>
               ) : (
-                // Empty state (mockup case 1): centered MochiMark 68, title,
-                // subtitle, then the four starter cards. The data/logic is the
-                // original STARTERS array — only the visual language changed.
+                // Empty state (showcase `#chat/empty`): the kit Hero — rings,
+                // bare Moch logo, title, dotted subline — then the four starter
+                // cards. The data/logic is the original STARTERS array.
                 <View style={s.empty}>
-                  <MochiMark size={68} />
-                  <Txt size={16} weight="800" center style={s.emptyTitle}>{t('chat.empty.title')}</Txt>
-                  <Txt size={12} color={C.textDim} center style={s.emptySubtitle}>{t('chat.empty.subtitle')}</Txt>
+                  <Hero title={t('chat.empty.title')} sub={[t('chat.empty.subtitle')]} />
                   {!ocMode && !curModel && online ? (
                     <Pressable
                       style={({ pressed }) => [s.connectNudge, { flexDirection: dir.row }, pressed && s.starterPressed]}
@@ -1486,10 +1531,10 @@ export default function Chat() {
           />
 
           {/* Tool log + todos — quiet, above the composer. Reasoning lives on
-              the message itself (dashed thinking pill), not here. While the
-              turn runs the tool rows show live; once it ends the log collapses
-              to one tappable line so a finished turn stops eating screen
-              space. */}
+              the message itself (the quiet inline thinking row), not here. While
+              the turn runs the tool rows show live; once it ends the log
+              collapses to one tappable line so a finished turn stops eating
+              screen space. */}
           {(tls.length > 0 || td.length > 0) ? (
             <View style={s.runFooter}>
               {busy ? (
@@ -1828,7 +1873,7 @@ export default function Chat() {
                     {t('chat.queue.kicker', { n: queued.length })}
                   </Txt>
                   <Text style={[s.queueStatus, rtlText]} numberOfLines={1}>
-                    {busy ? t('chat.queue.whenBusy') : online ? t('chat.queue.sending') : t('chat.queue.waiting')}
+                    {busy ? t('chat.queue.whenBusy') : (online || ocMode) ? t('chat.queue.sending') : t('chat.queue.waiting')}
                   </Text>
                 </View>
                 {queued.slice(0, 3).map((q) => {
@@ -1973,25 +2018,11 @@ export default function Chat() {
                 onCancel={() => { void cancelRecording() }}
               />
             ) : (
-              <View style={[s.composer, { flexDirection: dir.row }]}>
-                {/* + attach — a 32px btnTint circle, dimmed while busy/offline. */}
-                <Pressable
-                  style={({ pressed }) => [s.attach, !canAttach && s.attachOff, pressed && s.btnPressed]}
-                  onPress={openAttachSheet}
-                  disabled={!canAttach}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    canAttach
-                      ? t('chat.composer.attachA11y')
-                      : steerMode && busy
-                        ? t('chat.composer.attachSteerLocked')
-                        : t('chat.composer.attachOffline')
-                  }
-                >
-                  <Icon name="add" size={20} color={canAttach ? C.text : C.textFaint} />
-                </Pressable>
-
+              // Showcase composer: the placeholder line on top, then one row —
+              // add, the model chip, send (stop while a turn runs). Attach and
+              // the microphone live in the add menu; the input stays the same
+              // TextInput, so the "/" palette trigger is untouched.
+              <View style={s.composer}>
                 <TextInput
                   ref={inputRef}
                   style={[s.input, { textAlign: dir.textAlign, writingDirection: dir.writingDirection }]}
@@ -2016,35 +2047,68 @@ export default function Chat() {
                   onBlur={() => setComposerFocused(false)}
                   accessibilityLabel={t('chat.composer.a11y')}
                 />
-
-                {busy ? (
+                <View style={[s.composerRow, { flexDirection: dir.row }]}>
+                  {/* Add — the menu holds the attach sources and the mic, so
+                      both stay one tap from the showcase's single row. */}
                   <Pressable
-                    style={({ pressed }) => [s.sendBtn, s.stopBtn, pressed && s.btnPressed]}
-                    onPress={() => { void stopRun() }}
-                    hitSlop={8}
+                    onPress={() => setAddMenuOpen(true)}
+                    hitSlop={6}
                     accessibilityRole="button"
-                    accessibilityLabel={t('chat.composer.stopA11y')}
+                    accessibilityLabel={t('chat.composer.addA11y')}
+                    style={({ pressed }) => [s.rbtn, pressed && s.btnPressed]}
                   >
-                    <Icon name="stop" size={15} color="#FFFFFF" />
+                    {voiceState === 'transcribing' ? (
+                      <ActivityIndicator color={C.textDim} size="small" />
+                    ) : (
+                      <Icon name="plus" size={18} color={C.text} />
+                    )}
                   </Pressable>
-                ) : (
-                  <>
+                  {/* Model chip — the live model and its maker's logo; opens
+                      the same picker the header chip used to. */}
+                  {ocMode ? (
                     <Pressable
-                      style={({ pressed }) => [s.micBtn, pressed && s.btnPressed]}
-                      onPress={toggleRecord}
-                      disabled={!!voiceState}
+                      style={s.composerChip}
+                      onPress={() => setModelPickerOpen(true)}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        ocModelForChip
+                          ? t('chat.oc.a11yThinker', { model: ocModelForChip })
+                          : t('chat.oc.a11yThinkerDefault')
+                      }
+                    >
+                      <ModelChip maker="opencode">
+                        {ocModelForChip ? t('chat.oc.thinkerModel', { model: ocModelForChip }) : t('chat.oc.thinker')}
+                      </ModelChip>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      style={s.composerChip}
+                      onPress={() => setModelPickerOpen(true)}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        curModel ? t('chat.model.a11y', { model: curModel }) : t('chat.model.connectA11y')
+                      }
+                    >
+                      <ModelChip maker={brandForProvider(curProvider)}>
+                        {curModel || t('chat.model.connect')}
+                      </ModelChip>
+                    </Pressable>
+                  )}
+                  {busy ? (
+                    <Pressable
+                      style={({ pressed }) => [s.rbtn, s.rbtnStop, pressed && s.btnPressed]}
+                      onPress={() => { void stopRun() }}
                       hitSlop={8}
                       accessibilityRole="button"
-                      accessibilityLabel={t('chat.composer.recordA11y')}
+                      accessibilityLabel={t('chat.composer.stopA11y')}
                     >
-                      {voiceState === 'transcribing' ? (
-                        <ActivityIndicator color={C.textDim} size="small" />
-                      ) : (
-                        <Icon name="mic-outline" size={17} color={C.textDim} />
-                      )}
+                      <Icon name="square" size={16} color={C.text} />
                     </Pressable>
+                  ) : (
                     <Pressable
-                      style={({ pressed }) => [s.sendBtn, !canSend && s.sendOff, pressed && s.btnPressed]}
+                      style={({ pressed }) => [s.rbtnSend, pressed && s.btnPressed]}
                       onPress={() => { void send() }}
                       disabled={!canSend}
                       hitSlop={8}
@@ -2053,12 +2117,12 @@ export default function Chat() {
                     >
                       <Icon
                         name={isSlashMode ? 'return-down-back' : steerMode && busy ? 'bulb' : 'arrow-up'}
-                        size={17}
-                        color={canSend ? C.onAccent : C.textFaint}
+                        size={20}
+                        color={canSend ? C.textDim : C.textFaint}
                       />
                     </Pressable>
-                  </>
-                )}
+                  )}
+                </View>
               </View>
             )}
           </Animated.View>
@@ -2071,11 +2135,51 @@ export default function Chat() {
             onCamera={() => void takePhoto()}
             onFile={() => void pickFile()}
           />
+          {/* The add button's menu: attach sources and the microphone, so the
+              showcase's single composer row still reaches both. Plain Modal —
+              no TextInput inside, so no keyboard can rise. */}
+          <Modal
+            visible={addMenuOpen}
+            transparent
+            animationType="slide"
+            onRequestClose={() => setAddMenuOpen(false)}
+          >
+            <View style={s.botSheetRoot}>
+              <SheetBackdrop onPress={() => setAddMenuOpen(false)} />
+              <SheetCard style={s.botSheetCard}>
+                <SheetGrabber />
+                <Txt size={15} weight="700" style={s.addMenuTitle}>{t('chat.composer.menuTitle')}</Txt>
+                <Row
+                  lead={<Icon name="paperclip" size={18} color={canAttach ? C.accent : C.textFaint} />}
+                  title={t('chat.composer.attachA11y')}
+                  onPress={() => {
+                    setAddMenuOpen(false)
+                    if (!canAttach) {
+                      alertOk(
+                        steerMode && busy
+                          ? t('chat.composer.attachSteerLocked')
+                          : t('chat.composer.attachOffline'),
+                      )
+                      return
+                    }
+                    openAttachSheet()
+                  }}
+                />
+                {/* The microphone was hidden while a turn runs; keep that gate. */}
+                {!busy ? (
+                  <Row
+                    lead={<Icon name="mic" size={18} color={C.accent} />}
+                    title={t('chat.composer.recordA11y')}
+                    onPress={() => { setAddMenuOpen(false); void toggleRecord() }}
+                  />
+                ) : null}
+              </SheetCard>
+            </View>
+          </Modal>
           <ModelPickerSheet
             open={modelPickerOpen}
             onClose={() => setModelPickerOpen(false)}
             ocMode={ocMode}
-            ocOneShot={ocOneShot}
             ocSessionId={storedId || null}
             // The chip's label is the sheet's checked row — per-session picks
             // never reach /api/model/default, so the sheet must be told.
@@ -2105,8 +2209,9 @@ export default function Chat() {
                 // Dynamic options (personalities, skins, handoff targets…)
                 // come from the gateway's own completion scorer.
                 // activeLiveId resolves the optimistic switch/create windows
-                // so the RPC never sees a placeholder id.
-                const live = await activeLiveId().catch(() => null)
+                // so the RPC never sees a placeholder id. OpenCode uses its
+                // own command registry (no Hermes session id needed).
+                const live = ocMode ? null : await activeLiveId().catch(() => null)
                 const items = await completeSlash(`/${optionSheet.command} `, live ?? undefined)
                 return items
                   .filter((it) => it.text && !it.text.startsWith('/'))
@@ -2295,8 +2400,6 @@ const makeS = () => StyleSheet.create({
     paddingHorizontal: 2,
     paddingVertical: 12,
   },
-  emptyTitle: { marginTop: 6 },
-  emptySubtitle: { marginTop: 2, marginBottom: 14 },
   connectNudge: {
     width: '100%',
     backgroundColor: C.accentSoft,
@@ -2408,29 +2511,6 @@ const makeS = () => StyleSheet.create({
   slashName: { flexShrink: 0, maxWidth: '54%' },
   slashMeta: { color: C.textDim, fontSize: 11, flex: 1 },
 
-  // ── Header model chip (mockup: accentSoft stadium, maxWidth 96) ─────────
-  modelChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    maxWidth: 96,
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    borderRadius: 999,
-    backgroundColor: C.accentSoft,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  modelChipEmpty: {
-    borderColor: C.accent,
-  },
-  modelChipText: {
-    color: C.accent,
-    fontSize: 10.5,
-    fontWeight: '700',
-    flexShrink: 1,
-  },
-
   // ── Question cards (approval / clarify / sudo / secret) ─────────────────
   sheet: {
     marginHorizontal: 12,
@@ -2516,61 +2596,101 @@ const makeS = () => StyleSheet.create({
   // the scroll-to-bottom FAB keeps the bottom-right corner.
   mochFloat: { position: 'absolute', top: 0, right: 12 },
   chipStrip: { maxHeight: 72, marginBottom: 6 },
+  // Showcase composer (§5): a rounded card — placeholder line on top, then one
+  // row with add, the model chip and send. The bottom inset stays composerPad's.
   composer: {
-    alignItems: 'flex-end',
-    gap: 6,
     backgroundColor: C.bgCard,
-    borderRadius: 24,
+    borderRadius: S.radiusComposer,
     borderWidth: 1,
     borderColor: C.border,
-    paddingHorizontal: 6,
-    paddingVertical: 5,
-    shadowColor: '#000',
-    shadowOpacity: 0.2,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 4,
+    paddingHorizontal: 12,
+    paddingTop: 12,
+    paddingBottom: 8,
   },
-  attach: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+  composerRow: { alignItems: 'center', gap: 6, marginTop: 10 },
+  composerChip: { flexShrink: 1 },
+  // Round composer buttons (showcase `.rbtn`): 28 circle on the fill tone; the
+  // send is a quiet arrow, stop takes the stronger fill.
+  rbtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: C.btnTint,
+    backgroundColor: C.bgWell,
     flexShrink: 0,
   },
-  attachOff: { opacity: 0.45 },
+  rbtnStop: { backgroundColor: C.bgHover, marginStart: 'auto' },
+  rbtnSend: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    marginStart: 'auto',
+  },
   input: {
-    flex: 1,
     color: C.text,
-    fontSize: 13,
+    fontSize: 12.5,
     lineHeight: 18,
     maxHeight: 110,
-    minHeight: 32,
-    paddingTop: 7,
-    paddingBottom: 7,
-    paddingHorizontal: 4,
+    minHeight: 22,
+    paddingVertical: 0,
   },
-  micBtn: {
+
+  // ── Floating controls (sidebar pill start, tool pill group end) ──────────
+  floats: {
+    position: 'absolute',
+    start: 12,
+    end: 12,
+    zIndex: 4,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  pgroup: {
+    alignItems: 'center',
+    gap: 3,
+    padding: 3,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 999,
+    backgroundColor: C.bgCard,
+  },
+  // 30px round icon button inside a pill group; the active tool gets the fill.
+  pbtn: {
     width: 30,
     height: 30,
     borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
-    flexShrink: 0,
   },
-  sendBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: C.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
+  pbtnOn: { backgroundColor: C.bgWell },
+
+  // ── Approval / ask card (showcase `#chat/approve`) ──────────────────────
+  askCard: {
+    marginHorizontal: 12,
+    marginBottom: 8,
+    backgroundColor: C.bgCard,
+    borderRadius: S.radiusCard,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: C.accentLine,
+    maxHeight: '55%',
+    overflow: 'hidden',
   },
-  stopBtn: { backgroundColor: C.red },
-  sendOff: { backgroundColor: C.bgHover },
+  askSub: { marginTop: 2, marginBottom: 8 },
+  askRow: { gap: 10, marginTop: 12 },
+  askQuiet: { marginTop: 4, paddingVertical: 6 },
+  codeBlock: {
+    backgroundColor: C.bgWell,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 7,
+    paddingVertical: 7,
+    paddingHorizontal: 9,
+  },
+  addMenuTitle: { marginTop: 4, marginBottom: 10 },
 
   // Run status line (mockup: accent "● Running tool:" + mono steer lever).
   runStatus: {

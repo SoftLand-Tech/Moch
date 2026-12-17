@@ -15,11 +15,19 @@
 import { fetch as expoFetch } from 'expo/fetch'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { opencodePassword, opencodeBasicAuth, b64ascii, OC_PORT } from './opencodeSecret'
-import { linuxTermProbe, linuxTermStart, linuxTermWrite } from './mochiRuntime'
-import { ensureOpencodeInstalled, guestRun } from './thinker'
+import { hasNativeOpencodeEnsure, linuxTermProbe, linuxTermStart, linuxTermWrite, opencodeEnsureNative } from './mochiRuntime'
+import { ensureOpencodeInstalled, stopOpencodeServer } from './thinker'
 import { rpc } from './gateway'
 import { log } from './log'
 import { ocHistoryPageQuery, nextOcHistoryCursor } from './ocHistory'
+import {
+  OC_LAST_LAUNCH_KEY,
+  OC_PROBE_TIMEOUT_MS,
+  classifyOcProbeFailure,
+  decideOcLaunch,
+  describeOcEnsureFailure,
+  type OcProbe,
+} from './ocLaunch'
 import type { OcFormAnswer, OcFormInfo } from './ocForm'
 
 export type { OcFormAnswer, OcFormField, OcFormInfo, OcFormOption, OcFormValue } from './ocForm'
@@ -340,33 +348,6 @@ export const ocFormCancel = (sessionId: string, formId: string, message?: string
 
 export const ocModels = () => ocFetch<OcModel[]>('/api/model', { timeoutMs: 30_000 })
 
-/**
- * Model inventory without a server: `opencode models` prints
- * `providerID/modelID` per line. Used in one-shot mode (and only there).
- */
-export async function ocModelsOneShot(): Promise<OcModel[]> {
-  const inst = await ensureOpencodeInstalled()
-  if (!inst.ok) {
-    throw new OcError(0, inst.stderr || 'OpenCode is not installed.')
-  }
-  const r = await guestRun('opencode models 2>/dev/null', 60_000)
-  if (!r.ok) throw new OcError(0, (r.stderr || 'Could not list OpenCode models.').trim().slice(-200))
-  const out: OcModel[] = []
-  for (const line of r.stdout.split('\n')) {
-    const t = line.trim()
-    if (!t || t.startsWith(' ') || !t.includes('/')) continue
-    const slash = t.indexOf('/')
-    const providerID = t.slice(0, slash)
-    const modelID = t.slice(slash + 1).split(/\s/)[0]
-    if (providerID && modelID)
-      // Ref id of a `provider/model` line is the bare model id. One-shot
-      // never POSTs it (picks ride `-m provider/model`), but the field is
-      // required on OcModel so the row shapes stay interchangeable.
-      out.push({ id: modelID, providerID, modelID, name: modelID })
-  }
-  return out
-}
-
 export const ocDefaultModel = () => ocFetch<OcModel | null>('/api/model/default', { timeoutMs: 15_000 })
 
 export const ocSetModel = (sessionId: string, providerID: string, modelId: string) =>
@@ -487,7 +468,8 @@ export async function ocStream(
  * every launch from the python RPC thread (and the old `guestRun` nohup
  * launch this function used to do — which onboarding kept calling, so the
  * 1.0.31–1.0.34 python fixes never ran for it) futex-aborts ~30s in. The
- * python RPC is then called with `launch: false` to health-wait only.
+ * native Rust/JS ensure is then called with `launch: false` to health-wait
+ * only (Python is only the fallback when no native ensure bridge exists).
  * Falls back to the python-side launch when there is no pty bridge
  * (desktop tests / fakes).
  */
@@ -506,11 +488,13 @@ export async function ocEnsureServer(): Promise<{ ok: boolean; error?: string }>
  *   - probes liveness first and never touches the terminal for a live server;
  *   - single-flights concurrent callers (boot, drawer, model sheet, turn);
  *   - types the launch HIDDEN (`stty -echo`, stderr silenced, leading space
- *     for HISTCONTROL=ignorespace) and only after a 15 s cooldown.
+ *     for HISTCONTROL=ignorespace);
+ *   - decides whether to launch at all from the probe and the time of the
+ *     last launch (ocLaunch.ts): a second server is never started into a
+ *     port that a slow or hung launch still holds, and whatever cannot
+ *     answer this app is stopped before it is replaced.
  */
 let ensureInFlight: Promise<{ ok: boolean; error?: string }> | null = null
-let lastLaunchAt = 0
-const LAUNCH_COOLDOWN_MS = 15_000
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -547,56 +531,118 @@ async function typeOpencodeLaunchHidden(password: string): Promise<boolean> {
   }
 }
 
+/** The native ensure's browser-MCP report (HermesBridgeModule.kt): the host
+ * runtime's moch-browser server port and whether opencode.json was seeded. */
+type BrowserMcpStatus = { ok?: boolean; port?: number; error?: string }
+
 async function ensureServerOnce(): Promise<{ ok: boolean; error?: string }> {
-  /** BUG-148: the python ensure path now also starts the host-side browser
-   * MCP adapter and seeds the guest's opencode.json (mcp → moch-browser).
-   * The port comes back here only for the LOG — the guest already has the
-   * config; TS never handles the relay token. */
-  const logBrowserMcp = (r?: { browser_mcp?: { ok?: boolean; port?: number; error?: string } } | null) => {
+  const t0 = Date.now()
+  /** The ensure path also starts the host runtime's moch-browser MCP server
+   * and seeds the guest's opencode.json (mcp → moch-browser). Only the port
+   * comes back here, for the LOG — the guest already has the config, and TS
+   * never sees the server's token. */
+  const logBrowserMcp = (r?: { browser_mcp?: BrowserMcpStatus } | null) => {
     const m = r?.browser_mcp
     if (m?.port) {
       log('info', 'opencode',
         m.ok === false
-          ? `browser MCP adapter unavailable (${m.error ?? 'unknown reason'})`
-          : `browser MCP adapter on 127.0.0.1:${m.port}`)
+          ? `browser MCP server on 127.0.0.1:${m.port}, but seeding opencode.json failed (${m.error ?? 'unknown reason'})`
+          : `browser MCP server on 127.0.0.1:${m.port}`)
     }
   }
   try {
     const password = await opencodePassword()
-    const alive = await ocAlive()
+    const probe = await ocProbe()
+    const probeMs = Date.now() - t0
+    const decision = decideOcLaunch({ probe, msSinceLaunch: await msSinceLastLaunch() })
     let hasPty = false
     let launchTyped = false
-    if (!alive) {
+    let installMs = 0
+    let launchMs = 0
+    if (decision.action !== 'none') {
+      const tInst = Date.now()
       const inst = await ensureOpencodeInstalled()
+      installMs = Date.now() - tInst
       if (!inst.ok) {
+        log('warn', 'opencode', `ensure failed: install check ${installMs}ms — ${inst.stderr || 'could not install OpenCode'}`)
         return { ok: false, error: inst.stderr || 'Could not install OpenCode.' }
       }
-      const probe = await linuxTermProbe()
-      hasPty = !!probe?.pty
+      if (decision.action === 'replace') await stopOpencodeServer()
+      const tLaunch = Date.now()
+      const termProbe = await linuxTermProbe()
+      hasPty = !!termProbe?.pty
       if (hasPty) {
         const started = await linuxTermStart(80, 24) // idempotent: alive stays alive
         if (started?.ok) {
-          if (Date.now() - lastLaunchAt < LAUNCH_COOLDOWN_MS) {
-            log('info', 'opencode', 'launch cooldown — waiting for the in-flight server start')
-          } else {
-            lastLaunchAt = Date.now()
+          if (decision.action === 'launch' || decision.action === 'replace') {
             launchTyped = await typeOpencodeLaunchHidden(password)
+            if (launchTyped) await noteLaunch()
+          } else {
+            log('info', 'opencode', `not launching: ${decision.reason}`)
           }
         }
       }
+      launchMs = Date.now() - tLaunch
     }
-    // A live server (or a just-typed launch) only needs the gateway-side
-    // health wait + browser-MCP seed. With no pty bridge, the python-side
-    // launch is the remaining path (it uses the same hidden typing there).
-    const pythonLaunches = !alive && !hasPty
-    const r = await rpc<{ ok?: boolean; error?: string; browser_mcp?: { ok?: boolean; port?: number; error?: string } }>(
-      'moch.opencode.ensure', { password, launch: pythonLaunches }, 90_000)
+    // A live server (or a just-typed launch) only needs the health wait +
+    // browser-MCP seed. With no pty bridge, the native (or Python fallback)
+    // ensure performs the hidden launch itself.
+    const pythonLaunches = probe !== 'ok' && !hasPty
+    const tWait = Date.now()
+    const r = hasNativeOpencodeEnsure()
+      ? await opencodeEnsureNative(password, pythonLaunches)
+      : await rpc<{ ok?: boolean; error?: string; browser_mcp?: BrowserMcpStatus }>(
+          'moch.opencode.ensure', { password, launch: pythonLaunches }, 90_000)
+    const waitMs = Date.now() - tWait
     logBrowserMcp(r)
     if (!r?.ok && launchTyped) log('warn', 'opencode', 'typed launch did not come up in time — retry later')
-    return { ok: r?.ok !== false, error: r?.error }
+    const error = r?.ok === false ? describeOcEnsureFailure(probe, r.error, OC_PORT) : undefined
+    log(r?.ok === false ? 'warn' : 'info', 'opencode',
+      `ensure ${r?.ok === false ? 'failed' : 'ready'} in ${Date.now() - t0}ms ` +
+      `(probe=${probe}/${probeMs}ms action=${decision.action} install=${installMs}ms ` +
+      `launch=${launchMs}ms pty=${hasPty} typed=${launchTyped} wait=${waitMs}ms)`)
+    return { ok: r?.ok !== false, error }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
+}
+
+let probeTimeoutMs = OC_PROBE_TIMEOUT_MS
+
+/** Test seam — shorten the liveness probe's wait. */
+export function _setOcProbeTimeoutForTests(ms: number | null): void {
+  probeTimeoutMs = ms ?? OC_PROBE_TIMEOUT_MS
+}
+
+/**
+ * One authenticated probe of the server port, classified: a server that
+ * answered, a free port, a server that rejects this app, or a port that is
+ * held but not answering. The launch decision is made from this.
+ */
+async function ocProbe(): Promise<OcProbe> {
+  const t0 = Date.now()
+  try {
+    await ocFetch('/api/info', { timeoutMs: probeTimeoutMs })
+    return 'ok'
+  } catch (e) {
+    return classifyOcProbeFailure(e, Date.now() - t0, probeTimeoutMs)
+  }
+}
+
+/** How long ago the app last typed a launch, or null when it never did (or cannot tell). */
+async function msSinceLastLaunch(): Promise<number | null> {
+  try {
+    const at = Number(await AsyncStorage.getItem(OC_LAST_LAUNCH_KEY))
+    return Number.isFinite(at) && at > 0 ? Date.now() - at : null
+  } catch {
+    return null
+  }
+}
+
+async function noteLaunch(): Promise<void> {
+  try {
+    await AsyncStorage.setItem(OC_LAST_LAUNCH_KEY, String(Date.now()))
+  } catch {}
 }
 
 /** Liveness probe — one cheap authenticated call. */
@@ -608,6 +654,72 @@ export async function ocAlive(): Promise<boolean> {
     return false
   }
 }
+
+// ── Automations (OpenCode experimental HTTP API) ────────────────────────────
+//
+// OpenCode's native scheduler (opencode.ai docs, `experimental.automation.*`):
+// GET/POST /api/experimental/automation, and per-id /pause /resume /run /DELETE.
+// Triggers are {at|every|cron|event}; actions are prompt | shell | code-mode.
+// The surface is experimental upstream — the app treats every failure here as
+// "automations unavailable", never as a thinker failure.
+
+export interface OcAutomationTrigger {
+  type: 'at' | 'every' | 'cron' | 'event'
+  at?: string
+  every?: string
+  cron?: string
+  tz?: string
+  server?: string
+  event?: string
+}
+
+export interface OcAutomationAction {
+  type: 'prompt' | 'shell' | 'code'
+  prompt?: string
+  command?: string
+}
+
+export interface OcAutomation {
+  id: string
+  name: string
+  trigger: OcAutomationTrigger
+  action: OcAutomationAction
+  status?: 'active' | 'paused' | 'done'
+  nextDueAt?: string
+  lastRunAt?: string
+  lastOutcome?: string
+  runs?: number
+}
+
+export const ocAutomationsList = () =>
+  ocFetch<OcAutomation[]>('/api/experimental/automation', { timeoutMs: 20_000 })
+
+export const ocAutomationCreate = (payload: {
+  name: string
+  trigger: OcAutomationTrigger
+  action: OcAutomationAction
+}) =>
+  ocFetch<unknown>('/api/experimental/automation', {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 20_000,
+  })
+
+const ocAutomationAction = (id: string, verb: 'pause' | 'resume' | 'run') =>
+  ocFetch<unknown>(`/api/experimental/automation/${encodeURIComponent(id)}/${verb}`, {
+    method: 'POST',
+    timeoutMs: 15_000,
+  })
+
+export const ocAutomationPause = (id: string) => ocAutomationAction(id, 'pause')
+export const ocAutomationResume = (id: string) => ocAutomationAction(id, 'resume')
+export const ocAutomationRun = (id: string) => ocAutomationAction(id, 'run')
+
+export const ocAutomationDelete = (id: string) =>
+  ocFetch<unknown>(`/api/experimental/automation/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    timeoutMs: 15_000,
+  })
 
 export function logOc(msg: string): void {
   log('info', 'opencode', msg)

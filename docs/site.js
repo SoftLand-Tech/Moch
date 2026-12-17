@@ -5,8 +5,8 @@
   root.classList.add('js');
 
   const BUILD = Object.freeze({
-    versionName: '1.0.53-beta.12',
-    versionCode: 67,
+    versionName: '1.0.53-beta.13',
+    versionCode: 68,
   });
 
   root.querySelectorAll('[data-version]').forEach((node) => {
@@ -175,7 +175,7 @@
     },
     '2': {
       title: 'Moch prepares the workspace.',
-      copy: 'Hermes can run without Linux. Install the Ubuntu 24.04 guest for OpenCode, a terminal or Linux tools; you can skip it for Hermes-only use.',
+      copy: 'Alpine 3.22 installs offline from the APK. Both Moch (Hermes) and OpenCode run inside Moch Linux; on first explicit Moch setup, its Python dependencies are installed into the guest with visible progress and errors.',
     },
     '3': {
       title: 'You choose the brain that answers.',

@@ -55,7 +55,7 @@ truth**; UI slices consume them, never re-implement the wire.
   `POST /api/integration/{integrationID}/connect/key {key}` → connect.
   Free models (e.g. provider `opencode`, model `iceman-free`) need NO key.
 
-## OpenCode thinker = server mode OR one-shot mode
+## OpenCode thinker = server mode
 
 ROOT CAUSE CORRECTED (2026-11-16, final): TWO stacked defects.
 (1) The onboarding wizard's `startOpencodeServer` (src/lib/thinker.ts)
@@ -75,21 +75,6 @@ Terminal tab uses, no tab needed. Python `moch.opencode.ensure` gains
 as the no-bridge fallback. `startOpencodeServer` delegates to it.
 Killing the terminal session still kills the server; the idempotent
 ensure re-launches on the next call.
-
-One-shot stays as the fallback mode:
-
-- `ocOneShotAtom` (persisted `hermes.opencode.oneshot.v1`) selects the mode.
-  Server start failure in onboarding offers "Continue in one-shot mode";
-  Settings shows the active mode and can retry server mode.
-- Server mode: `runOpencodeTurn` (SSE streaming, permissions, tools).
-- One-shot mode: `runOneShotTurn` — one `opencode run --format json [-s id]
-  [-m provider/model]` per turn, stdin prompt (base64 pipe, UTF-8 safe).
-  JSONL parsed for text/reasoning/session/tools; session id remembered into
-  the same AsyncStorage map so `-s` resumes the conversation. No streaming
-  (answer lands whole), no interactive permissions, no server history load
-  (local transcript persists as usual). Model inventory is `opencode models`
-  (CLI); picks persist per chat and ride `-m`.
-- Cancellation: flag + guest `pkill -f '[o]pencode run'`; runner owns busy.
 
 ## Module contracts (addition)
 

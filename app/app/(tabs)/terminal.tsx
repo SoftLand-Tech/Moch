@@ -1,17 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { View, Pressable, ScrollView, StyleSheet, TextInput, type GestureResponderEvent } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { WebView } from 'react-native-webview'
 import { useStore } from '@nanostores/react'
-import { ScreenShell } from '../../src/components/ScreenShell'
+import { ScreenShell, useScreenShell } from '../../src/components/ScreenShell'
 import { showAlert } from '../../src/components/AlertDialog'
 import { Icon } from '../../src/components/Icon'
-import { Card, GhostBtn, HeaderButton, PrimaryBtn, Spinner, Txt } from '../../src/components/ui'
+import { GhostBtn, HeaderButton, Hero, PrimaryBtn, Spinner, Txt } from '../../src/components/ui'
 import { C, useStyles } from '../../src/lib/theme'
-import { tr, useT } from '../../src/lib/strings'
+import { tr, useDir, useT } from '../../src/lib/strings'
 import {
   linuxStatus,
   linuxTermProbe,
@@ -100,46 +100,94 @@ function folderName(cwd: string | null): string | null {
 
 export default function Terminal() {
   const s = useStyles(makeS)
-  const t = useT()
   // BUG-093: the bottom edge stays STATIC. The keyboard lift is the chat
   // pattern's animated negative paddingBottom (TerminalInner); swapping the
   // edge per keyboard state re-lays-out the whole frame mid-animation for
   // nothing (and sank the lift back by the inset in the KAV attempt).
   return (
     <SafeAreaView style={s.frame} edges={['bottom']}>
-      <ScreenShell
-        title={t('sidebar.terminal')}
-        right={<TerminalMenu onKill={() => killRef.current?.()} onClear={() => clearRef.current?.()} />}
-      >
+      {/* SPEC-NEXT §5: flat chrome — no bar, the floating pill groups below own
+          the top edge. The shell still owns the drawer and its edge swipe. */}
+      <ScreenShell mode="flat">
         <TerminalInner />
+        <TerminalFloats />
       </ScreenShell>
     </SafeAreaView>
   )
 }
 
-// ScreenShell renders `right` outside the screen subtree — cross the gap with refs.
+/** Floating controls: sidebar pill at the start, Browser + Terminal at the end. */
+function TerminalFloats() {
+  const s = useStyles(makeS)
+  const t = useT()
+  const dir = useDir()
+  const insets = useSafeAreaInsets()
+  const router = useRouter()
+  const shell = useScreenShell()
+  return (
+    <View
+      style={[s.floats, { top: insets.top + 6, flexDirection: dir.row }]}
+      pointerEvents="box-none"
+    >
+      <View style={[s.pgroup, { flexDirection: dir.row }]}>
+        <Pressable
+          onPress={() => shell?.openDrawer()}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel={t('chat.float.sidebar')}
+          style={({ pressed }) => [s.pbtn, pressed && s.pressed]}
+        >
+          <Icon name="panel-left" size={19} color={C.text} />
+        </Pressable>
+      </View>
+      <View style={[s.pgroup, { flexDirection: dir.row }]}>
+        <Pressable
+          onPress={() => router.navigate('/(tabs)/browser')}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel={t('chat.float.browser')}
+          style={({ pressed }) => [s.pbtn, pressed && s.pressed]}
+        >
+          <Icon name="globe" size={19} color={C.textDim} />
+        </Pressable>
+        <Pressable
+          onPress={() => router.navigate('/(tabs)/terminal')}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel={t('chat.float.terminal')}
+          style={({ pressed }) => [s.pbtn, s.pbtnOn, pressed && s.pressed]}
+        >
+          <Icon name="square-terminal" size={19} color={C.text} />
+        </Pressable>
+      </View>
+    </View>
+  )
+}
+
+// Key-tray actions are bound during render, before the ready tree returns.
 const killRef = { current: null as null | (() => void) }
 const clearRef = { current: null as null | (() => void) }
 
 function TerminalMenu({ onKill, onClear }: { onKill: () => void; onClear: () => void }) {
   const s = useStyles(makeS)
   const t = useT()
-  // Mockup: compact 28dp header icons — clear in ink, kill in red.
+  const dir = useDir()
+  // Key-tray scale actions: clear in ink, kill in red.
   return (
-    <View style={s.menuRow}>
+    <View style={[s.menuRow, { flexDirection: dir.row }]}>
       <HeaderButton
         onPress={onClear}
         accessibilityLabel={t('terminal.clear')}
         style={s.menuBtn}
       >
-        <Icon name="backspace-outline" size={16} color={C.text} />
+        <Icon name="backspace-outline" size={14} color={C.textDim} />
       </HeaderButton>
       <HeaderButton
         onPress={onKill}
         accessibilityLabel={t('terminal.kill')}
         style={s.menuBtn}
       >
-        <Icon name="close" size={16} color={C.red} />
+        <Icon name="close" size={14} color={C.red} />
       </HeaderButton>
     </View>
   )
@@ -148,13 +196,21 @@ function TerminalMenu({ onKill, onClear }: { onKill: () => void; onClear: () => 
 function TerminalInner() {
   const s = useStyles(makeS)
   const t = useT()
+  const dir = useDir()
+  const insets = useSafeAreaInsets()
   const router = useRouter()
+  const shell = useScreenShell()
   const projects = useStore(projectsAtom)
   const activeProjectId = useStore(activeProjectIdAtom)
   // IME visibility truth (RN focus lies on Android — see focusInput).
   // BUG-133: selector form — the object form re-rendered on every per-frame
   // keyboard animation field; only isVisible is consumed here.
   const keyboardVisible = useKeyboardState((k) => k.isVisible)
+  // BUG-137: drawer-open truth, ref-mirrored so the deferred IME refocus can
+  // bail without re-arming its callback chain.
+  const drawerOpen = shell?.drawerOpen ?? false
+  const drawerOpenRef = useRef(false)
+  drawerOpenRef.current = drawerOpen
   const [gate, setGate] = useState<Gate>('checking')
   const [gateMsg, setGateMsg] = useState('')
   const [snap, setSnap] = useState<{ state: TermState; alive: boolean }>({ state: 'idle', alive: false })
@@ -192,6 +248,11 @@ function TerminalInner() {
       refocusTimer.current = null
     }
   }, [])
+  // The shell claimed a swipe and is opening the drawer: any deferred refocus
+  // scheduled by a same-frame touch release must not fire over the panel.
+  useEffect(() => {
+    if (drawerOpen) cancelPendingRefocus()
+  }, [drawerOpen, cancelPendingRefocus])
   const inject = useCallback((js: string) => {
     wvRef.current?.injectJavaScript(js)
   }, [])
@@ -617,7 +678,11 @@ function TerminalInner() {
   // not be torn down.
   const focusInput = useCallback(() => {
     const el = inputRef.current
-    if (!el || keyboardVisible) return
+    // BUG-137: a fast edge flick releases the output wrapper's touch in the
+    // same frame the shell claims the drawer gesture — the deferred refocus
+    // then re-raises the IME OVER the open drawer. While the drawer is up,
+    // never refocus; the next real tap (after closing it) works as before.
+    if (!el || keyboardVisible || drawerOpenRef.current) return
     el.blur()
     requestAnimationFrame(() => el.focus())
   }, [keyboardVisible])
@@ -704,17 +769,19 @@ function TerminalInner() {
   if (gate === 'noguest') {
     return (
       <View style={s.emptyWrap}>
-        <Card style={s.emptyCard}>
-          <Txt size={15} weight="800" center>{t('terminal.noguest.title')}</Txt>
+        <Hero title={t('terminal.noguest.title')}>
           <Txt size={12} color={C.textDim} center style={s.emptyBody}>
             {t('terminal.noguest.body')}
           </Txt>
           <PrimaryBtn
-            label={t('terminal.noguest.cta')}
             onPress={() => router.push('/onboarding/environment')}
+            accessibilityLabel={t('terminal.noguest.cta')}
             style={s.emptyCta}
-          />
-        </Card>
+          >
+            <Icon name="download" size={15} color={C.onAccent} />
+            <Txt size={13} weight="500" color={C.onAccent}>{t('terminal.noguest.cta')}</Txt>
+          </PrimaryBtn>
+        </Hero>
       </View>
     )
   }
@@ -741,6 +808,9 @@ function TerminalInner() {
 
   return (
     <Animated.View style={[s.root, kbPad]}>
+      {/* Flat mode removed the bar's top inset; reserve the floats' height so
+          the tab strip and terminal never sit underneath them. */}
+      <View style={{ height: insets.top + 44 }} pointerEvents="none" />
       {/* Tab strip (above the xterm frame): tap to switch, + opens a new
           project-aware shell, × kills and removes one tab. Sessions of
           inactive tabs stay alive; only this tab's controller polls. */}
@@ -749,13 +819,13 @@ function TerminalInner() {
           horizontal
           showsHorizontalScrollIndicator={false}
           style={s.tabScroll}
-          contentContainerStyle={s.tabStrip}
+          contentContainerStyle={[s.tabStrip, { flexDirection: dir.row }]}
           accessibilityLabel={t('terminal.tabs.a11y')}
         >
           {tabs.map((tab) => {
             const selected = tab.id === activeTab.id
             return (
-              <View key={tab.id} style={[s.tabChip, selected && s.tabChipActive]}>
+              <View key={tab.id} style={[s.tabChip, { flexDirection: dir.row }, selected && s.tabChipActive]}>
                 <Pressable
                   onPress={() => switchTab(tab.id)}
                   accessibilityRole="tab"
@@ -766,7 +836,7 @@ function TerminalInner() {
                   <Txt
                     size={11}
                     weight="600"
-                    color={selected ? C.greenSoft : C.textDim}
+                    color={selected ? C.accentText : C.textDim}
                     numberOfLines={1}
                     style={s.tabLabel}
                   >
@@ -780,7 +850,7 @@ function TerminalInner() {
                   accessibilityLabel={t('terminal.tab.close')}
                   style={({ pressed }) => [s.tabClose, pressed && s.pressed]}
                 >
-                  <Icon name="close" size={12} color={selected ? C.greenSoft : C.textFaint} />
+                  <Icon name="close" size={12} color={selected ? C.accentText : C.textFaint} />
                 </Pressable>
               </View>
             )
@@ -791,7 +861,7 @@ function TerminalInner() {
             accessibilityLabel={t('terminal.tab.new')}
             style={({ pressed }) => [s.tabAdd, pressed && s.pressed]}
           >
-            <Icon name="add" size={16} color={C.greenSoft} />
+            <Icon name="add" size={15} color={C.accent} />
           </Pressable>
         </ScrollView>
       ) : null}
@@ -801,7 +871,7 @@ function TerminalInner() {
           answers "where am I typing?" without relying on the canvas. */}
       {activeTab ? (
         <View
-          style={[s.focusBar, keyboardVisible && s.focusBarActive]}
+          style={[s.focusBar, { flexDirection: dir.row }, keyboardVisible && s.focusBarActive]}
           accessibilityLabel={`${activeTab.label}, ${keyboardVisible ? t('terminal.typingHint') : t('terminal.tapHint')}`}
         >
           <View style={[s.focusDot, keyboardVisible && s.focusDotActive]} />
@@ -814,10 +884,10 @@ function TerminalInner() {
         </View>
       ) : null}
 
-      {/* xterm.js frame (mockup screen 5): flex 1, 2/10/6 margins, near-black
-          green-tinted surface, 14 radius, 10 padding; the font-size bar sits
-          inside on a hairline, the sticky key pad just below the frame. */}
-      <View style={[s.termFrame, keyboardVisible && s.termFrameFocused]}>
+      {/* xterm.js frame (showcase #terminal/ready): full-bleed near-black
+          surface; the scale actions + font-size controls sit inside on a
+          hairline, the sticky key tray just below the frame. */}
+      <View style={s.termFrame}>
         {/* Tapping the output re-raises the IME when it's down (blur + refocus
             — see focusInput). BUG-100: Android enforces pointerEvents only on
             ReactViewGroup containers — on the WebView itself it's a no-op, so
@@ -861,29 +931,32 @@ function TerminalInner() {
           ) : null}
         </View>
 
-        {/* Font-size bar — mono xterm.js grid label + A− / A+ (real state). */}
-        <View style={s.fontBar}>
-          <Txt mono ltr size={10.5} color={C.green}>
+        {/* Tray bar — mono xterm.js grid label, clear/kill actions and the
+            A− / A+ font controls (real state), on the frame's bottom hairline. */}
+        <View style={[s.fontBar, { flexDirection: dir.row }]}>
+          <Txt mono ltr size={10.5} color={C.green} numberOfLines={1} style={s.gridLabel}>
             {t('terminal.xtermSize', { cols: termGrid.cols, rows: termGrid.rows })}
           </Txt>
-          <View style={s.fontBtns}>
+          <View style={s.fontSpacer} />
+          <TerminalMenu onKill={() => killRef.current?.()} onClear={() => clearRef.current?.()} />
+          <View style={[s.fontBtns, { flexDirection: dir.row }]}>
             <Pressable
               onPress={() => bumpFont(-1)}
               hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel={t('terminal.fontSmaller')}
-              style={({ pressed }) => [s.fontBtn, pressed && s.pressed]}
+              style={({ pressed }) => [s.fontBtn, pressed && s.keyPressed]}
             >
-              <Txt size={11} weight="700" color={C.text}>{t('terminal.font.decrease')}</Txt>
+              <Txt size={11} weight="700" color={C.textDim}>{t('terminal.font.decrease')}</Txt>
             </Pressable>
             <Pressable
               onPress={() => bumpFont(1)}
               hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel={t('terminal.fontBigger')}
-              style={({ pressed }) => [s.fontBtn, pressed && s.pressed]}
+              style={({ pressed }) => [s.fontBtn, pressed && s.keyPressed]}
             >
-              <Txt size={11} weight="700" color={C.text}>{t('terminal.font.increase')}</Txt>
+              <Txt size={11} weight="700" color={C.textDim}>{t('terminal.font.increase')}</Txt>
             </Pressable>
           </View>
         </View>
@@ -970,7 +1043,7 @@ function KeyRow({
             return (
               <Pressable
                 key={k.label}
-                style={({ pressed }) => [s.key, isArmed && s.keyArmed, pressed && s.pressed]}
+                style={({ pressed }) => [s.key, isArmed && s.keyArmed, pressed && s.keyPressed]}
                 onPress={() => {
                   if (isModifier) {
                     // Sticky modifier: arms, disarms on re-tap; consumed by
@@ -985,7 +1058,7 @@ function KeyRow({
                 accessibilityLabel={t(k.hintKey)}
                 accessibilityState={isModifier ? { selected: isArmed } : undefined}
               >
-                <Txt mono ltr size={11} weight="700" color={isArmed ? C.bg : C.text}>
+                <Txt mono ltr size={11} weight="700" color={isArmed ? C.accent : C.textDim}>
                   {k.label}
                 </Txt>
               </Pressable>
@@ -1002,9 +1075,35 @@ const makeS = () => StyleSheet.create({
   root: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24 },
 
-  // ── No-guest empty state (mockup screen 5) ────────────────────────────────
+  // ── Floating controls (sidebar pill start, tool pill group end) ──────────
+  floats: {
+    position: 'absolute',
+    start: 12,
+    end: 12,
+    zIndex: 4,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  pgroup: {
+    alignItems: 'center',
+    gap: 3,
+    padding: 3,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 999,
+    backgroundColor: C.bgCard,
+  },
+  pbtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pbtnOn: { backgroundColor: C.bgWell },
+
+  // ── No-guest empty state (showcase #terminal/noguest) ─────────────────────
   emptyWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  emptyCard: { padding: 20, width: '100%' },
   emptyBody: { marginTop: 6, marginBottom: 14, lineHeight: 17 },
   emptyCta: { alignSelf: 'center' },
   gateRetry: { marginTop: 12 },
@@ -1014,32 +1113,31 @@ const makeS = () => StyleSheet.create({
   tabStrip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
+    gap: 5,
+    paddingHorizontal: 12,
     paddingBottom: 6,
   },
   tabChip: {
-    flexDirection: 'row',
     alignItems: 'center',
-    height: 30,
+    height: 28,
     maxWidth: 190,
     backgroundColor: C.bgCard,
     borderWidth: 1,
     borderColor: C.border,
-    borderRadius: 9,
+    borderRadius: 999,
     overflow: 'hidden',
   },
-  tabChipActive: { backgroundColor: C.greenTint, borderColor: C.green },
-  tabSelect: { height: 30, justifyContent: 'center', paddingLeft: 10, paddingRight: 4, maxWidth: 150 },
+  tabChipActive: { backgroundColor: C.accentSoft, borderColor: C.accentLine },
+  tabSelect: { height: 28, justifyContent: 'center', paddingStart: 10, paddingEnd: 4, maxWidth: 150 },
   tabLabel: { letterSpacing: 0.1 },
-  tabClose: { width: 26, height: 30, alignItems: 'center', justifyContent: 'center' },
+  tabClose: { width: 24, height: 28, alignItems: 'center', justifyContent: 'center' },
   tabAdd: {
-    width: 30,
-    height: 30,
-    borderRadius: 9,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: C.bgElev,
+    backgroundColor: C.bgCard,
     borderWidth: 1,
     borderColor: C.border,
   },
@@ -1066,19 +1164,14 @@ const makeS = () => StyleSheet.create({
   focusDotActive: { backgroundColor: C.greenSoft },
   focusPath: { flex: 1, minWidth: 0 },
 
-  // ── xterm frame + font bar ────────────────────────────────────────────────
+  // ── xterm frame + tray bar ────────────────────────────────────────────────
   termFrame: {
     flex: 1,
     marginTop: 2,
-    marginHorizontal: 10,
-    marginBottom: 6,
     backgroundColor: '#050807',
-    borderWidth: 1,
-    borderColor: 'rgba(127,199,154,0.22)',
-    borderRadius: 14,
-    padding: 10,
+    paddingHorizontal: 12,
+    paddingTop: 10,
   },
-  termFrameFocused: { borderColor: 'rgba(127,199,154,0.55)' },
   outputWrap: { flex: 1 },
   outputHit: { flex: 1 },
   output: { flex: 1, backgroundColor: '#050807' },
@@ -1086,48 +1179,53 @@ const makeS = () => StyleSheet.create({
   deadLine: { marginTop: 8 },
   deadRetry: { marginTop: 8 },
   fontBar: {
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 6,
+    gap: 4,
+    paddingVertical: 6,
     borderTopWidth: 1,
     borderTopColor: 'rgba(127,199,154,0.14)',
   },
-  fontBtns: { flexDirection: 'row', gap: 5 },
+  gridLabel: { flexShrink: 0 },
+  fontSpacer: { flex: 1 },
+  fontBtns: { alignItems: 'center', gap: 4, flexShrink: 0 },
   fontBtn: {
-    backgroundColor: C.greenTint,
     borderWidth: 1,
-    borderColor: 'rgba(127,199,154,0.24)',
+    borderColor: C.border,
     borderRadius: 6,
-    paddingHorizontal: 7,
-    paddingVertical: 1,
+    paddingHorizontal: 6,
+    height: 24,
     minWidth: 26,
     alignItems: 'center',
     justifyContent: 'center',
   },
 
-  // ── Sticky key pad ────────────────────────────────────────────────────────
-  padWrap: { paddingTop: 2 },
-  keyRow: { flexDirection: 'row', gap: 4, paddingHorizontal: 10, paddingTop: 4 },
+  // ── Sticky key tray (showcase #terminal/ready) ────────────────────────────
+  padWrap: {
+    borderTopWidth: 1,
+    borderTopColor: C.border,
+    backgroundColor: C.bg,
+    paddingTop: 4,
+    paddingBottom: 4,
+  },
+  keyRow: { flexDirection: 'row', gap: 2, paddingHorizontal: 4, paddingTop: 2 },
   key: {
     flex: 1,
-    minWidth: 36,
-    minHeight: 32,
+    minWidth: 34,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 4,
-    backgroundColor: C.bgCard,
     borderRadius: 8,
-    borderWidth: 1,
-    borderColor: C.border,
   },
-  keyArmed: { backgroundColor: C.green, borderColor: C.greenSoft },
-  hint: { paddingTop: 4, paddingBottom: 8, paddingHorizontal: 10 },
+  keyArmed: {
+    backgroundColor: C.accentSoft,
+    borderWidth: 1,
+    borderColor: C.accentLine,
+  },
+  keyPressed: { backgroundColor: C.bgWell },
 
   hiddenInput: { position: 'absolute', width: 1, height: 1, opacity: 0 },
   pressed: { opacity: 0.55 },
 
-  menuRow: { flexDirection: 'row', gap: 6 },
-  menuBtn: { width: 28, height: 28, borderRadius: 10 },
+  menuRow: { alignItems: 'center', gap: 2 },
+  menuBtn: { width: 26, height: 26, borderRadius: 8 },
 })

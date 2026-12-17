@@ -42,6 +42,10 @@ let mockGw: {
   token: string | null
   workspace: string | null
   error: string | null
+  /** The Moch gateway (docs/RUST-GATEWAY.md §6); absent on an older runtime. */
+  mochPort?: number | null
+  mochReady?: boolean
+  mochError?: string | null
 } | null = {
   running: true,
   ready: false,
@@ -276,6 +280,78 @@ async function main() {
     gw.connConfig.get()?.host === `127.0.0.1:${bootGateway.port}` && gw.connConfig.get()?.token === 'tok-abc',
   )
   gw.disconnect()
+
+  // ── 1b. The Moch gateway as the dial target (docs/RUST-GATEWAY.md §7) ────
+  // bootGateway plays Hermes, the identity host; mochServer plays the Moch
+  // gateway. The socket must go to mochPort while `host` keeps Hermes' port.
+  const { httpBase } = require_('../src/lib/http') as typeof import('../src/lib/http')
+  const { backendIdentityOf } = require_('../src/lib/backendIdentity') as typeof import('../src/lib/backendIdentity')
+  const mochServer = await startReadyGateway()
+  const mochHost = `127.0.0.1:${mochServer.port}`
+  const mochUrl = `ws://${mochHost}/api/ws`
+  const hermesHost = `127.0.0.1:${bootGateway.port}`
+  const mochInfo = {
+    running: true, ready: true, port: bootGateway.port, token: 'tok-abc', workspace: '/tmp/ws', error: null,
+    mochPort: mochServer.port, mochReady: true,
+  }
+
+  await resetGateway()
+  kv.set('hermes.connection.host.v2', hermesHost)
+  kv.set('hermes.connection.tls.v2', '0')
+  kv.set('hermes.gateway.token', 'stale-token')
+  mockGw = mochInfo
+  dialUrls.length = 0
+  await gw.retryNow().catch(() => {})
+  check(
+    'a ready Moch gateway receives the socket while host keeps Hermes\' port',
+    gw.connectionState.get() === 'open' && dialUrls[0] === mochUrl &&
+      gw.connConfig.get()?.host === hermesHost && gw.connConfig.get()?.wsHost === mochHost,
+    `url=${dialUrls.join(',')} host=${gw.connConfig.get()?.host}`,
+  )
+  check(
+    'wsHost is never persisted: the saved host still names Hermes',
+    kv.get('hermes.connection.host.v2') === hermesHost && ![...kv.values()].some((v) => v.includes(mochHost)),
+  )
+  check('REST stays on Hermes\' port', httpBase(gw.connConfig.get()!) === `http://${hermesHost}`)
+  check(
+    'the backend fingerprint ignores wsHost',
+    backendIdentityOf(gw.connConfig.get()!) === backendIdentityOf({ host: hermesHost, token: 'tok-abc', tls: false }),
+  )
+  gw.disconnect()
+
+  // The target is read again AFTER the readiness wait: a dial that begins
+  // while the native runtime is still initialising sees no gateway info at
+  // first, and must still land on the Moch gateway once the wait ends. This
+  // needs the retry path (a saved config dials directly); without a saved
+  // token retryNow takes the boot path, which waits before dialing at all.
+  await resetGateway()
+  kv.set('hermes.connection.host.v2', hermesHost)
+  kv.set('hermes.connection.tls.v2', '0')
+  kv.set('hermes.gateway.token', 'stale-token')
+  let probes = 0
+  onGatewayProbe = () => { probes++; mockGw = probes === 1 ? null : mochInfo }
+  dialUrls.length = 0
+  await gw.retryNow().catch(() => {})
+  onGatewayProbe = null
+  check(
+    'the dial target comes from the readiness probe, not from before the wait',
+    gw.connectionState.get() === 'open' && probes === 2 && dialUrls.length === 1 && dialUrls[0] === mochUrl,
+    `probes=${probes} url=${dialUrls.join(',')}`,
+  )
+  gw.disconnect()
+
+  // A stale target must not survive: when the gateway stops being ready the
+  // next dial falls back to Hermes and drops wsHost.
+  mockGw = { ...mochInfo, mochReady: false }
+  dialUrls.length = 0
+  await gw.retryNow().catch(() => {})
+  check(
+    'a stale wsHost is dropped when the gateway is not ready',
+    gw.connectionState.get() === 'open' && dialUrls[0] === embeddedUrl && !('wsHost' in (gw.connConfig.get() ?? {})),
+    `url=${dialUrls.join(',')}`,
+  )
+  gw.disconnect()
+  await closeServer(mochServer.wss)
   await closeServer(bootGateway.wss)
   globalThis.WebSocket = originalWebSocket
 
@@ -390,7 +466,7 @@ async function main() {
   const activeAfterOpen = chat.activeSession.get()
   const activeState = activeAfterOpen ? chat.sessionsById.get()[activeAfterOpen] : undefined
   check(
-    'openOcChat recovers old OC session when Hermes session.resume returns session not found (no newChat fallback)',
+    'openOcChat opens a persisted OC session directly over HTTP without a Hermes spine',
     !!activeState &&
       !activeState.provisional &&
       !activeState.storedId.startsWith('new:') &&
@@ -399,12 +475,17 @@ async function main() {
       activeState.messages.some((m) => m.text.includes('hi back from oc')),
     `active=${activeAfterOpen} stored=${activeState?.storedId} title=${activeState?.title} msgs=${activeState?.messages.length}`,
   )
-  check('openOcChat attempted resume then recovered via createSession once', resumeCalls === 1 && createCalls === 1)
+  check(
+    'openOcChat made zero Hermes session.resume/session.create RPCs',
+    resumeCalls === 0 && createCalls === 0,
+    `resumeCalls=${resumeCalls} createCalls=${createCalls}`,
+  )
 
   const mapAfter = JSON.parse(kv.get('hermes.opencode.map.v1') ?? '{}') as Record<string, string>
   check(
-    'hermes.opencode.map.v1 migrates mapping from stale storedId to recovered storedId',
-    !mapAfter[oldStoredId] && !!activeState?.storedId && mapAfter[activeState.storedId] === ocId,
+    'hermes.opencode.map.v1 keeps the local storedId mapping for the OC session',
+    !!activeState?.storedId && mapAfter[activeState.storedId] === ocId,
+    `map=${JSON.stringify(mapAfter)}`,
   )
 
   // 2b. switchToSession directly on another mapped OpenCode storedId when Hermes returns "session not found"
@@ -440,6 +521,72 @@ async function main() {
     'switchToSession still falls back to newChat() for deleted non-OC Hermes sessions',
     !!fallbackState && fallbackState.provisional === true && fallbackState.storedId.startsWith('new:'),
   )
+
+  // ── 3. OpenCode mode must work with the Hermes gateway intentionally offline ──
+  // This is the screenshot regression: first send used to call Hermes
+  // session.create and fail with "Not connected" / "Couldn't start this chat".
+  const thinkerMod = require_('../src/lib/thinker') as typeof import('../src/lib/thinker')
+  thinkerMod.thinkerAtom.set('opencode')
+  gw.disconnect()
+  chat.activeSession.set(null)
+  const offlineNew = await chat.newChat()
+  const offlineSid = await chat.ensureSession()
+  const offlineStored = chat.activeStoredId.get() ?? ''
+  check(
+    'OpenCode new-chat materializes locally while the Hermes gateway is offline (no Not connected)',
+    !!offlineNew &&
+      !!offlineSid &&
+      !chat.sessionsById.get()[offlineSid]?.provisional &&
+      offlineStored.startsWith('oclocal:') &&
+      chat.thinkerForChat(offlineStored) === 'opencode',
+    `sid=${offlineSid} stored=${offlineStored}`,
+  )
+  chat.activeSession.set(null)
+  let offlineResumeErr: unknown = null
+  try {
+    await chat.switchToSession(offlineStored)
+  } catch (e) {
+    offlineResumeErr = e
+  }
+  const offlineResumed = chat.activeSession.get() ? chat.sessionsById.get()[chat.activeSession.get()!] : undefined
+  check(
+    'OpenCode stored chat resumes locally while the Hermes gateway is offline',
+    offlineResumeErr === null &&
+      !!offlineResumed &&
+      !offlineResumed.detached &&
+      offlineResumed.storedId === offlineStored,
+    `err=${String(offlineResumeErr)} sid=${chat.activeSession.get()}`,
+  )
+  const workspaceMod = require_('../src/lib/workspace') as typeof import('../src/lib/workspace')
+  workspaceMod.projectsAtom.set([])
+  workspaceMod.activeProjectIdAtom.set(null)
+  let localCreateErr: unknown = null
+  try {
+    await workspaceMod.createProject('Test')
+  } catch (e) {
+    localCreateErr = e
+  }
+  await new Promise((r) => setTimeout(r, 10))
+  const localProject = workspaceMod.projectsAtom.get().find((p) => p.name === 'Test')
+  check(
+    'OpenCode project creation works locally while the Hermes gateway is offline',
+    localCreateErr === null &&
+      !!localProject &&
+      workspaceMod.activeProjectIdAtom.get() === localProject.id &&
+      !localProject.primaryPath,
+    `err=${String(localCreateErr)} project=${JSON.stringify(localProject)}`,
+  )
+  workspaceMod.projectsAtom.set([])
+  workspaceMod.activeProjectIdAtom.set(null)
+  await workspaceMod.loadLocalOcProjects(true)
+  check(
+    'locally created OpenCode project persists across reload',
+    workspaceMod.projectsAtom.get().some((p) => p.id === localProject?.id) &&
+      workspaceMod.activeProjectIdAtom.get() === localProject?.id,
+    `projects=${JSON.stringify(workspaceMod.projectsAtom.get())}`,
+  )
+
+  thinkerMod.thinkerAtom.set('moch')
 
   globalThis.fetch = origFetch
   gw.disconnect()

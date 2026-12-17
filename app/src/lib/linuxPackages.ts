@@ -1,17 +1,17 @@
 /**
- * The Moch Linux guest's apt/npm catalogue (ONBOARDING-V2).
+ * The Moch Linux guest's package catalogue (ONBOARDING-V2).
  *
  * Pure data + a small runner so the wizard and Settings render the SAME
- * categories and the install is one code path. Every entry is a real package
- * name for Ubuntu 24.04 (noble) / Debian 12 (bookworm) in the guest; `kind` is
- * how it installs, not what it is.
+ * categories and the install is one code path. `install` is the apt spelling
+ * (Ubuntu 24.04 / Debian 12); `apkInstall` is the Alpine spelling — Alpine is
+ * the default guest and has no apt. `kind` is how it installs, not what it is.
  *
  * The install is deliberately NOT transactional: one failed package must not
  * roll back the rest. Each row records its own outcome and the wizard shows the
  * failures inline, with a retry for just those.
  *
  * HOW THE RUNNER WORKS: a package install cannot be one blocking RPC —
- * apt-get update + build-essential outlive any sane bridge timeout. So
+ * an update + build-essential outlive any sane bridge timeout. So
  * installPackages writes ONE shell script into the guest and starts it under
  * a WATCHER command (buildInstallWatcherCommand in ./installWatcher, BUG-147):
  * one long-lived bridge RPC that starts the installer and stays alive —
@@ -25,8 +25,9 @@
  * command builder is pure and node-safe so scripts/test-install-watcher.ts
  * pins its exact shell.
  */
-import { linuxExec } from './mochiRuntime'
+import { linuxExec, linuxStatus } from './mochiRuntime'
 import { b64encodeText } from './terminal'
+import { distroIsAlpine } from './linuxDistro'
 import {
   buildInstallWatcherCommand,
   INSTALL_DONE_MARKER,
@@ -44,6 +45,8 @@ export interface PackageItem {
   note: string
   /** apt package name(s), or the npm global spec. */
   install: string
+  /** The same packages, Alpine (apk) spelling. Omitted = same as `install`. */
+  apkInstall?: string
   kind: PackageKind
   /** Requires another id first (node for npm tools). */
   requires?: string
@@ -62,31 +65,31 @@ export const PACKAGE_CATEGORIES: PackageCategory[] = [
     id: 'languages',
     name: 'Languages',
     items: [
-      { id: 'node', name: 'Node.js + npm', note: 'JavaScript runtime and package manager', install: 'nodejs npm', kind: 'apt', default: true },
-      { id: 'python', name: 'Python 3 + pip', note: 'Scripting, data, automation', install: 'python3 python3-pip python3-venv', kind: 'apt', default: true },
-      { id: 'php', name: 'PHP', note: 'PHP 8 with the common extensions', install: 'php-cli php-mbstring php-xml php-curl', kind: 'apt' },
-      { id: 'go', name: 'Go', note: 'Compiled services and CLIs', install: 'golang-go', kind: 'apt' },
-      { id: 'rust', name: 'Rust', note: 'rustc + cargo', install: 'rustc cargo', kind: 'apt' },
-      { id: 'java', name: 'Java 17 (JDK)', note: 'JVM tooling', install: 'openjdk-17-jdk-headless', kind: 'apt' },
+      { id: 'node', name: 'Node.js + npm', note: 'JavaScript runtime and package manager', install: 'nodejs npm', apkInstall: 'nodejs npm', kind: 'apt', default: true },
+      { id: 'python', name: 'Python 3 + pip', note: 'Scripting, data, automation', install: 'python3 python3-pip python3-venv', apkInstall: 'python3 py3-pip py3-virtualenv', kind: 'apt', default: true },
+      { id: 'php', name: 'PHP', note: 'PHP 8 with the common extensions', install: 'php-cli php-mbstring php-xml php-curl', apkInstall: 'php83 php83-mbstring php83-xml php83-curl', kind: 'apt' },
+      { id: 'go', name: 'Go', note: 'Compiled services and CLIs', install: 'golang-go', apkInstall: 'go', kind: 'apt' },
+      { id: 'rust', name: 'Rust', note: 'rustc + cargo', install: 'rustc cargo', apkInstall: 'rust cargo', kind: 'apt' },
+      { id: 'java', name: 'Java 17 (JDK)', note: 'JVM tooling', install: 'openjdk-17-jdk-headless', apkInstall: 'openjdk17-jdk', kind: 'apt' },
     ],
   },
   {
     id: 'build',
     name: 'Build tools',
     items: [
-      { id: 'build-essential', name: 'Compiler + make', note: 'gcc, g++, make — needed by most native packages', install: 'build-essential', kind: 'apt', default: true },
+      { id: 'build-essential', name: 'Compiler + make', note: 'gcc, g++, make — needed by most native packages', install: 'build-essential', apkInstall: 'build-base', kind: 'apt', default: true },
       { id: 'git', name: 'Git', note: 'Clone and version control', install: 'git', kind: 'apt', default: true },
-      { id: 'cmake', name: 'CMake', note: 'C/C++ project builds', install: 'cmake pkg-config', kind: 'apt' },
-      { id: 'pkgconfig', name: 'pkg-config', note: 'Library discovery for builds', install: 'pkg-config', kind: 'apt' },
+      { id: 'cmake', name: 'CMake', note: 'C/C++ project builds', install: 'cmake pkg-config', apkInstall: 'cmake pkgconf', kind: 'apt' },
+      { id: 'pkgconfig', name: 'pkg-config', note: 'Library discovery for builds', install: 'pkg-config', apkInstall: 'pkgconf', kind: 'apt' },
     ],
   },
   {
     id: 'databases',
     name: 'Databases',
     items: [
-      { id: 'sqlite', name: 'SQLite', note: 'Single-file database', install: 'sqlite3', kind: 'apt', default: true },
-      { id: 'postgres', name: 'PostgreSQL', note: 'Full SQL server', install: 'postgresql', kind: 'apt' },
-      { id: 'redis', name: 'Redis', note: 'In-memory cache / queues', install: 'redis-server', kind: 'apt' },
+      { id: 'sqlite', name: 'SQLite', note: 'Single-file database', install: 'sqlite3', apkInstall: 'sqlite', kind: 'apt', default: true },
+      { id: 'postgres', name: 'PostgreSQL', note: 'Full SQL server', install: 'postgresql', apkInstall: 'postgresql17', kind: 'apt' },
+      { id: 'redis', name: 'Redis', note: 'In-memory cache / queues', install: 'redis-server', apkInstall: 'redis', kind: 'apt' },
     ],
   },
   {
@@ -95,10 +98,10 @@ export const PACKAGE_CATEGORIES: PackageCategory[] = [
     items: [
       { id: 'curl', name: 'curl + wget', note: 'Fetch anything', install: 'curl wget ca-certificates', kind: 'apt', default: true },
       { id: 'jq', name: 'jq', note: 'Read and shape JSON', install: 'jq', kind: 'apt', default: true },
-      { id: 'ripgrep', name: 'ripgrep + fd', note: 'Fast search', install: 'ripgrep fd-find', kind: 'apt' },
+      { id: 'ripgrep', name: 'ripgrep + fd', note: 'Fast search', install: 'ripgrep fd-find', apkInstall: 'ripgrep fd', kind: 'apt' },
       { id: 'tmux', name: 'tmux', note: 'Persistent terminal sessions', install: 'tmux', kind: 'apt' },
       { id: 'htop', name: 'htop', note: 'Process monitor', install: 'htop', kind: 'apt' },
-      { id: 'unzip', name: 'unzip + tar tools', note: 'Archives', install: 'unzip zip xz-utils', kind: 'apt', default: true },
+      { id: 'unzip', name: 'unzip + tar tools', note: 'Archives', install: 'unzip zip xz-utils', apkInstall: 'unzip zip xz', kind: 'apt', default: true },
     ],
   },
   {
@@ -139,6 +142,18 @@ export function aptCommand(selected: string[]): string | null {
   for (const item of ALL_PACKAGES) {
     if (item.kind !== 'apt' || !set.has(item.id)) continue
     for (const p of item.install.split(/\s+/)) if (p && !pkgs.includes(p)) pkgs.push(p)
+  }
+  return pkgs.length ? pkgs.join(' ') : null
+}
+
+/** apk package names (Alpine guest) for the selected ids, dependency order. */
+export function apkCommand(selected: string[]): string | null {
+  const set = new Set(selected)
+  const pkgs: string[] = []
+  for (const item of ALL_PACKAGES) {
+    if (item.kind !== 'apt' || !set.has(item.id)) continue
+    const spec = item.apkInstall ?? item.install
+    for (const p of spec.split(/\s+/)) if (p && !pkgs.includes(p)) pkgs.push(p)
   }
   return pkgs.length ? pkgs.join(' ') : null
 }
@@ -267,9 +282,9 @@ export async function readInstallLog(maxLines = 120): Promise<string> {
   const main = await tail(INSTALL_LOG_PATH, Math.min(60, maxLines))
   if (main) parts.push(`── installer log ──\n${main}`)
   const update = await tail(INSTALL_UPDATE_LOG_PATH, 15)
-  if (update && !/Reading package lists\.* Done/.test(update)) parts.push(`── apt update ──\n${update}`)
-  const apt = await tail(INSTALL_APT_LOG_PATH, 15)
-  if (apt && !/Reading package lists\.* Done/.test(apt)) parts.push(`── apt install ──\n${apt}`)
+  if (update && !/Reading package lists\.* Done/.test(update)) parts.push(`── package update ──\n${update}`)
+  const sys = await tail(INSTALL_APT_LOG_PATH, 15)
+  if (sys && !/Reading package lists\.* Done/.test(sys)) parts.push(`── package install ──\n${sys}`)
   return parts.join('\n\n').slice(-4000)
 }
 
@@ -278,9 +293,32 @@ export async function readInstallLog(maxLines = 120): Promise<string> {
  * spelled out here on purpose) so one failure never stops the rest. Stage
  * output goes to side logs; only the `MOCH:*` protocol lands in the main log
  * the RN side tails. Started by the WATCHER command (./installWatcher), which
- * keeps a live proot tracer on it until it exits — BUG-147.
+ * keeps a live proot tracer on it until it exits — BUG-147. The system stage
+ * speaks the guest's package manager: apk on the Alpine guest, apt elsewhere.
  */
-function buildInstallScript(aptIds: string[], npmItems: PackageItem[], aptPkgs: string | null): string {
+export function buildInstallScript(
+  pm: 'apt' | 'apk',
+  aptIds: string[],
+  npmItems: PackageItem[],
+  sysPkgs: string | null,
+): string {
+  // --wait: apk's database lock is non-blocking by default, and two apk
+  // writers can overlap here — the Hermes venv setup (hermes_sup.rs) apk-adds
+  // while this runner may still be live (the user can advance to the thinker
+  // step mid-install; the watcher keeps the runner alive until it exits).
+  // Both sides wait for the lock instead of failing the stage.
+  const updateCmd = pm === 'apk' ? 'apk --wait 600 update -qq' : 'apt-get update -qq'
+  const addCmdFor = (varName: string): string =>
+    pm === 'apk'
+      ? `apk --wait 1800 add --no-cache $${varName}`
+      : `apt-get install -y -qq --no-install-recommends $${varName}`
+  const addCmd = addCmdFor('sys_pkgs')
+  // Per-item package lists for the fallback path below: one item's packages,
+  // spelled for THIS guest's package manager.
+  const perItemPkgs: Record<string, string> = {}
+  for (const id of aptIds) {
+    perItemPkgs[id] = (pm === 'apk' ? apkCommand([id]) : aptCommand([id])) ?? ''
+  }
   const lines: string[] = [
     '#!/bin/sh',
     '# Moch guest installer — written by the onboarding wizard, started by the',
@@ -290,41 +328,63 @@ function buildInstallScript(aptIds: string[], npmItems: PackageItem[], aptPkgs: 
     'export DEBIAN_FRONTEND=noninteractive',
     '',
   ]
-  if (aptPkgs) {
+  if (sysPkgs) {
     lines.push(
-      `apt_pkgs="${aptPkgs}"`,
-      `apt_ids="${aptIds.join(' ')}"`,
-      'if [ -n "$apt_pkgs" ]; then',
+      `sys_pkgs="${sysPkgs}"`,
+      `sys_ids="${aptIds.join(' ')}"`,
+      'if [ -n "$sys_pkgs" ]; then',
       '  echo "MOCH:STAGE:UPDATE:START"',
       // A stale/empty resolv.conf is the classic fresh-rootfs killer (DNS
       // seeding is best-effort at bootstrap); re-seed defensively so an
-      // update failure can only be a network/apt problem, never DNS.
+      // update failure can only be a network/pm problem, never DNS.
       '  if ! grep -q "^nameserver" /etc/resolv.conf 2>/dev/null; then',
       '    printf "nameserver 8.8.8.8\\nnameserver 1.1.1.1\\n" > /etc/resolv.conf 2>/dev/null || true',
       '  fi',
       // The first update right after bootstrap often loses a race with the
       // network coming up — one retry before the items are marked failed.
-      `  apt-get update -qq >${INSTALL_UPDATE_LOG_PATH} 2>&1`,
+      `  ${updateCmd} >${INSTALL_UPDATE_LOG_PATH} 2>&1`,
       '  upd_rc=$?',
       '  if [ "$upd_rc" -ne 0 ]; then',
       '    sleep 5',
-      `    apt-get update -qq >>${INSTALL_UPDATE_LOG_PATH} 2>&1`,
+      `    ${updateCmd} >>${INSTALL_UPDATE_LOG_PATH} 2>&1`,
       '    upd_rc=$?',
       '  fi',
       `  upd_tail="$(tail -n 3 ${INSTALL_UPDATE_LOG_PATH} 2>/dev/null | tr '\\n' ' ' | cut -c1-260)"`,
       '  echo "MOCH:STAGE:APT:START"',
-      `  apt-get install -y -qq --no-install-recommends $apt_pkgs >${INSTALL_APT_LOG_PATH} 2>&1`,
-      '  apt_rc=$?',
-      `  apt_tail="$(tail -n 3 ${INSTALL_APT_LOG_PATH} 2>/dev/null | tr '\\n' ' ' | cut -c1-260)"`,
-      '  for id in $apt_ids; do',
-      '    if [ "$upd_rc" -eq 0 ] && [ "$apt_rc" -eq 0 ]; then',
-      '      echo "MOCH:ITEM:$id:OK"',
-      '    elif [ "$upd_rc" -ne 0 ]; then',
+      `  ${addCmd} >${INSTALL_APT_LOG_PATH} 2>&1`,
+      '  sys_rc=$?',
+      `  sys_tail="$(tail -n 3 ${INSTALL_APT_LOG_PATH} 2>/dev/null | tr '\\n' ' ' | cut -c1-260)"`,
+      '  if [ "$upd_rc" -ne 0 ]; then',
+      '    for id in $sys_ids; do',
       '      echo "MOCH:ITEM:$id:FAIL:update: $upd_tail"',
-      '    else',
-      '      echo "MOCH:ITEM:$id:FAIL:install: $apt_tail"',
-      '    fi',
-      '  done',
+      '    done',
+      '  elif [ "$sys_rc" -eq 0 ]; then',
+      '    for id in $sys_ids; do',
+      '      echo "MOCH:ITEM:$id:OK"',
+      '    done',
+      '  else',
+      '    # Bulk install failed: retry item by item so one bad name or',
+      '    # postinst cannot fail the whole selection — only the item that',
+      '    # actually fails below reports FAIL.',
+      '    for id in $sys_ids; do',
+      '      case "$id" in',
+      ...aptIds.map((id) => `        ${id}) item_pkgs="${perItemPkgs[id]}" ;;`),
+      '        *) item_pkgs="" ;;',
+      '      esac',
+      '      if [ -z "$item_pkgs" ]; then',
+      '        echo "MOCH:ITEM:$id:FAIL:install: no packages"',
+      '        continue',
+      '      fi',
+      `      ${addCmdFor('item_pkgs')} >>${INSTALL_APT_LOG_PATH} 2>&1`,
+      '      rc=$?',
+      `      item_tail="$(tail -n 3 ${INSTALL_APT_LOG_PATH} 2>/dev/null | tr '\\n' ' ' | cut -c1-260)"`,
+      '      if [ "$rc" -eq 0 ]; then',
+      '        echo "MOCH:ITEM:$id:OK"',
+      '      else',
+      '        echo "MOCH:ITEM:$id:FAIL:install: $item_tail"',
+      '      fi',
+      '    done',
+      '  fi',
       'fi',
       '',
     )
@@ -345,13 +405,14 @@ function buildInstallScript(aptIds: string[], npmItems: PackageItem[], aptPkgs: 
 }
 
 /**
- * Install the selection: ONE runner script in the guest (apt stage first —
- * one update + one install, apt items sharing its outcome — then each npm
- * global individually), started under the in-guest WATCHER command so a live
- * proot tracer covers the whole run (BUG-147), with UI progress still riding
- * short-timeout log tails. Returns one result per selected item; onStage
- * reports the runner's stage tokens as they change. Failures are per item,
- * never fatal to the set; the whole run is capped at 30 minutes.
+ * Install the selection: ONE runner script in the guest (system-packages
+ * stage first — one update + one install, apt/apk items sharing its outcome —
+ * then each npm global individually), started under the in-guest WATCHER
+ * command so a live proot tracer covers the whole run (BUG-147), with UI
+ * progress still riding short-timeout log tails. Returns one result per
+ * selected item; onStage reports the runner's stage tokens as they change.
+ * Failures are per item, never fatal to the set; the whole run is capped at
+ * 30 minutes.
  */
 export async function installPackages(
   selected: string[],
@@ -370,6 +431,12 @@ export async function installPackages(
   if (!wanted.length) return results
   installCancelled = false
 
+  // Which package manager does THIS guest speak? Alpine (the default guest)
+  // has no apt — apk there; Ubuntu/Debian keep apt. Defaults to apt when the
+  // status probe fails, matching the historical behaviour.
+  const st = await linuxStatus().catch(() => null)
+  const pm: 'apt' | 'apk' = distroIsAlpine(st?.distro) ? 'apk' : 'apt'
+
   const aptIds = ALL_PACKAGES.filter((i) => i.kind === 'apt' && wanted.includes(i.id)).map((i) => i.id)
   const npmItems = ALL_PACKAGES.filter((i) => i.kind === 'npm' && wanted.includes(i.id))
   const ids = [...aptIds, ...npmItems.map((i) => i.id)]
@@ -383,7 +450,7 @@ export async function installPackages(
   // mid-apt. The watcher RPC settles only when the install is over (or the
   // 30-minute window lapsed); a FAILURE settles quickly and is surfaced
   // through the poll loop below so the UI fails fast, same as before.
-  const script = buildInstallScript(aptIds, npmItems, aptCommand(wanted))
+  const script = buildInstallScript(pm, aptIds, npmItems, pm === 'apk' ? apkCommand(wanted) : aptCommand(wanted))
   let watcherError: string | null = null
   const watcher: Promise<void> = linuxExec(
     buildInstallWatcherCommand(b64encodeText(script), {

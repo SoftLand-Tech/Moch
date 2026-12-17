@@ -18,12 +18,8 @@ export const chat: Catalog = {
     'chat.model.a11y': 'Current model {model}. Tap to change',
     'chat.model.connect': 'Add key',
     'chat.model.connectA11y': 'Connect a model provider',
-    'chat.oc.oneShot': 'One-shot',
-    'chat.oc.oneShotModel': 'One-shot · {model}',
     'chat.oc.thinker': 'Model',
     'chat.oc.thinkerModel': '{model}',
-    'chat.oc.a11yOneShot': 'OpenCode one-shot, model {model}. Tap to change',
-    'chat.oc.a11yOneShotDefault': 'OpenCode one-shot. Tap to change',
     'chat.oc.a11yThinker': 'OpenCode thinker, model {model}. Tap to change',
     'chat.oc.a11yThinkerDefault': 'OpenCode thinker. Tap to change',
     'chat.bot.label': 'Bot:',
@@ -140,6 +136,13 @@ export const chat: Catalog = {
     'chat.composer.sendSteerA11y': 'Send steer',
     'chat.composer.stopA11y': 'Stop',
     'chat.composer.recordA11y': 'Record voice',
+    'chat.composer.addA11y': 'Add attachment or voice',
+    'chat.composer.menuTitle': 'Add',
+
+    // ── Floating controls ─────────────────────────────────────────────────
+    'chat.float.sidebar': 'Workspace and chats',
+    'chat.float.browser': 'Browser',
+    'chat.float.terminal': 'Terminal',
 
     // ── Alerts ────────────────────────────────────────────────────────────
     'chat.alert.attachTooLargeTitle': 'Attachment too large',
@@ -300,12 +303,8 @@ export const chat: Catalog = {
     'chat.model.a11y': 'النموذج الحالي {model}. اضغط للتغيير',
     'chat.model.connect': 'إضافة مفتاح',
     'chat.model.connectA11y': 'ربط مزوّد نماذج',
-    'chat.oc.oneShot': 'لمرة واحدة',
-    'chat.oc.oneShotModel': 'لمرة واحدة · {model}',
     'chat.oc.thinker': 'النموذج',
     'chat.oc.thinkerModel': '{model}',
-    'chat.oc.a11yOneShot': 'OpenCode لمرة واحدة، النموذج {model}. اضغط للتغيير',
-    'chat.oc.a11yOneShotDefault': 'OpenCode لمرة واحدة. اضغط للتغيير',
     'chat.oc.a11yThinker': 'مفكّر OpenCode، النموذج {model}. اضغط للتغيير',
     'chat.oc.a11yThinkerDefault': 'مفكّر OpenCode. اضغط للتغيير',
     'chat.bot.label': 'البوت:',
@@ -422,6 +421,13 @@ export const chat: Catalog = {
     'chat.composer.sendSteerA11y': 'إرسال التوجيه',
     'chat.composer.stopA11y': 'إيقاف',
     'chat.composer.recordA11y': 'تسجيل صوتي',
+    'chat.composer.addA11y': 'إضافة مرفق أو صوت',
+    'chat.composer.menuTitle': 'إضافة',
+
+    // ── عناصر تحكم عائمة ────────────────────────────────────────────────
+    'chat.float.sidebar': 'مساحة العمل والمحادثات',
+    'chat.float.browser': 'المتصفح',
+    'chat.float.terminal': 'الطرفية',
 
     // ── التنبيهات ─────────────────────────────────────────────────────────
     'chat.alert.attachTooLargeTitle': 'المرفق كبير جدًا',
@@ -582,12 +588,8 @@ export const chat: Catalog = {
     'chat.model.a11y': '当前模型 {model}。点击更改',
     'chat.model.connect': '添加密钥',
     'chat.model.connectA11y': '连接模型提供方',
-    'chat.oc.oneShot': '单次',
-    'chat.oc.oneShotModel': '单次 · {model}',
     'chat.oc.thinker': '模型',
     'chat.oc.thinkerModel': '{model}',
-    'chat.oc.a11yOneShot': 'OpenCode 单次模式，模型 {model}。点击更改',
-    'chat.oc.a11yOneShotDefault': 'OpenCode 单次模式。点击更改',
     'chat.oc.a11yThinker': 'OpenCode 思考器，模型 {model}。点击更改',
     'chat.oc.a11yThinkerDefault': 'OpenCode 思考器。点击更改',
     'chat.bot.label': '机器人：',
@@ -704,6 +706,13 @@ export const chat: Catalog = {
     'chat.composer.sendSteerA11y': '发送引导',
     'chat.composer.stopA11y': '停止',
     'chat.composer.recordA11y': '语音输入',
+    'chat.composer.addA11y': '添加附件或语音',
+    'chat.composer.menuTitle': '添加',
+
+    // ── 浮动控件 ──────────────────────────────────────────────────────────
+    'chat.float.sidebar': '工作区与对话',
+    'chat.float.browser': '浏览器',
+    'chat.float.terminal': '终端',
 
     // ── 提示对话框 ────────────────────────────────────────────────────────
     'chat.alert.attachTooLargeTitle': '附件过大',
@@ -864,12 +873,8 @@ export const chat: Catalog = {
     'chat.model.a11y': 'Modèle actuel {model}. Appuyez pour changer',
     'chat.model.connect': 'Ajouter une clé',
     'chat.model.connectA11y': 'Connecter un fournisseur de modèles',
-    'chat.oc.oneShot': 'Unique',
-    'chat.oc.oneShotModel': 'Unique · {model}',
     'chat.oc.thinker': 'Modèle',
     'chat.oc.thinkerModel': '{model}',
-    'chat.oc.a11yOneShot': 'OpenCode en mode unique, modèle {model}. Appuyez pour changer',
-    'chat.oc.a11yOneShotDefault': 'OpenCode en mode unique. Appuyez pour changer',
     'chat.oc.a11yThinker': 'Penseur OpenCode, modèle {model}. Appuyez pour changer',
     'chat.oc.a11yThinkerDefault': 'Penseur OpenCode. Appuyez pour changer',
     'chat.bot.label': 'Bot :',
@@ -986,6 +991,13 @@ export const chat: Catalog = {
     'chat.composer.sendSteerA11y': 'Envoyer l’orientation',
     'chat.composer.stopA11y': 'Arrêter',
     'chat.composer.recordA11y': 'Enregistrer la voix',
+    'chat.composer.addA11y': 'Ajouter une pièce jointe ou la voix',
+    'chat.composer.menuTitle': 'Ajouter',
+
+    // ── Contrôles flottants ───────────────────────────────────────────────
+    'chat.float.sidebar': 'Espace de travail et discussions',
+    'chat.float.browser': 'Navigateur',
+    'chat.float.terminal': 'Terminal',
 
     // ── Alertes ───────────────────────────────────────────────────────────
     'chat.alert.attachTooLargeTitle': 'Pièce jointe trop volumineuse',

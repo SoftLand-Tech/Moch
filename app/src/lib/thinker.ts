@@ -14,8 +14,18 @@
  */
 import { atom } from 'nanostores'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { log } from './log'
-import { linuxBootstrap, linuxExec, linuxStatus } from './mochiRuntime'
+import { distroIsAlpine } from './linuxDistro'
+import { disconnect as disconnectGateway } from './gateway'
+import {
+  bootstrapDefaultDistro,
+  hermesPrepare,
+  linuxExec,
+  linuxStatus,
+  nativeThinkerGet,
+  nativeThinkerSet,
+  startHermesGateway,
+  stopHermesGateway,
+} from './mochiRuntime'
 
 export type Thinker = 'moch' | 'opencode'
 
@@ -26,14 +36,52 @@ export const thinkerAtom = atom<Thinker>('moch')
 export async function loadThinker(): Promise<void> {
   try {
     const saved = await AsyncStorage.getItem(THINKER_KEY)
-    if (saved === 'moch' || saved === 'opencode') thinkerAtom.set(saved)
+    if (saved === 'moch' || saved === 'opencode') {
+      thinkerAtom.set(saved)
+      // Keep the native mirror in sync so a process restart after an upgrade
+      // knows which gateway (if any) Application.onCreate should boot.
+      void nativeThinkerSet(saved)
+      if (saved === 'opencode') {
+        // Upgrade path: the native pref may still say moch on the first run
+        // after this build lands, so Application.onCreate started Hermes.
+        // Stop it now — OpenCode mode never waits on it.
+        void stopHermesGateway()
+        disconnectGateway()
+      }
+      return
+    }
   } catch {
-    // default moch
+    // fall back to native pref below
+  }
+  const native = await nativeThinkerGet()
+  if (native === 'moch' || native === 'opencode') {
+    thinkerAtom.set(native)
+    if (native === 'opencode') {
+      void stopHermesGateway()
+      disconnectGateway()
+    }
+    try {
+      await AsyncStorage.setItem(THINKER_KEY, native)
+    } catch {}
   }
 }
 
 export async function setThinker(t: Thinker): Promise<void> {
   thinkerAtom.set(t)
+  // Native write first + awaited: the choice must survive an immediate restart
+  // (Hermes gate in Application.onCreate reads this pref synchronously).
+  try {
+    await nativeThinkerSet(t)
+  } catch {}
+  if (t === 'moch') {
+    void startHermesGateway()
+  } else {
+    // OpenCode owns its own native server path. Cancel any in-flight Hermes
+    // boot wait and stop a Hermes gateway left over from a Moch session so it
+    // cannot compete with OpenCode startup for proot/CPU.
+    void stopHermesGateway()
+    disconnectGateway()
+  }
   try {
     await AsyncStorage.setItem(THINKER_KEY, t)
   } catch {
@@ -42,8 +90,9 @@ export async function setThinker(t: Thinker): Promise<void> {
 }
 
 import { File, Directory, Paths } from 'expo-file-system'
-import { opencodePassword, opencodeBasicAuth, OC_PORT } from './opencodeSecret'
+import { opencodePassword, OC_PORT } from './opencodeSecret'
 import { ocEnsureServer } from './opencodeClient'
+import { OC_BINARY_PROBE } from './ocLaunch'
 
 export { opencodePassword }
 
@@ -53,32 +102,6 @@ export { opencodePassword }
  * restart of the app re-attaches instead of leaking a new server per launch.
  */
 const OC_MODEL_KEY = 'hermes.opencode.model.v1'
-const OC_ONESHOT_KEY = 'hermes.opencode.oneshot.v1'
-
-/**
- * One-shot mode: the guest server cannot run on this phone (Bun crashes
- * under proot), so chat drives `opencode run` per turn instead. No server,
- * no streaming, no interactive permissions — same models, whole answers.
- * Decided once (server start failed) and persisted; Settings can retry.
- */
-export const ocOneShotAtom = atom<boolean>(false)
-
-export async function loadOpencodeOneShot(): Promise<void> {
-  try {
-    ocOneShotAtom.set((await AsyncStorage.getItem(OC_ONESHOT_KEY)) === '1')
-  } catch {
-    ocOneShotAtom.set(false)
-  }
-}
-
-export async function setOpencodeOneShot(v: boolean): Promise<void> {
-  ocOneShotAtom.set(v)
-  try {
-    await AsyncStorage.setItem(OC_ONESHOT_KEY, v ? '1' : '0')
-  } catch {
-    // apply for this run
-  }
-}
 
 export const opencodeModelAtom = atom<string>('')
 
@@ -108,10 +131,66 @@ export async function guestRun(command: string, timeoutMs = 60_000): Promise<Gue
   return { ok: !!r.ok, code: r.ok ? 0 : 1, stdout: r.stdout ?? '', stderr: r.stderr ?? (r.error ?? '') }
 }
 
-/** True when the guest has a working opencode binary. */
+/** Last positive opencodeInstalled() probe (epoch ms); 0 = never. */
+let ocInstalledCacheAt = 0
+
+/** Test seam — forget the cached positive probe (tests flip guest state). */
+export function _resetOpencodeInstalledCacheForTests(): void {
+  ocInstalledCacheAt = 0
+}
+
+/**
+ * Host-side paths under the guest rootfs where the OpenCode binary can live.
+ * Mirrors OC_BINARY_PROBE and opencode_sup.rs. We check these directly on the
+ * host filesystem before ever spawning proot: on app restart a guest exec
+ * (`opencode --version` under proot + Bun) is seconds of startup latency
+ * before the server is even typed.
+ */
+const OC_HOST_BINARY_PATHS = [
+  'usr/local/bin/opencode',
+  'root/.opencode/bin/opencode',
+  'root/.local/bin/opencode',
+  'opt/opencode/bin/opencode',
+  'usr/bin/opencode',
+  'bin/opencode',
+] as const
+
+function opencodeInHostRootfs(): boolean {
+  try {
+    const hermesDir = new Directory(Paths.document, '.hermes')
+    const rootfs = new Directory(new Directory(hermesDir, 'linux'), 'rootfs')
+    if (!rootfs.exists) return false
+    for (const rel of OC_HOST_BINARY_PATHS) {
+      try {
+        if (new File(rootfs, rel).exists) return true
+      } catch {}
+    }
+  } catch {}
+  return false
+}
+
+/**
+ * True when the guest has a working opencode binary. Positive results are
+ * cached for a minute: onboarding probes at mount and the ensure path probes
+ * again, and each probe is a proot spawn plus a Bun `--version` exec —
+ * seconds apiece on a phone. Misses are never cached (installing from the
+ * terminal between checks must be seen immediately). The probe itself
+ * checks known install locations, not just PATH (see OC_BINARY_PROBE).
+ *
+ * Fast path: inspect the guest rootfs on the host first (milliseconds, no
+ * proot). Only fall back to the guest-shell probe when the binary is not at
+ * a known drop location.
+ */
 export async function opencodeInstalled(): Promise<boolean> {
-  const r = await guestRun('command -v opencode >/dev/null 2>&1 && opencode --version 2>/dev/null | head -1')
-  return r.ok && r.stdout.trim().length > 0
+  if (ocInstalledCacheAt && Date.now() - ocInstalledCacheAt < 60_000) return true
+  if (opencodeInHostRootfs()) {
+    ocInstalledCacheAt = Date.now()
+    return true
+  }
+  const r = await guestRun(OC_BINARY_PROBE, 20_000)
+  const ok = r.ok && r.stdout.trim().length > 0
+  if (ok) ocInstalledCacheAt = Date.now()
+  return ok
 }
 
 /**
@@ -121,7 +200,8 @@ export async function opencodeInstalled(): Promise<boolean> {
  * app's own filesystem — Chaquopy HOME and Expo Paths.document are the same
  * app-internal dir), then untarred in the guest. A freshly bootstrapped
  * rootfs has NO curl/wget, so the guest can never fetch it itself — and the
- * OpenCode choice must not depend on apt.
+ * OpenCode choice must not depend on apt/apk. The Alpine guest (musl) gets
+ * the -musl build; the glibc build dies at loader resolution there.
  */
 export async function installOpencode(onProgress?: (pct: number) => void): Promise<GuestRunResult> {
   const hermesDir = new Directory(Paths.document, '.hermes')
@@ -133,11 +213,14 @@ export async function installOpencode(onProgress?: (pct: number) => void): Promi
   if (!tmpDir.exists) {
     return { ok: false, code: 1, stdout: '', stderr: 'The Linux guest looks broken (/tmp is missing) — reinstall it under Settings → Runtime & agent.' }
   }
+  const st = await linuxStatus().catch(() => null)
+  const alpine = distroIsAlpine(st?.distro)
+  const variant = alpine ? 'opencode-linux-arm64-musl.tar.gz' : 'opencode-linux-arm64.tar.gz'
   const dest = new File(tmpDir, 'opencode-arm64.tgz')
   try {
     if (dest.exists) dest.delete()
     const task = File.createDownloadTask(
-      'https://opencode.ai/update/api/latest/cli/opencode/opencode-linux-arm64.tar.gz',
+      `https://opencode.ai/update/api/latest/cli/opencode/${variant}`,
       dest,
       {
         onProgress: (p) => {
@@ -151,18 +234,24 @@ export async function installOpencode(onProgress?: (pct: number) => void): Promi
     return { ok: false, code: 1, stdout: '', stderr: `Downloading OpenCode failed: ${e instanceof Error ? e.message : String(e)}` }
   }
   // Untar in the guest, then verify — the only shell the guest must run.
-  const r = await guestRun(
-    [
-      'set -e',
-      'mkdir -p /usr/local/bin',
-      'tar xzf /tmp/opencode-arm64.tgz -C /usr/local/bin opencode',
-      'chmod +x /usr/local/bin/opencode',
-      'rm -f /tmp/opencode-arm64.tgz',
-      'opencode --version',
-    ].join(' && '),
-    240_000,
+  const guestSteps = ['set -e', 'mkdir -p /usr/local/bin']
+  if (alpine) {
+    // The musl build's NEEDED list includes libstdc++.so.6 (verified against
+    // the published tarball), and a stock Alpine minirootfs ships neither
+    // g++ nor its runtime — install it before the binary's first exec
+    // (--version). --wait matches the other apk writers; a failure here
+    // still surfaces at the version probe below.
+    guestSteps.push('apk --wait 1800 add --no-cache libstdc++')
+  }
+  guestSteps.push(
+    'tar xzf /tmp/opencode-arm64.tgz -C /usr/local/bin opencode',
+    'chmod +x /usr/local/bin/opencode',
+    'rm -f /tmp/opencode-arm64.tgz',
+    'opencode --version',
   )
+  const r = await guestRun(guestSteps.join(' && '), 240_000)
   try { if (dest.exists) dest.delete() } catch {}
+  if (r.ok) ocInstalledCacheAt = Date.now()
   return r
 }
 
@@ -200,7 +289,9 @@ async function runEnsureOpencodeInstalled(
       }
     }
     onStage('guest')
-    const boot = await linuxBootstrap('ubuntu-24.04')
+    // bootstrapDefaultDistro: an OTA JS on a pre-Alpine native gets
+    // "unsupported distro" for 'alpine' and falls back to ubuntu-24.04.
+    const boot = await bootstrapDefaultDistro()
     if (!boot || !boot.ok) {
       const stepDetail = boot?.steps && boot.steps !== '[]' ? boot.steps : ''
       return { ok: false, code: 1, stdout: '', stderr: stepDetail || 'Failed to install the Linux guest.' }
@@ -274,26 +365,6 @@ export async function ensureOpencodeInstalled(opts?: EnsureOpencodeOptions): Pro
   }
 }
 
-/** Health probe against the guest server, done FROM THE PHONE (RN fetch): proot
- * shares the phone's network namespace so the guest's loopback IS the phone's,
- * and a fresh rootfs has no curl to probe with. (Callers use ocAlive in
- * opencodeClient.ts now; kept here only if the gateway path needs it.) */
-export async function ocHealthy(timeoutMs = 5000): Promise<boolean> {
-  try {
-    const auth = opencodeBasicAuth(await opencodePassword())
-    const ctrl = new AbortController()
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs)
-    const res = await fetch(`http://127.0.0.1:${OC_PORT}/api/info`, {
-      headers: { Authorization: auth },
-      signal: ctrl.signal,
-    })
-    clearTimeout(timer)
-    return res.ok
-  } catch {
-    return false
-  }
-}
-
 /**
  * Start (or re-attach to) the guest OpenCode server. Thin wrapper over
  * ocEnsureServer — the ONE launch path (typed into the terminal session
@@ -355,39 +426,66 @@ export async function diagnoseOpencodeServer(): Promise<OcDiagnosis> {
   return { ok: r.ok, report: body || '(the guest returned nothing — the bridge itself may be down)' }
 }
 
-export interface OcRunProbe {
-  ok: boolean
-  /** Did the model answer with the exact marker (Bun survived + model works)? */
-  marker: boolean
-  /** Verbatim transcript for the diagnostics view. */
-  report: string
-}
+/** Shell script that provisions the Moch/Hermes Python runtime inside the
+ * guest. Run through the normal linuxExec bridge with a long timeout so the
+ * actual apk/pip output (and failures) come back to the UI instead of being
+ * hidden behind a native retry/state race. */
+const MOCH_RUNTIME_SETUP_SH = `set -e
+if [ ! -f /opt/moch-hermes/app/requirements-guest.txt ]; then
+  echo "Moch runtime bundle is missing from the guest" >&2
+  exit 9
+fi
+if command -v apk >/dev/null 2>&1; then
+  if ! command -v bash >/dev/null 2>&1; then
+    apk --wait 1800 add --no-cache bash
+  fi
+  if ! command -v rg >/dev/null 2>&1; then
+    apk --wait 1800 add --no-cache ripgrep
+  fi
+  if ! command -v python3 >/dev/null 2>&1 || ! command -v pip3 >/dev/null 2>&1 || ! python3 -m virtualenv --version >/dev/null 2>&1; then
+    apk --wait 1800 add --no-cache python3 py3-pip py3-virtualenv ca-certificates
+  fi
+  VENV="python3 -m virtualenv"
+else
+  if ! command -v python3 >/dev/null 2>&1 || ! python3 -m venv --help >/dev/null 2>&1 || ! python3 -m pip --version >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends python3 python3-venv python3-pip ca-certificates
+  fi
+  VENV="python3 -m venv"
+fi
+if [ ! -x /opt/moch-hermes/venv/bin/python3 ]; then
+  $VENV /opt/moch-hermes/venv || exit 3
+fi
+/opt/moch-hermes/venv/bin/pip install --no-cache-dir --prefer-binary -r /opt/moch-hermes/app/requirements-guest.txt
+/opt/moch-hermes/venv/bin/python3 -m compileall -q /opt/moch-hermes/app/moch /opt/moch-hermes/app/hermes-src || true
+/opt/moch-hermes/venv/bin/python3 -c 'import fastapi'
+echo MOCH_HERMES_READY
+`
 
 /**
- * One-shot smoke test: `opencode run` in the guest with no server involved.
- * Answers the fork in the road — if the *server* crashes under proot but the
- * one-shot CLI survives, chat can fall back to a session-pinned `run` per
- * turn; if this crashes too, OpenCode cannot execute on this phone at all.
- * Manual trigger only (it spends a real model call).
+ * Explicitly provision + start the Moch (Hermes) runtime in the guest.
+ * Runs the setup visible through linuxExec (real staged errors), then starts
+ * the supervised gateway. Safe to call repeatedly: the script fast-forwards
+ * when the venv/packages already exist.
  */
-export async function probeOpencodeRun(): Promise<OcRunProbe> {
-  const r = await guestRun('cd /root && opencode run "Reply with exactly: PROOT_OK"', 150_000)
-  const out = [r.stdout, r.stderr].filter(Boolean).join('\n').trim().slice(-2000)
-  const marker = out.includes('PROOT_OK')
-  const report = [
-    `exit: ${r.ok ? '0 (clean)' : `FAILED (code ${r.code})`}`,
-    `marker PROOT_OK: ${marker ? 'YES — one-shot works' : 'NO'}`,
-    '--- output ---',
-    out || '(empty)',
-  ].join('\n')
-  return { ok: r.ok, marker, report }
+export async function provisionMochRuntime(): Promise<GuestRunResult> {
+  const prep = await hermesPrepare().catch(() => null)
+  if (prep && !prep.ok) {
+    return { ok: false, code: 1, stdout: '', stderr: prep.error || 'Could not prepare the Moch runtime bundle.' }
+  }
+  const r = await guestRun(MOCH_RUNTIME_SETUP_SH, 1_800_000)
+  if (!r.ok) {
+    const detail = (r.stderr || r.stdout || '').trim().slice(-1500)
+    return { ...r, stderr: detail || r.stderr || 'Installing the Moch runtime failed.' }
+  }
+  const started = await startHermesGateway().catch(() => false)
+  if (!started) {
+    return { ok: false, code: 1, stdout: r.stdout, stderr: 'Moch runtime installed, but the embedded gateway could not be started.' }
+  }
+  return { ok: true, code: 0, stdout: 'installed', stderr: '' }
 }
 
 export function opencodeBaseUrl(): string {
   return `http://127.0.0.1:${OC_PORT}`
-}
-
-/** Log one line without leaking the password. */
-export function logOpencode(msg: string): void {
-  log('info', 'opencode', msg)
 }

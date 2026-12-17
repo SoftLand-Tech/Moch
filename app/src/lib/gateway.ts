@@ -14,12 +14,22 @@ export { normalizeHost } from './transportGate'
 // redaction) moved to dialTransport.ts — pure, node-loadable for the same
 // reason; redactedUrl stays re-exported for gateway's existing callers.
 export { redactedUrl } from './dialTransport'
-import { buildDialUrl, buildDialHeaders, decideForegroundAction, isHandshakeRefusal, redactedUrl } from './dialTransport'
+import { buildDialUrl, buildDialHeaders, decideForegroundAction, isHandshakeRefusal, mochWsHost, redactedUrl, sanitizeWsHost, withWsHost } from './dialTransport'
 
 export interface ConnConfig {
   host: string // "127.0.0.1:9119" or "myserver.tailnet.ts.net:443"
   token: string
   tls: boolean
+  /**
+   * The WebSocket dial target, when it differs from `host` (the in-process
+   * Moch gateway — docs/RUST-GATEWAY.md §7). Set only for the embedded
+   * runtime, to `127.0.0.1:<mochPort>`, and only by dial() from the LIVE
+   * runtime info. `host` keeps its meaning: REST calls (http.ts) and the
+   * backend fingerprint (backendIdentity.ts) keep using it, so `wsHost` is
+   * never an identity host and is never persisted. Absent (older runtime,
+   * gateway not ready) → the socket dials `host`, exactly as before.
+   */
+  wsHost?: string
   /** Machine label for the saved list (from the QR's name=). Optional. */
   name?: string
   /** C-05 (#95): set ONLY after the user explicitly confirmed a plaintext
@@ -59,6 +69,12 @@ export const connectionState = atom<ConnectionState>('idle')
 export const connConfig = atom<ConnConfig | null>(null)
 export const gatewayError = atom<string | null>(null)
 export const reconnectAttempt = atom(0)
+/** True while `connectThisPhone` is waiting for the embedded runtime's
+ *  gateway to come up — the window where `connectionState` is still `idle`
+ *  (nothing has been dialed yet) but the agent IS starting. The boot banner
+ *  reads it so "Starting your agent…" shows from the first frame of boot,
+ *  not only once the first dial begins. */
+export const embeddedBootPending = atom(false)
 /** True while an automatic reconnect timer is armed. The boot veil uses this
  *  with `reconnectAttempt` to distinguish "the first refusal is being retried
  *  right now" (keep showing the connecting treatment) from a terminal failure
@@ -115,7 +131,7 @@ async function waitForEmbeddedReady(opts: {
   pollMs: number
   foregroundGraceMs?: number
   shouldAbort?: () => boolean
-}): Promise<{ ready: boolean; running: boolean; port: number; token: string } | null> {
+}): Promise<{ ready: boolean; running: boolean; port: number; token: string; wsHost?: string } | null> {
   let deadline = Date.now() + opts.timeoutMs
   let grantedForegroundGrace = false
   const foregroundGraceMs = opts.foregroundGraceMs ?? 0
@@ -123,7 +139,11 @@ async function waitForEmbeddedReady(opts: {
     const g = await getEmbeddedGateway().catch(() => null)
     if (g?.error) throw new Error(`embedded runtime failed: ${String(g.error).slice(0, 400)}`)
     if (g?.running && g.ready && g.port && g.token) {
-      return { ready: true, running: true, port: g.port, token: g.token }
+      // The Moch gateway's dial target rides along with the probe that wins
+      // the wait: it is the freshest reading at connect time. A dial that
+      // began while the runtime was still initialising has none of its own.
+      const wsHost = mochWsHost(g)
+      return { ready: true, running: true, port: g.port, token: g.token, ...(wsHost ? { wsHost } : {}) }
     }
     return null
   }
@@ -218,10 +238,15 @@ export function validateConfig(c: ConnConfig): ConnConfig {
   if (!token) throw new Error('Enter the token.')
   if (token.length > 4096) throw new Error('Token too long.')
   const name = (c.name ?? '').trim().slice(0, 40)
+  // The Moch gateway's dial target survives validation only as a loopback
+  // host; anything else (absent, stale, foreign) is dropped, and the socket
+  // dials `host` as it always did.
+  const wsHost = sanitizeWsHost(c.wsHost)
   return {
     host, token, tls: !!c.tls,
     ...(name ? { name } : {}),
     ...(c.plaintextConfirmed ? { plaintextConfirmed: true } : {}),
+    ...(wsHost ? { wsHost } : {}),
   }
 }
 
@@ -644,6 +669,12 @@ async function dial(c: ConnConfig, opts?: { isRetry?: boolean; plaintextConfirme
     const gw = await getEmbeddedGateway().catch(() => null)
     if (gen !== connectGen || manualClose) return
     if (gw?.token) c = { ...c, token: gw.token }
+    // Same discipline for the Moch gateway's dial target (docs/RUST-GATEWAY.md
+    // §7): the LIVE value replaces whatever an earlier dial left on the
+    // config — set while the gateway is ready, REMOVED when the runtime is
+    // older than the gateway or it is not ready, so the socket falls back to
+    // Hermes' port. This runs on every dial (boot connect and each reconnect).
+    c = withWsHost(c, mochWsHost(gw))
     if (gw !== null) wantLocalBoot = true
     // Wait out the runtime boot (first launch extracts assets for tens of
     // seconds) instead of burning reconnect attempts; surface a runtime boot
@@ -658,11 +689,20 @@ async function dial(c: ConnConfig, opts?: { isRetry?: boolean; plaintextConfirme
       })
       if (gen !== connectGen || manualClose) return
       if (readyGw) {
-        c = { ...c, token: readyGw.token }
+        // Token and dial target from the same reading, taken after the wait.
+        c = withWsHost({ ...c, token: readyGw.token }, readyGw.wsHost)
       } else {
         const latest = await getEmbeddedGateway().catch(() => null)
         if (latest !== null && !latest.ready) {
-          throw new Error('The on-phone agent is still starting — try again in a moment.')
+          // A recorded boot failure names its cause; without one the runtime is
+          // genuinely still starting. Say which, and keep it on gatewayError so
+          // the chat banner shows it rather than a permanent "Starting…".
+          const cause = latest.error ? String(latest.error).slice(0, 400) : ''
+          const msg = cause
+            ? `The on-phone agent failed to start: ${cause}`
+            : 'The on-phone agent is still starting — try again in a moment.'
+          gatewayError.set(`127.0.0.1 — ${msg}`)
+          throw new Error(msg)
         }
       }
     } finally {
@@ -821,12 +861,18 @@ export function connectThisPhone(opts?: { timeoutMs?: number; pollMs?: number })
   wantLocalBoot = true
   const t0 = Date.now()
   const run = (async () => {
-    const gw = await waitForEmbeddedReady({
-      timeoutMs,
-      pollMs,
-      foregroundGraceMs: 15_000,
-      shouldAbort: () => manualClose,
-    })
+    embeddedBootPending.set(true)
+    let gw: Awaited<ReturnType<typeof waitForEmbeddedReady>> = null
+    try {
+      gw = await waitForEmbeddedReady({
+        timeoutMs,
+        pollMs,
+        foregroundGraceMs: 15_000,
+        shouldAbort: () => manualClose,
+      })
+    } finally {
+      embeddedBootPending.set(false)
+    }
     if (manualClose) return
     if (!gw) {
       throw new Error('The on-phone agent is still starting — try again in a moment.')
