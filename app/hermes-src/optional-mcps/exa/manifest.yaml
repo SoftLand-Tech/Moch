@@ -1,0 +1,25 @@
+# Exa hosted remote MCP server (keyless tier; OAuth/API key optional).
+manifest_version: 1
+
+name: exa
+description: >-
+  Web search and page fetching from Exa's hosted MCP server (keyless free
+  tier, rate-limited).
+source: https://docs.exa.ai/reference/exa-mcp
+
+transport:
+  type: http
+  url: https://mcp.exa.ai/mcp
+
+auth:
+  type: none
+
+suggest:
+  keywords:
+    - exa
+    - web search
+  hosts:
+    - exa.ai
+
+post_install: |
+  No account or key is needed for the rate-limited keyless tier.

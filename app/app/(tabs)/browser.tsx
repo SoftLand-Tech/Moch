@@ -62,6 +62,7 @@ import {
   takeoverBrowserTask,
   type BrowserTaskState,
 } from '../../src/lib/browserTask'
+import { checkTabWatch } from '../../src/lib/openInBrowser'
 
 /**
  * Moch Browser (BUILD-PLAN.md B1) — the visible, multi-tab WebView pool the
@@ -125,7 +126,6 @@ export default function Browser() {
   const dir = useDir()
   const insets = useSafeAreaInsets()
   const router = useRouter()
-  const shell = useScreenShell()
   // BUG-133: tapping a web-page input (a search box in the page itself) opens
   // the IME over the pool with no inset handling anywhere — react-native-
   // webview has none built-in under edge-to-edge. The chat-pad pattern on
@@ -340,6 +340,10 @@ export default function Browser() {
   const onNavState = useCallback(
     (tabId: string, nav: WebViewNavigation) => {
       const url = nav.url ?? ''
+      // One-shot return trip (openInBrowser's TabWatch, e.g. an OAuth sign-in
+      // callback): the watcher closed the tab and sent the user back — skip
+      // this tab's store updates for that navigation.
+      if (url && checkTabWatch(tabId, url)) return
       if (url) liveUrls.current[tabId] = url
       navFlags.current[tabId] = { canGoBack: nav.canGoBack, canGoForward: nav.canGoForward }
       if (tabId === activeTabId.get()) syncNavFlags(tabId)
@@ -547,42 +551,7 @@ export default function Browser() {
           {/* Floating controls (SPEC-NEXT §5): sidebar pill at the start,
               Browser + Terminal pill group at the end. The highlighted icon is
               the state; the address pill sits underneath. */}
-          <View
-            style={[s.floats, { top: insets.top + 6, flexDirection: dir.row }]}
-            pointerEvents="box-none"
-          >
-            <View style={[s.pgroup, { flexDirection: dir.row }]}>
-              <Pressable
-                onPress={() => shell?.openDrawer()}
-                hitSlop={4}
-                accessibilityRole="button"
-                accessibilityLabel={t('chat.float.sidebar')}
-                style={({ pressed }) => [s.pbtn, pressed && s.pressed]}
-              >
-                <Icon name="panel-left" size={19} color={C.text} />
-              </Pressable>
-            </View>
-            <View style={[s.pgroup, { flexDirection: dir.row }]}>
-              <Pressable
-                onPress={() => router.navigate('/(tabs)/browser')}
-                hitSlop={4}
-                accessibilityRole="button"
-                accessibilityLabel={t('chat.float.browser')}
-                style={({ pressed }) => [s.pbtn, s.pbtnOn, pressed && s.pressed]}
-              >
-                <Icon name="globe" size={19} color={C.text} />
-              </Pressable>
-              <Pressable
-                onPress={() => router.navigate('/(tabs)/terminal')}
-                hitSlop={4}
-                accessibilityRole="button"
-                accessibilityLabel={t('chat.float.terminal')}
-                style={({ pressed }) => [s.pbtn, pressed && s.pressed]}
-              >
-                <Icon name="square-terminal" size={19} color={C.textDim} />
-              </Pressable>
-            </View>
-          </View>
+          <BrowserFloats />
           <View style={{ height: insets.top + 44 }} pointerEvents="none" />
 
           {/* TabChips strip — real tabs + the mockup's round "+" button. */}
@@ -1271,6 +1240,55 @@ const TabPage = memo(function TabPage({
     </View>
   )
 })
+
+/** Floating controls inside ScreenShell — must render as a child of the shell
+ *  to read its openDrawer context. */
+function BrowserFloats() {
+  const s = useStyles(makeS)
+  const t = useT()
+  const dir = useDir()
+  const insets = useSafeAreaInsets()
+  const router = useRouter()
+  const shell = useScreenShell()
+  return (
+    <View
+      style={[s.floats, { top: insets.top + 6, flexDirection: dir.row }]}
+      pointerEvents="box-none"
+    >
+      <View style={[s.pgroup, { flexDirection: dir.row }]}>
+        <Pressable
+          onPress={() => shell?.openDrawer()}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel={t('chat.float.sidebar')}
+          style={({ pressed }) => [s.pbtn, pressed && s.pressed]}
+        >
+          <Icon name="panel-left" size={19} color={C.text} />
+        </Pressable>
+      </View>
+      <View style={[s.pgroup, { flexDirection: dir.row }]}>
+        <Pressable
+          onPress={() => router.navigate('/(tabs)/browser')}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel={t('chat.float.browser')}
+          style={({ pressed }) => [s.pbtn, s.pbtnOn, pressed && s.pressed]}
+        >
+          <Icon name="globe" size={19} color={C.text} />
+        </Pressable>
+        <Pressable
+          onPress={() => router.navigate('/(tabs)/terminal')}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel={t('chat.float.terminal')}
+          style={({ pressed }) => [s.pbtn, pressed && s.pressed]}
+        >
+          <Icon name="square-terminal" size={19} color={C.textDim} />
+        </Pressable>
+      </View>
+    </View>
+  )
+}
 
 // ── Styles ──────────────────────────────────────────────────────────────────
 

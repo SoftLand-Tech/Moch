@@ -90,23 +90,34 @@ pub fn guest_alive(password: &str) -> bool {
 fn start_browser_stack() -> Value {
     let started = browser_mcp::ensure_started();
     let url = started.get("url").and_then(|v| v.as_str()).map(str::to_string);
-    if started.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+    let browser_ok = started.get("ok").and_then(|v| v.as_bool()) == Some(true);
+    // Project both the browser server (when up) and every custom MCP from the
+    // shared registry into opencode.json. This runs on every ensure, so a
+    // freshly installed/rebuilt guest gets the user's servers too.
+    let seed = browser_mcp::seed_opencode_config_with(if browser_ok { url.as_deref() } else { None });
+    let mut obj = started.as_object().cloned().unwrap_or_default();
+    obj.remove("url");
+    obj.insert("seed".to_string(), seed.clone());
+    if browser_ok {
         if let Some(url) = url {
-            let seed = browser_mcp::seed_opencode_config(&url);
-            let mut obj = started.as_object().cloned().unwrap_or_default();
             // The URL carries the server token: this object travels back to the
             // app layer as status, so it stops here. `port` replaces it for the
             // status readers that predate the URL (TS + Kotlin type it).
             if let Some(port) = url.rsplit_once(':').and_then(|(_, rest)| rest.split('/').next()) {
                 obj.insert("port".to_string(), json!(port.parse::<u16>().unwrap_or(0)));
             }
-            obj.remove("url");
-            obj.insert("seed".to_string(), seed);
-            return json!({ "browser_mcp": Value::Object(obj) });
         }
+        if seed.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+            // Surface a config-write failure through the browser_mcp status
+            // the app already logs instead of hiding it in the nested seed.
+            obj.insert("ok".to_string(), json!(false));
+            obj.insert(
+                "error".to_string(),
+                seed.get("error").cloned().unwrap_or_else(|| json!("opencode.json seeding failed")),
+            );
+        }
+        return json!({ "browser_mcp": Value::Object(obj) });
     }
-    let mut obj = started.as_object().cloned().unwrap_or_default();
-    obj.remove("url");
     json!({ "browser_mcp": Value::Object(obj) })
 }
 

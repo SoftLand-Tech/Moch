@@ -481,6 +481,27 @@ export async function ocEnsureServer(): Promise<{ ok: boolean; error?: string }>
 }
 
 /**
+ * Restart the guest OpenCode server so a changed `opencode.json` (newly
+ * projected MCP servers / OAuth bearer) is re-read. Sessions are persisted
+ * server-side, so chat history survives; the next send/ensure re-attaches.
+ */
+export async function restartOpencodeServer(): Promise<{ ok: boolean; error?: string }> {
+  try {
+    await stopOpencodeServer()
+  } catch {
+    // pkill best-effort — ensure below also replaces a wedged server.
+  }
+  // Let the old process release 127.0.0.1:4096 before deciding to launch.
+  await new Promise<void>((resolve) => setTimeout(resolve, 400))
+  // Restarting is an intentional launch: clear the crash-loop cooldown so the
+  // ensure path types the launch immediately instead of sitting in 'wait'.
+  try {
+    await AsyncStorage.removeItem(OC_LAST_LAUNCH_KEY)
+  } catch {}
+  return ocEnsureServer()
+}
+
+/**
  * One serialized ensure. The old path typed a fresh `opencode serve` line
  * into the user's terminal on EVERY call — even when the server was already
  * healthy — so the Terminal screen filled with repeated launch commands,

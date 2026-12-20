@@ -32,6 +32,7 @@ import { linkToast } from '../src/lib/linkToast'
 import { AgentBrowserHost } from '../src/components/AgentBrowserHost'
 import { syncBackendIdentity } from '../src/lib/backendIdentity'
 import { initListCaches } from '../src/lib/listCaches'
+import { initMcpCache } from '../src/lib/mcpState'
 import { loadLocalOcProjects } from '../src/lib/workspace'
 import { pruneRelayMedia } from '../src/lib/mediaCache'
 import { C, loadTheme, useStyles } from '../src/lib/theme'
@@ -183,6 +184,7 @@ export default function RootLayout() {
       // without delaying the dial. The gateway's own fetch corrects whatever
       // is stale once it is up.
       void initListCaches()
+      void initMcpCache()
       // OpenCode mode owns its own native server path and deliberately does
       // not boot the Hermes gateway (Application.onCreate checks the native
       // thinker pref). Waiting on connectThisPhone here would only show a

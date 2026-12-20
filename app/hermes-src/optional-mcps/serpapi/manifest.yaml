@@ -1,0 +1,32 @@
+# SerpApi hosted remote MCP server (API token).
+manifest_version: 1
+
+name: serpapi
+description: >-
+  Structured search results from Google and other engines through SerpApi.
+source: https://serpapi.com/
+
+transport:
+  type: http
+  url: https://mcp.serpapi.com/mcp
+
+auth:
+  type: api_key
+  # required: false lets install finish first; the app opens its API-key sheet
+  # right after install and saves the token via set_api_key.
+  env:
+    - name: MCP_SERPAPI_API_KEY
+      prompt: "SerpApi API key"
+      required: false
+      secret: true
+
+suggest:
+  keywords:
+    - serpapi
+    - search results
+  hosts:
+    - serpapi.com
+
+post_install: |
+  Paste a SerpApi API key in the app's API-key sheet. It is stored in .env
+  and sent as Authorization: Bearer <key>.

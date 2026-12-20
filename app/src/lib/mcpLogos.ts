@@ -30,6 +30,7 @@ export const MCP_LOGOS: Record<string, number> = {
   "figma": require("../../assets/connectors/figma.png"),
   "fireflies": require("../../assets/connectors/fireflies.png"),
   "gamma": require("../../assets/connectors/gamma.png"),
+  "github": require("../../assets/logos/github.png"),
   "gitlab": require("../../assets/connectors/gitlab.png"),
   "globalping": require("../../assets/connectors/globalping.png"),
   "grafana": require("../../assets/connectors/grafana.png"),
