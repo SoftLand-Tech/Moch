@@ -2783,7 +2783,7 @@ export async function hydrateOcHistory(liveId: string, opts?: { force?: boolean 
     // prompts, unpersisted/failed local user sends, command cards, and live
     // tails survive, while broken assistant-only caches heal from the server.
     const reconciled = appendOcAttachmentNames(
-      reconcileHistoryMessages(mapped, cur.messages, { makeId: nid }) as ChatMessage[],
+      reconcileHistoryMessages(mapped, cur.messages, { makeId: nid, preserveLocalFailures: true }) as ChatMessage[],
       attachmentNames,
     )
     const mappedUserIdx = lastIndexWhere(mapped, (m) => m.role === 'user' && m.text.trim().length > 0)

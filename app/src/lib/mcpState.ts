@@ -10,10 +10,20 @@
  * KEY NAMES only, and API keys are written straight into the machine's .env
  * via `set_api_key`.
  */
-import { atom } from 'nanostores'
+import { atom, computed } from 'nanostores'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import { isConnected, rpc } from './gateway'
 import { apiFetch } from './http'
-import { JsonRpcGatewayError, JSON_RPC_METHOD_NOT_FOUND } from '../protocol/json-rpc-gateway'
+import {
+  JsonRpcGatewayClient,
+  JsonRpcGatewayError,
+  JSON_RPC_METHOD_NOT_FOUND,
+} from '../protocol/json-rpc-gateway'
+import { RnWebSocketAdapter } from '../protocol/rn-socket'
+import { hermesEnsure, startHermesGateway, getEmbeddedGateway, stopHermesGateway } from './mochiRuntime'
+import { provisionMochRuntime, thinkerAtom } from './thinker'
+import { restartOpencodeServer } from './opencodeClient'
+import { BUNDLED_MCP_CATALOG } from './mcpCatalogBundled'
 import { log } from './log'
 
 /** One configured server — `mcp.servers.list`'s summary (no secret values). */
@@ -76,7 +86,9 @@ export interface McpTestResult {
 
 export const mcpServers = atom<McpServer[]>([])
 export const mcpRuntime = atom<Record<string, McpRuntime>>({})
-export const mcpCatalog = atom<McpCatalogEntry[]>([])
+// First paint is instant: the bundled catalog is the default until the live
+// gateway catalog (which carries installed/enabled flags) replaces it.
+export const mcpCatalog = atom<McpCatalogEntry[]>(BUNDLED_MCP_CATALOG)
 /**
  * Last `mcp.servers.list` failure message (non-`-32601`), so the screen can
  * show an error banner with Retry instead of a silent empty list.
@@ -91,18 +103,254 @@ export const mcpUnsupported = atom(false)
 export const mcpLoading = atom(false)
 export const catalogLoading = atom(false)
 
+/**
+ * Connectors backend reachability, independent of the chat transport.
+ *
+ * In Moch (Hermes) thinker mode this mirrors the normal gateway connection.
+ * In OpenCode mode the app stays off the Hermes chat socket, but the
+ * Connectors screen opens a dedicated private JSON-RPC channel to the
+ * embedded gateway (starting/provisioning the Moch runtime on demand) so the
+ * same shared MCP hub + catalog UI works for every thinker.
+ */
+export const connectorChannelOnline = atom(false)
+export const connectorConnecting = atom(false)
+export const connectorsOnline = computed(
+  [isConnected, connectorChannelOnline, thinkerAtom],
+  (gatewayOnline, connectorOnline, thinker) =>
+    thinker === 'opencode' ? connectorOnline : gatewayOnline,
+)
+
+let connectorClient: JsonRpcGatewayClient | null = null
+let connectorConfig: { host: string; token: string } | null = null
+let connectorConnectPromise: Promise<void> | null = null
+/** Bumped on close/release so an in-flight connect attempt cannot resurrect the
+ *  channel or leave the Hermes gateway running after the screen blurred. */
+let connectorGen = 0
+
+// ── Disk snapshot (instant Connectors on cold open / OpenCode mode) ────────
+// The bundled catalog paints Browse immediately; the last live servers +
+// catalog snapshot paints Yours before the dedicated gateway starts.
+const MCP_CACHE_KEY = 'hermes.mcp.cache.v1'
+let mcpCacheHydrated = false
+let mcpServersLiveLoaded = false
+let mcpCatalogLiveLoaded = false
+let mcpCacheSaveTimer: ReturnType<typeof setTimeout> | null = null
+
+function scheduleMcpCacheSave(): void {
+  if (mcpCacheSaveTimer) clearTimeout(mcpCacheSaveTimer)
+  mcpCacheSaveTimer = setTimeout(() => {
+    mcpCacheSaveTimer = null
+    void AsyncStorage.setItem(
+      MCP_CACHE_KEY,
+      JSON.stringify({
+        servers: mcpServers.get(),
+        catalog: mcpCatalog.get(),
+        savedAt: Date.now(),
+      }),
+    ).catch(() => {})
+  }, 400)
+}
+
+/** Hydrate the last live MCP list snapshot, once per app run. Never blocks or
+ *  throws; live gateway loads overwrite only what they actually fetched. */
+export async function initMcpCache(): Promise<void> {
+  if (mcpCacheHydrated) return
+  mcpCacheHydrated = true
+  try {
+    const raw = await AsyncStorage.getItem(MCP_CACHE_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw) as {
+      servers?: McpServer[]
+      catalog?: McpCatalogEntry[]
+    } | null
+    if (!parsed) return
+    if (!mcpServersLiveLoaded && Array.isArray(parsed.servers) && parsed.servers.length) {
+      mcpServers.set(parsed.servers.filter((s) => s && typeof s.name === 'string'))
+    }
+    if (!mcpCatalogLiveLoaded && Array.isArray(parsed.catalog) && parsed.catalog.length) {
+      mcpCatalog.set(parsed.catalog.filter((e) => e && typeof e.name === 'string'))
+    }
+  } catch (err) {
+    log('info', 'mcp', `cache hydrate failed: ${String(err)}`)
+  }
+}
+
+function closeConnectorChannel(): void {
+  connectorGen++
+  connectorChannelOnline.set(false)
+  connectorConnecting.set(false)
+  connectorConfig = null
+  connectorConnectPromise = null
+  try { connectorClient?.close() } catch {}
+  connectorClient = null
+}
+
+// Switching thinkers always tears down any dedicated connector socket; the
+// next Connectors visit in OpenCode mode opens a fresh one, and Moch mode
+// uses the regular gateway connection instead.
+thinkerAtom.listen(() => {
+  closeConnectorChannel()
+})
+
+/** Ensure the embedded connectors backend is up and connected in OpenCode mode. */
+export async function connectConnectorsBackend(): Promise<void> {
+  if (thinkerAtom.get() !== 'opencode') return
+  if (connectorClient?.connectionState === 'open' && connectorConfig) {
+    connectorChannelOnline.set(true)
+    return
+  }
+  if (connectorConnectPromise) return connectorConnectPromise
+  const gen = connectorGen
+  const stale = () => gen !== connectorGen || thinkerAtom.get() !== 'opencode'
+  const run = (async () => {
+    connectorConnecting.set(true)
+    try {
+      let gw = await getEmbeddedGateway().catch(() => null)
+      if (stale()) return
+      const gwStarting = !!(gw && gw.running && !gw.error)
+      if (!(gw && gw.running && gw.ready && gw.port && gw.token) && !gwStarting) {
+        // Fast path: the native Rust readiness check inspects the guest venv
+        // on the host without spawning proot. When it is already provisioned
+        // we only start the gateway; only a truly missing/broken venv falls
+        // back to the visible JS provisioning script.
+        const fast = await hermesEnsure().catch(() => null)
+        if (stale()) {
+          void stopHermesGateway().catch(() => {})
+          return
+        }
+        if (fast?.ok) {
+          const started = await startHermesGateway().catch(() => false)
+          if (stale()) {
+            void stopHermesGateway().catch(() => {})
+            return
+          }
+          if (!started) throw new Error('Could not start the connectors service on this phone.')
+        } else {
+          const ensured = await provisionMochRuntime()
+          if (stale()) {
+            // The user left Connectors while provisioning was in flight — do not
+            // leave the shared Hermes gateway competing with OpenCode.
+            void stopHermesGateway().catch(() => {})
+            return
+          }
+          if (!ensured.ok) {
+            throw new Error((ensured.stderr || ensured.stdout || 'Could not start connectors without the Moch runtime.').trim())
+          }
+        }
+      }
+      const deadline = Date.now() + 150_000
+      while (Date.now() < deadline) {
+        if (stale()) return
+        gw = await getEmbeddedGateway().catch(() => null)
+        if (gw?.error && !gw.running) throw new Error(String(gw.error).slice(0, 400))
+        if (gw?.running && gw.ready && gw.port && gw.token) break
+        await new Promise<void>((resolve) => setTimeout(resolve, 250))
+      }
+      if (stale()) return
+      if (!(gw && gw.running && gw.ready && gw.port && gw.token)) {
+        throw new Error('The connector service is still starting — try again in a moment.')
+      }
+      if (!connectorClient) {
+        connectorClient = new JsonRpcGatewayClient({
+          socketFactory: (url) => new RnWebSocketAdapter(url) as unknown as WebSocket,
+          connectTimeoutMs: 12_000,
+          requestTimeoutMs: 120_000,
+          replay: false,
+        })
+        connectorClient.onState((state) => {
+          if (gen === connectorGen && thinkerAtom.get() === 'opencode') {
+            connectorChannelOnline.set(state === 'open')
+          }
+        })
+      }
+      const wsUrl = `ws://127.0.0.1:${gw.port}/api/ws?token=${encodeURIComponent(gw.token)}`
+      await connectorClient.connect(wsUrl)
+      if (stale()) {
+        closeConnectorChannel()
+        return
+      }
+      connectorConfig = { host: `127.0.0.1:${gw.port}`, token: gw.token }
+      connectorChannelOnline.set(true)
+    } catch (err) {
+      if (stale()) return
+      connectorChannelOnline.set(false)
+      throw err
+    } finally {
+      if (gen === connectorGen) connectorConnecting.set(false)
+    }
+  })()
+  let flight: Promise<void>
+  flight = run.finally(() => {
+    if (connectorConnectPromise === flight) connectorConnectPromise = null
+  })
+  connectorConnectPromise = flight
+  return flight
+}
+
+async function mcpRpc<T = unknown>(
+  method: string,
+  params: Record<string, unknown> = {},
+  timeoutMs?: number,
+): Promise<T> {
+  if (thinkerAtom.get() !== 'opencode') {
+    return timeoutMs !== undefined ? rpc<T>(method, params, timeoutMs) : rpc<T>(method, params)
+  }
+  if (connectorClient?.connectionState !== 'open') await connectConnectorsBackend()
+  const cli = connectorClient
+  if (!cli) throw new Error('Not connected')
+  return timeoutMs !== undefined
+    ? cli.request<T>(method, params, timeoutMs)
+    : cli.request<T>(method, params)
+}
+
+async function mcpApiFetch<T>(
+  path: string,
+  opts?: { method?: string; body?: unknown; timeoutMs?: number },
+): Promise<T> {
+  if (thinkerAtom.get() !== 'opencode') return apiFetch<T>(path, opts)
+  if (connectorClient?.connectionState !== 'open') await connectConnectorsBackend()
+  const cfg = connectorConfig
+  if (!cfg) throw new Error('Not connected')
+  const timeoutMs = opts?.timeoutMs ?? 30_000
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    const res = await fetch(`http://${cfg.host}${path}`, {
+      method: opts?.method ?? 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Hermes-Session-Token': cfg.token,
+      },
+      body: opts?.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      signal: ctrl.signal,
+    })
+    if (!res.ok) {
+      const text = await res.text().catch(() => '')
+      throw new Error(`HTTP ${res.status}: ${text.slice(0, 300) || res.statusText}`)
+    }
+    return (await res.json()) as T
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s: ${path}`)
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function isMethodNotFound(err: unknown): boolean {
   return err instanceof JsonRpcGatewayError && err.code === JSON_RPC_METHOD_NOT_FOUND
 }
 
 /** Config + runtime snapshot in one pass; merges status rows by name. */
 export async function loadMcpServers(): Promise<void> {
-  if (!isConnected.get()) return
+  if (!connectorsOnline.get()) return
   mcpLoading.set(true)
   try {
     const [list, status] = await Promise.all([
-      rpc<{ servers?: McpServer[] }>('mcp.servers.list', {}),
-      rpc<{ servers?: McpRuntime[] }>('mcp.servers.status', {}).catch(() => ({ servers: [] })),
+      mcpRpc<{ servers?: McpServer[] }>('mcp.servers.list', {}),
+      mcpRpc<{ servers?: McpRuntime[] }>('mcp.servers.status', {}).catch(() => ({ servers: [] })),
     ])
     const servers = list?.servers ?? []
     const runtime: Record<string, McpRuntime> = {}
@@ -111,6 +359,8 @@ export async function loadMcpServers(): Promise<void> {
     mcpRuntime.set(runtime)
     mcpUnsupported.set(false)
     mcpListError.set(null)
+    mcpServersLiveLoaded = true
+    scheduleMcpCacheSave()
   } catch (err) {
     if (isMethodNotFound(err)) {
       mcpUnsupported.set(true)
@@ -130,9 +380,9 @@ export async function loadMcpServers(): Promise<void> {
  * probe), so a mounted screen can poll it cheaply to keep statuses live.
  */
 export async function refreshMcpRuntime(): Promise<void> {
-  if (!isConnected.get()) return
+  if (!connectorsOnline.get()) return
   try {
-    const status = await rpc<{ servers?: McpRuntime[] }>('mcp.servers.status', {})
+    const status = await mcpRpc<{ servers?: McpRuntime[] }>('mcp.servers.status', {})
     const runtime: Record<string, McpRuntime> = {}
     for (const row of status?.servers ?? []) runtime[row.name] = row
     mcpRuntime.set(runtime)
@@ -143,11 +393,13 @@ export async function refreshMcpRuntime(): Promise<void> {
 
 /** Curated catalog — installed flags refresh with it. */
 export async function loadMcpCatalog(): Promise<void> {
-  if (!isConnected.get()) return
+  if (!connectorsOnline.get()) return
   catalogLoading.set(true)
   try {
     mcpCatalog.set(await fetchCatalog())
     mcpUnsupported.set(false)
+    mcpCatalogLiveLoaded = true
+    scheduleMcpCacheSave()
   } catch (err) {
     if (isMethodNotFound(err)) mcpUnsupported.set(true)
     else log('warn', 'mcp', `catalog load failed: ${String(err)}`)
@@ -177,7 +429,7 @@ interface RestCatalogEntry {
  */
 async function fetchCatalog(): Promise<McpCatalogEntry[]> {
   try {
-    const rest = await apiFetch<{ entries?: RestCatalogEntry[] }>('/api/mcp/catalog', { timeoutMs: 20_000 })
+    const rest = await mcpApiFetch<{ entries?: RestCatalogEntry[] }>('/api/mcp/catalog', { timeoutMs: 20_000 })
     return (rest?.entries ?? []).map((e) => ({
       name: e.name,
       description: e.description ?? '',
@@ -192,7 +444,7 @@ async function fetchCatalog(): Promise<McpCatalogEntry[]> {
     }))
   } catch (err) {
     log('warn', 'mcp', `REST catalog failed, falling back to RPC: ${String(err)}`)
-    const res = await rpc<{ servers?: McpCatalogEntry[] }>('mcp.catalog', {})
+    const res = await mcpRpc<{ servers?: McpCatalogEntry[] }>('mcp.catalog', {})
     return res?.servers ?? []
   }
 }
@@ -204,7 +456,7 @@ async function fetchCatalog(): Promise<McpCatalogEntry[]> {
  * and land in config a little later.
  */
 export async function installCatalogServer(name: string): Promise<void> {
-  await apiFetch<{ ok: boolean; background?: boolean }>('/api/mcp/catalog/install', {
+  await mcpApiFetch<{ ok: boolean; background?: boolean }>('/api/mcp/catalog/install', {
     method: 'POST',
     body: { name, enable: true, env: {} },
     timeoutMs: 120_000,
@@ -232,22 +484,22 @@ export async function addCustomServer(input: CustomServerInput): Promise<void> {
   }
   const params: Record<string, unknown> = { name: input.name, config }
   if (input.bearerToken) params.bearer_token = input.bearerToken
-  await rpc('mcp.servers.add', params)
+  await mcpRpc('mcp.servers.add', params)
 }
 
 /** Remove a server from the machine's config. */
 export async function removeMcpServer(name: string): Promise<void> {
-  await rpc('mcp.servers.remove', { name })
+  await mcpRpc('mcp.servers.remove', { name })
 }
 
 /** Connect once, list tools, disconnect — can take ~a minute on cold npx. */
 export async function testMcpServer(name: string): Promise<McpTestResult> {
-  return rpc<McpTestResult>('mcp.servers.test', { name })
+  return mcpRpc<McpTestResult>('mcp.servers.test', { name })
 }
 
 /** Write an API key into the machine's .env and wire the config reference. */
 export async function saveMcpApiKey(name: string, value: string): Promise<void> {
-  await rpc('mcp.servers.set_api_key', { name, value })
+  await mcpRpc('mcp.servers.set_api_key', { name, value })
 }
 
 // ── OAuth sign-in (session-backed PKCE) ─────────────────────────────────────
@@ -263,6 +515,8 @@ export interface McpOauthStart {
 export interface McpOauthPoll {
   status: 'pending' | 'approved' | 'error'
   error?: string
+  /** The gateway reports the failure here — `error` is the phone-side alias. */
+  error_message?: string
 }
 
 /**
@@ -273,17 +527,17 @@ export interface McpOauthPoll {
  * deliberately not used here — the embedded gateway is same-device.)
  */
 export async function startMcpOauth(name: string): Promise<McpOauthStart> {
-  return rpc<McpOauthStart>('mcp.servers.oauth.start', { name })
+  return mcpRpc<McpOauthStart>('mcp.servers.oauth.start', { name })
 }
 
 /** Poll an OAuth flow started for this server. */
 export async function pollMcpOauth(name: string, oauthSessionId: string): Promise<McpOauthPoll> {
-  return rpc<McpOauthPoll>('mcp.servers.oauth.poll', { name, session_id: oauthSessionId })
+  return mcpRpc<McpOauthPoll>('mcp.servers.oauth.poll', { name, session_id: oauthSessionId })
 }
 
 /** Cancel an in-flight OAuth flow, waking the gateway's callback worker. */
 export async function cancelMcpOauth(name: string, oauthSessionId: string): Promise<void> {
-  await rpc('mcp.servers.oauth.cancel', { name, session_id: oauthSessionId })
+  await mcpRpc('mcp.servers.oauth.cancel', { name, session_id: oauthSessionId })
 }
 
 /**
@@ -293,5 +547,16 @@ export async function cancelMcpOauth(name: string, oauthSessionId: string): Prom
  * Safe without a session_id: it refreshes every live session.
  */
 export async function reloadAgentMcp(): Promise<void> {
-  await rpc('reload.mcp', { confirm: true })
+  if (thinkerAtom.get() === 'opencode') {
+    // Re-import Hermes config into the shared registry + re-project into the
+    // guest's opencode.json, then restart the OpenCode server so it re-reads
+    // its mcp.servers config (it has no Hermes-style live reload).
+    await mcpRpc('moch.mcpHub.sync', {})
+    const restarted = await restartOpencodeServer()
+    if (!restarted.ok) {
+      throw new Error(restarted.error || 'Could not restart OpenCode to load connectors.')
+    }
+    return
+  }
+  await mcpRpc('reload.mcp', { confirm: true })
 }

@@ -1,0 +1,26 @@
+# Firecrawl hosted remote MCP server (OAuth endpoint).
+manifest_version: 1
+
+name: firecrawl
+description: >-
+  Scrape, search, crawl, and map the web with Firecrawl.
+source: https://docs.firecrawl.dev/mcp-server
+
+transport:
+  type: http
+  url: https://mcp.firecrawl.dev/v2/mcp-oauth
+
+auth:
+  type: oauth
+
+suggest:
+  keywords:
+    - firecrawl
+    - scrape
+    - crawl
+  hosts:
+    - firecrawl.dev
+
+post_install: |
+  On first connection the app opens the in-app browser to authorize with
+  Firecrawl. Approve access, then reload the agent so tools load.

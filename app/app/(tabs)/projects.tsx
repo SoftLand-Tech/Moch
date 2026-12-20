@@ -127,7 +127,10 @@ export default function Projects() {
   const refresh = useCallback(async () => {
     setRefreshing(true)
     try {
-      if (!ocMode) {
+      if (ocMode) {
+        await loadLocalOcProjects(true)
+        projectsErrorAtom.set(null)
+      } else {
         await refreshProjects({ force: true })
         if (isConnectedAtom.get()) await loadSessions({ force: true })
       }
@@ -141,6 +144,7 @@ export default function Projects() {
       // OpenCode thinker: keep the locally persisted project snapshot; the
       // Hermes projects.tree RPC is unavailable because that gateway is not
       // booted, and local CRUD in workspace owns OpenCode projects.
+      projectsErrorAtom.set(null)
       void loadLocalOcProjects()
       void refreshProjects()
       return
@@ -318,8 +322,9 @@ export default function Projects() {
         ) : null}
 
         {/* The red tap-to-retry only once the grace retries are spent — during
-            the window the neutral notice above stands in for it. */}
-        {error && online && !bootRetrying ? (
+            the window the neutral notice above stands in for it. OpenCode
+            projects are local state and never show a Hermes tree-load error. */}
+        {error && online && !ocMode && !bootRetrying ? (
           <Pressable
             style={({ pressed }) => [s.notice, s.noticeError, pressed && s.pressed]}
             onPress={() => void refresh()}

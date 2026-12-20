@@ -99,9 +99,9 @@ export function ageLabel(ms?: number): string {
 
 /** Drawer rows that are hermes-only surfaces — dropped in OpenCode mode. */
 // OpenCode has its own native automation scheduler, so its Automations row
-// works there too (mapped onto the screen's shape). Inbox and Library remain
-// Hermes-only surfaces.
-const OC_HIDDEN_NAV_KEYS = new Set(['inbox', 'library'])
+// works there too (mapped onto the screen's shape), and the Connectors/Library
+// row manages the shared MCP hub for every thinker. Inbox remains Hermes-only.
+const OC_HIDDEN_NAV_KEYS = new Set(['inbox'])
 
 export interface NavItem {
   key: string

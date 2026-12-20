@@ -126,8 +126,10 @@ ensure re-launches on the next call.
   hide bots/crew/automations/browser/library sections; the PROJECTS rail
   stays (shared — chats are created with a project cwd in both thinkers;
   the oc list itself is not project-filtered until BUG-149).
-- Tabs: hide crew, fleet, browser, automations, skills, connectors, inbox,
-  agent when thinker is opencode (`href: null` pattern).
+- Tabs: hide crew, fleet, browser, automations, skills, inbox,
+  agent when thinker is opencode (`href: null` pattern). Connectors stays
+  visible in OpenCode mode: it owns a private gateway channel for the shared
+  MCP hub/catalog and projects servers into opencode.json.
 - Chat shows a persistent thinker chip: `OpenCode · <modelID>`.
 
 ## Copy rules

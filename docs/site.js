@@ -5,8 +5,8 @@
   root.classList.add('js');
 
   const BUILD = Object.freeze({
-    versionName: '1.0.53-beta.13',
-    versionCode: 68,
+    versionName: '1.0.53-beta.19',
+    versionCode: 74,
   });
 
   root.querySelectorAll('[data-version]').forEach((node) => {

@@ -13,6 +13,7 @@ import {
   ocReconnectDelayMs,
 } from '../src/lib/ocTurnWatchdog'
 import { findOcTurnAssistant } from '../src/lib/ocHistory'
+import { describeOcTurnError, formatOcRetryWait, parseOcTurnError } from '../src/lib/ocTurnError'
 
 let pass = 0
 let fail = 0
@@ -249,6 +250,45 @@ function main() {
       { role: 'assistant', text: 'command answer', ts: 5_200 },
     ], 'src/auth.ts', 5_000)?.text === 'command answer',
   )
+
+  // ── OpenCode provider-error extraction ──────────────────────────────────
+  const freeLimit = parseOcTurnError({
+    name: 'APIError',
+    data: {
+      message: JSON.stringify({
+        error: { message: 'Quota exhausted; subscribe to OpenCode Go to keep going' },
+      }),
+    },
+    retryAfterMs: 4_431_000,
+  })
+  check(
+    'free-limit error is explained in plain language with the retry wait',
+    freeLimit.freeLimit &&
+      /free limit/i.test(freeLimit.message) &&
+      /1h 14m/.test(freeLimit.message) &&
+      !/retryAfterMs|\\"/.test(freeLimit.message),
+    freeLimit.message,
+  )
+  check(
+    'nested message string is extracted without JSON escaping',
+    describeOcTurnError({ error: { message: 'Provider rejected the request (429)' } }) ===
+      'Provider rejected the request (429)',
+  )
+  check(
+    'double-encoded response body is unwrapped to the human sentence',
+    describeOcTurnError({
+      data: { responseBody: '{"error":{"message":"Model unavailable for this account"}}' },
+    }) === 'Model unavailable for this account',
+  )
+  check(
+    'string errors pass through cleanly',
+    describeOcTurnError('OpenCode server is not running') === 'OpenCode server is not running',
+  )
+  check(
+    'empty object falls back to a neutral message',
+    describeOcTurnError({}) === 'The turn failed',
+  )
+  check('retry wait formats seconds, minutes and hours', formatOcRetryWait(45_000) === '45s' && formatOcRetryWait(300_000) === '5 min' && formatOcRetryWait(3_660_000) === '1h 1m')
 
   console.log(`\n${pass} passed, ${fail} failed`)
   if (fail > 0) process.exit(1)

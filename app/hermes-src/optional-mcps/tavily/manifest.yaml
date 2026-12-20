@@ -1,0 +1,25 @@
+# Tavily hosted remote MCP server.
+manifest_version: 1
+
+name: tavily
+description: >-
+  Search, extract, crawl, map, and research the web with Tavily.
+source: https://docs.tavily.com/documentation/mcp
+
+transport:
+  type: http
+  url: https://mcp.tavily.com/mcp/
+
+auth:
+  type: oauth
+
+suggest:
+  keywords:
+    - tavily
+    - web search
+  hosts:
+    - tavily.com
+
+post_install: |
+  On first connection the app opens the in-app browser to authorize with
+  Tavily. Approve access, then reload the agent so tools load.

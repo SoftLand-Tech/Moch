@@ -256,6 +256,85 @@ function preserveLocalUserRows(merged: MergeMessage[], prevMessages: MergeMessag
   })
 }
 
+/** Keep local failed assistant rows across an OpenCode forced hydration. The
+ *  OpenCode server persists user prompts (and sometimes an incomplete/plain
+ *  assistant step) but not the app-facing failure state; without this, a
+ *  reconciliation right after `busy` flips false drops the red error row, so
+ *  it flashes briefly and disappears. */
+function preserveLocalFailedAnswers(merged: MergeMessage[], prevMessages: MergeMessage[]): MergeMessage[] {
+  const failedTurns: { user: MergeMessage; failed: MergeMessage }[] = []
+  for (let i = 0; i < prevMessages.length; i++) {
+    const m = prevMessages[i]
+    if (m.role !== 'user') continue
+    let failed: MergeMessage | undefined
+    for (let j = i + 1; j < prevMessages.length; j++) {
+      const next = prevMessages[j]
+      if (next.role === 'user') break
+      if (next.role === 'assistant' && !next.cmd && next.status === 'failed' && next.error) {
+        failed = next
+      }
+    }
+    if (failed) failedTurns.push({ user: m, failed })
+  }
+  if (!failedTurns.length) return merged
+  const out = merged.map((m) => ({ ...m }))
+  const usedUsers = new Set<number>()
+  const inserts = new Map<number, MergeMessage[]>()
+  for (const { user, failed } of failedTurns) {
+    let best = -1
+    let bestScore = -Infinity
+    for (let i = 0; i < out.length; i++) {
+      const row = out[i]
+      if (row.role !== 'user' || usedUsers.has(i)) continue
+      if (!userTextMatches(row.text, user.text)) continue
+      const age = Math.abs((row.ts || 0) - (user.ts || 0))
+      const score = -Math.min(age, 1e12)
+      if (score > bestScore) {
+        bestScore = score
+        best = i
+      }
+    }
+    if (best < 0) continue
+    usedUsers.add(best)
+    let assistantIdx = -1
+    for (let j = best + 1; j < out.length; j++) {
+      if (out[j].role === 'user') break
+      if (out[j].role === 'assistant' && !out[j].cmd) {
+        assistantIdx = j
+        break
+      }
+    }
+    if (assistantIdx >= 0) {
+      const existing = out[assistantIdx]
+      const useLocalText = failed.text.length > existing.text.length
+      out[assistantIdx] = {
+        ...existing,
+        ...(useLocalText
+          ? {
+              text: failed.text,
+              ...(failed.segments?.length ? { segments: failed.segments } : {}),
+            }
+          : {}),
+        streaming: false,
+        status: 'failed',
+        error: failed.error,
+      }
+    } else {
+      const list = inserts.get(best) ?? []
+      list.push({ ...failed, streaming: false })
+      inserts.set(best, list)
+    }
+  }
+  if (!inserts.size) return groupConsecutiveAssistantMessages(out)
+  const withInserts: MergeMessage[] = []
+  for (let i = 0; i < out.length; i++) {
+    withInserts.push(out[i])
+    const extra = inserts.get(i)
+    if (extra) withInserts.push(...extra)
+  }
+  return groupConsecutiveAssistantMessages(withInserts)
+}
+
 /**
  * Reconcile server history rows + optional `inflight` snapshot with existing
  * local `prevMessages` so mid-turn switches NEVER lose sent user messages,
@@ -268,9 +347,16 @@ export function reconcileHistoryMessages(
     inflight?: ServerInflightTurn | null
     makeId: () => string
     now?: number
+    /** OpenCode hydration: keep local red error rows, even if the server saved
+     *  an assistant step for the same user turn. */
+    preserveLocalFailures?: boolean
   },
 ): MergeMessage[] {
   const now = opts.now ?? Date.now()
+  const finish = (rows: MergeMessage[]) => {
+    const grouped = groupConsecutiveAssistantMessages(rows)
+    return opts.preserveLocalFailures ? preserveLocalFailedAnswers(grouped, prevMessages) : grouped
+  }
   let merged = groupConsecutiveAssistantMessages(serverMapped.map((m) => ({ ...m })))
 
   // 1. Fold gateway `inflight` turn snapshot if the server hasn't flushed it
@@ -448,7 +534,7 @@ export function reconcileHistoryMessages(
       if (firstExtraUserInLocal >= 0) {
         merged.push(...localAfter.slice(firstExtraUserInLocal))
       }
-      return groupConsecutiveAssistantMessages(merged)
+      return finish(merged)
     } else {
       // Server's latest user message wasn't in local history (e.g. from another
       // device), OR local user sent prompts before server committed anything.
@@ -484,5 +570,5 @@ export function reconcileHistoryMessages(
     }
   }
 
-  return groupConsecutiveAssistantMessages(merged)
+  return finish(merged)
 }
