@@ -34,7 +34,8 @@ import { syncBackendIdentity } from '../src/lib/backendIdentity'
 import { initListCaches } from '../src/lib/listCaches'
 import { loadLocalOcProjects } from '../src/lib/workspace'
 import { pruneRelayMedia } from '../src/lib/mediaCache'
-import { C, loadTheme, useStyles } from '../src/lib/theme'
+import { C, loadTheme, themeAppearance, useStyles } from '../src/lib/theme'
+import { initThemeAgentBridge } from '../src/lib/themeAgent'
 import { loadActiveBot } from '../src/lib/fleet'
 import { loadThinker, thinkerAtom } from '../src/lib/thinker'
 import { hasNativeOpencodeEnsure } from '../src/lib/mochiRuntime'
@@ -74,6 +75,8 @@ export default function RootLayout() {
   const bootPending = useStore(embeddedBootPending)
   const online = useStore(isConnectedAtom)
   const thinker = useStore(thinkerAtom)
+  const appearance = useStore(themeAppearance)
+  const barStyle = appearance === 'light' ? 'dark' : 'light'
   const ocMode = thinker === 'opencode'
   // BUGFIX (launch crash: "Rendered more hooks than the previous render"):
   // this subscription MUST run on every render. It used to sit below the
@@ -133,6 +136,7 @@ export default function RootLayout() {
     // paired machine can't hydrate the previous machine's caches.
     const offDial = onDialConfig(syncBackendIdentity)
     void loadTheme()
+    initThemeAgentBridge()
     void loadActiveBot()
     const thinkerReady = loadThinker()
     void loadOnboarded()
@@ -416,7 +420,7 @@ export default function RootLayout() {
     <AgentBrowserHost />
     <KeyboardProvider>
     <View style={{ flex: 1, backgroundColor: C.bg }}>
-      <StatusBar style="light" />
+      <StatusBar style={barStyle} />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: C.bg },
@@ -507,9 +511,11 @@ export default function RootLayout() {
 export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
   const t = useT()
   const [copied, setCopied] = useState(false)
+  const appearance = useStore(themeAppearance)
+  const barStyle = appearance === 'light' ? 'dark' : 'light'
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', padding: 30 }}>
-      <StatusBar style="light" />
+      <StatusBar style={barStyle} />
       <Text style={{ color: C.red, fontSize: 19, fontWeight: '800', marginBottom: 12 }}>{t('setup.error.title')}</Text>
       <Text style={{ color: C.textDim, fontSize: 13, textAlign: 'center', marginBottom: 24, lineHeight: 19 }}>
         {error?.message ?? t('setup.error.body')}

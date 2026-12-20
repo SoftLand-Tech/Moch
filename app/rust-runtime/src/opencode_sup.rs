@@ -89,25 +89,53 @@ pub fn guest_alive(password: &str) -> bool {
 
 fn start_browser_stack() -> Value {
     let started = browser_mcp::ensure_started();
-    let url = started.get("url").and_then(|v| v.as_str()).map(str::to_string);
-    if started.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-        if let Some(url) = url {
-            let seed = browser_mcp::seed_opencode_config(&url);
-            let mut obj = started.as_object().cloned().unwrap_or_default();
-            // The URL carries the server token: this object travels back to the
-            // app layer as status, so it stops here. `port` replaces it for the
-            // status readers that predate the URL (TS + Kotlin type it).
+    let theme_started = crate::theme_mcp::ensure_started();
+
+    let browser_url = started.get("url").and_then(|v| v.as_str()).map(str::to_string);
+    let theme_url = theme_started.get("url").and_then(|v| v.as_str()).map(str::to_string);
+    let browser_ok = started.get("ok").and_then(|v| v.as_bool()) == Some(true);
+    let theme_ok = theme_started.get("ok").and_then(|v| v.as_bool()) == Some(true);
+
+    // Seed both MCP entries into the same opencode.json (each merge preserves
+    // the other server entries + the user's own settings).
+    let browser_seed = if browser_ok {
+        browser_url.as_deref().map(browser_mcp::seed_opencode_config)
+    } else {
+        None
+    };
+    let theme_seed = if theme_ok {
+        theme_url.as_deref().map(crate::theme_mcp::seed_opencode_config)
+    } else {
+        None
+    };
+
+    // The URLs carry server tokens: they stop here. `port` replaces the
+    // browser URL for status readers that predate it (TS + Kotlin type it).
+    let mut browser_obj = started.as_object().cloned().unwrap_or_default();
+    browser_obj.remove("url");
+    if browser_ok {
+        if let Some(url) = &browser_url {
             if let Some(port) = url.rsplit_once(':').and_then(|(_, rest)| rest.split('/').next()) {
-                obj.insert("port".to_string(), json!(port.parse::<u16>().unwrap_or(0)));
+                browser_obj.insert("port".to_string(), json!(port.parse::<u16>().unwrap_or(0)));
             }
-            obj.remove("url");
-            obj.insert("seed".to_string(), seed);
-            return json!({ "browser_mcp": Value::Object(obj) });
+            if let Some(seed) = browser_seed {
+                browser_obj.insert("seed".to_string(), seed);
+            }
         }
     }
-    let mut obj = started.as_object().cloned().unwrap_or_default();
-    obj.remove("url");
-    json!({ "browser_mcp": Value::Object(obj) })
+
+    let mut theme_obj = crate::theme_mcp::redact_status(theme_started);
+    if let Some(obj) = theme_obj.as_object_mut() {
+        if theme_ok {
+            if let Some(seed) = theme_seed {
+                obj.insert("seed".to_string(), seed);
+            }
+        } else {
+            obj.remove("seed");
+        }
+    }
+
+    json!({ "browser_mcp": Value::Object(browser_obj), "theme_mcp": theme_obj })
 }
 
 fn write_legacy_pty(text: &str) -> bool {

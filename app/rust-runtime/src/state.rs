@@ -134,6 +134,44 @@ pub fn jni_download_file(url: &str, dest_path: &str) -> Result<(), String> {
     }
 }
 
+pub fn jni_theme_rpc(request: &str) -> Result<String, String> {
+    let vm = JAVA_VM
+        .get()
+        .ok_or_else(|| "JavaVM not initialized".to_string())?;
+    let cls_ref = HELPER_CLASS
+        .get()
+        .ok_or_else(|| "MochNative class ref not initialized".to_string())?;
+    let mut env = vm
+        .attach_current_thread()
+        .map_err(|e| format!("attach JNI thread: {e}"))?;
+    let cls: &jni::objects::JClass = cls_ref.as_obj().into();
+    let j_req = env
+        .new_string(request)
+        .map_err(|e| format!("jni new_string theme request: {e}"))?;
+    let res = env
+        .call_static_method(
+            cls,
+            "themeRpc",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            &[(&j_req).into()],
+        )
+        .map_err(|e| {
+            let _ = env.exception_clear();
+            format!("call themeRpc: {e}")
+        })?;
+    let jstr = res
+        .l()
+        .map_err(|e| format!("themeRpc return object: {e}"))?;
+    if jstr.is_null() {
+        return Err("themeRpc returned null".to_string());
+    }
+    let out: String = env
+        .get_string((&jstr).into())
+        .map_err(|e| format!("read themeRpc result: {e}"))?
+        .into();
+    Ok(out)
+}
+
 pub fn jni_post_cron_knock(title: &str, text: &str) -> Result<(), String> {
     let vm = JAVA_VM
         .get()

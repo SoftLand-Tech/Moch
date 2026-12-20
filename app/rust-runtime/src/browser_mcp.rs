@@ -215,10 +215,14 @@ fn make_server() -> McpServer {
 
 // ── Thinker config seeding ─────────────────────────────────────────────────
 
-/// OpenCode's `opencode.json`, with `mcp.moch-browser` pointing at `url`.
+/// OpenCode's `opencode.json`, with `mcp.<server_name>` pointing at `url`.
 /// Everything already in the file is kept; a file that is not valid JSON is
 /// refused rather than replaced (it may hold the user's own servers).
-pub fn merge_mcp_config(existing_text: Option<&str>, url: &str) -> Result<String, String> {
+pub fn merge_mcp_entry(
+    existing_text: Option<&str>,
+    server_name: &str,
+    url: &str,
+) -> Result<String, String> {
     let mut cfg: serde_json::Map<String, Value> = serde_json::Map::new();
     if let Some(txt) = existing_text {
         if !txt.trim().is_empty() {
@@ -231,13 +235,18 @@ pub fn merge_mcp_config(existing_text: Option<&str>, url: &str) -> Result<String
     }
     let mut mcp_obj = cfg.get("mcp").and_then(|v| v.as_object()).cloned().unwrap_or_default();
     mcp_obj.insert(
-        MCP_SERVER_NAME.to_string(),
+        server_name.to_string(),
         json!({"type": "remote", "url": url, "enabled": true}),
     );
     cfg.insert("mcp".to_string(), Value::Object(mcp_obj));
     serde_json::to_string_pretty(&Value::Object(cfg))
         .map(|s| s + "\n")
         .map_err(|e| e.to_string())
+}
+
+/// OpenCode's `opencode.json`, with `mcp.moch-browser` pointing at `url`.
+pub fn merge_mcp_config(existing_text: Option<&str>, url: &str) -> Result<String, String> {
+    merge_mcp_entry(existing_text, MCP_SERVER_NAME, url)
 }
 
 /// Write the OpenCode guest's config with this server's URL. Requires the

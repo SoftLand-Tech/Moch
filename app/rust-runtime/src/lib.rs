@@ -7,6 +7,7 @@ mod moch_gateway;
 mod opencode_sup;
 mod state;
 mod terminal;
+mod theme_mcp;
 
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint, jstring};

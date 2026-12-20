@@ -1,18 +1,22 @@
 /**
- * Design tokens + theme system.
+ * Design tokens + dynamic theme system.
  *
- * Two themes ship: `mocheme` (default — Mochi's palette and the mochi shape
- * language) and `relay` (the classic cyan-on-teal palette with the flat
- * ChatGPT shapes this app shipped with).
+ * Two original themes ship as builtins: `mocheme` (default — Mochi's palette
+ * and the mochi shape language) and `relay` (the classic cyan-on-teal palette
+ * with the flat ChatGPT shapes this app shipped with). A starter gallery of
+ * additional builtin themes (including a light theme and a true-black OLED
+ * theme) lives in `BUILTIN_THEMES`, and users/agents can author more themes
+ * that live in the on-device theme library.
  *
  * NAMING: Mochi is the assistant, Moch is the app, Mocheme is the theme.
  *
  * HOW SWITCHING WORKS: `C` (colors) and `S` (shape/string tokens) are MUTATED
- * in place by `applyTheme`. Styles must therefore never be snapshotted at
- * module scope — every screen builds its StyleSheet through `useStyles`, which
- * subscribes the component to `themeVersion` and re-runs the factory on
- * switches, so a theme change restyles the whole running app without a
- * reload. Components that branch on shapes at render time use `useShape`.
+ * in place by `applyResolvedTheme` / `applyTheme`. Styles must therefore never
+ * be snapshotted at module scope — every screen builds its StyleSheet through
+ * `useStyles`, which subscribes the component to `themeVersion` and re-runs
+ * the factory on switches, so a theme change restyles the whole running app
+ * without a reload. Components that branch on shapes at render time use
+ * `useShape`.
  *
  * Palette notes (mocheme): extracted from Mochi — cream body #F8EFE5, visor
  * navy #2B283B, sprout orange #F79236, blush #FA9B6A. Surfaces derive from
@@ -28,9 +32,10 @@
 import { useMemo } from 'react'
 import { atom } from 'nanostores'
 import { useStore } from '@nanostores/react'
-import AsyncStorage from '@react-native-async-storage/async-storage'
 
-export type ThemeId = 'mocheme' | 'relay'
+export type ThemeId = string
+export type ThemeAppearance = 'dark' | 'light'
+export type ThemeStatus = 'published' | 'saved' | 'draft'
 
 export interface Palette {
   // Surfaces
@@ -129,6 +134,71 @@ export interface Shape {
    *  back to Ionicons. Both built-in themes keep it on. */
   mochiIcons: boolean
   askPlaceholder: string
+}
+
+export interface ThemeDefinition {
+  schemaVersion: 1
+  id: string
+  name: string
+  description?: string
+  author?: string
+  tags?: string[]
+  appearance: ThemeAppearance
+  status: ThemeStatus
+  basedOn?: string
+  /** Zero-init/hidden filler tokens omitted; resolveTheme fills them. */
+  colors: Partial<Palette>
+  shapes?: Partial<Shape>
+  builtin?: boolean
+  createdAt?: number
+  updatedAt?: number
+  version?: number
+}
+
+export interface ResolvedTheme {
+  definition: ThemeDefinition
+  colors: Palette
+  shapes: Shape
+}
+
+export interface ThemeDraftSession {
+  id: string
+  name: string
+  description?: string
+  author?: string
+  tags?: string[]
+  appearance: ThemeAppearance
+  basedOn?: string
+  colors: Partial<Palette>
+  shapes: Partial<Shape>
+  revision: number
+  history: Array<{
+    colors: Partial<Palette>
+    shapes: Partial<Shape>
+    appearance: ThemeAppearance
+    name: string
+    description?: string
+    author?: string
+    tags?: string[]
+  }>
+  cursor: number
+  previousActiveId: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface ContrastPair {
+  label: string
+  fg: string
+  bg: string
+  ratio: number | null
+  aa: boolean
+  aaa: boolean
+}
+
+export interface ContrastReport {
+  pairs: ContrastPair[]
+  warnings: string[]
 }
 
 const MOHEME_PALETTE: Palette = {
@@ -275,46 +345,1311 @@ const RELAY_SHAPE: Shape = {
   askPlaceholder: 'Ask Mochi or enter a command…',
 }
 
-const PALETTES: Record<ThemeId, Palette> = { mocheme: MOHEME_PALETTE, relay: RELAY_PALETTE }
-const SHAPES: Record<ThemeId, Shape> = { mocheme: MOHEME_SHAPE, relay: RELAY_SHAPE }
+const DAYLIGHT_PALETTE: Palette = {
+  bg: '#F8F5EF',
+  bgCard: '#FFFFFF',
+  bgElev: '#FFFFFF',
+  bgRaised: '#FFFFFF',
+  bgHover: '#EFEAE2',
+  bgWell: '#EFEAE2',
+  inputBg: '#FFFFFF',
+  scrim: 'rgba(20,16,10,0.35)',
 
-/** Live token objects — mutated in place by applyTheme, read by style factories. */
+  text: '#1C1A22',
+  textDim: '#4E4A5C',
+  textMuted: '#6B6678',
+  textFaint: '#5E5A6E',
+
+  accent: '#C2540D',
+  accentDark: '#96400A',
+  onAccent: '#FFFFFF',
+  accentText: '#9A3D08',
+  accentLine: 'rgba(194,84,13,.45)',
+
+  green: '#15803D',
+  greenSoft: '#16A34A',
+  red: '#C81E1E',
+  amber: '#B45309',
+
+  accentSoft: 'rgba(194,84,13,.12)',
+  redSoft: 'rgba(200,30,30,.12)',
+  amberSoft: 'rgba(180,83,9,.12)',
+  greenTint: 'rgba(22,163,74,.12)',
+
+  border: 'rgba(28,26,34,.12)',
+  borderSoft: 'rgba(28,26,34,.07)',
+  borderStrong: 'rgba(28,26,34,.22)',
+
+  userBubble: '#FFE7D4',
+  userText: '#3A2412',
+  assistantBubble: 'transparent',
+
+  blush: '#E58A6A',
+  lav: '#7C74C9',
+  cyan: '#0E9BB5',
+  thinkBorder: 'rgba(28,26,34,0.25)',
+  btnTint: 'rgba(28,26,34,0.06)',
+}
+
+const DAYLIGHT_SHAPE: Shape = {
+  tileSize: 28,
+  tileRadius: 10,
+  rowMinHeight: 46,
+  sheetRadius: 22,
+  radiusCard: 16,
+  radiusBubble: 16,
+  radiusBubbleTail: 6,
+  radiusComposer: 22,
+  radiusChip: 10,
+  composerBorder: 1.5,
+  sendSize: 30,
+  assistantCard: true,
+  assistantAvatar: true,
+  trayHeader: true,
+  dashedThinking: true,
+  drawerRoundedCap: true,
+  modelChipTint: true,
+  mochiIcons: true,
+  askPlaceholder: 'Ask Mochi or enter a command…',
+}
+
+const OLED_PALETTE: Palette = {
+  bg: '#000000',
+  bgCard: '#0A0A0A',
+  bgElev: '#111111',
+  bgRaised: '#111111',
+  bgHover: '#1A1A1A',
+  bgWell: '#000000',
+  inputBg: '#050505',
+  scrim: 'rgba(0,0,0,0.70)',
+
+  text: '#FFFFFF',
+  textDim: '#C8C8C8',
+  textMuted: '#8A8A8A',
+  textFaint: '#9A9A9A',
+
+  accent: '#4DA3FF',
+  accentDark: '#2F7FD8',
+  onAccent: '#001A33',
+  accentText: '#8CC4FF',
+  accentLine: 'rgba(77,163,255,.5)',
+
+  green: '#22C55E',
+  greenSoft: '#4ADE80',
+  red: '#FF5C5C',
+  amber: '#F5A524',
+
+  accentSoft: 'rgba(77,163,255,.12)',
+  redSoft: 'rgba(255,92,92,0.12)',
+  amberSoft: 'rgba(245,165,36,0.12)',
+  greenTint: 'rgba(74,222,128,0.12)',
+
+  border: 'rgba(255,255,255,.08)',
+  borderSoft: 'rgba(255,255,255,.06)',
+  borderStrong: 'rgba(255,255,255,.15)',
+
+  userBubble: '#141414',
+  userText: '#FFFFFF',
+  assistantBubble: 'transparent',
+
+  blush: '#FF8FA3',
+  lav: '#A5A0FF',
+  cyan: '#5CD6E6',
+  thinkBorder: 'rgba(255,255,255,0.25)',
+  btnTint: 'rgba(255,255,255,0.06)',
+}
+
+const OLED_SHAPE: Shape = {
+  tileSize: 26,
+  tileRadius: 3,
+  rowMinHeight: 40,
+  sheetRadius: 12,
+  radiusCard: 4,
+  radiusBubble: 4,
+  radiusBubbleTail: 2,
+  radiusComposer: 10,
+  radiusChip: 4,
+  composerBorder: 1,
+  sendSize: 26,
+  assistantCard: true,
+  assistantAvatar: true,
+  trayHeader: false,
+  dashedThinking: false,
+  drawerRoundedCap: false,
+  modelChipTint: false,
+  mochiIcons: true,
+  askPlaceholder: 'Ask Mochi or enter a command…',
+}
+
+const SUNSET_PALETTE: Palette = {
+  bg: '#1A0F12',
+  bgCard: '#26161A',
+  bgElev: '#321E23',
+  bgRaised: '#321E23',
+  bgHover: '#3E262C',
+  bgWell: '#140B0D',
+  inputBg: '#140B0D',
+  scrim: 'rgba(0,0,0,0.55)',
+
+  text: '#FFF5EE',
+  textDim: '#E0C4B8',
+  textMuted: '#B08C7E',
+  textFaint: '#C29F91',
+
+  accent: '#FF7A59',
+  accentDark: '#C95236',
+  onAccent: '#2A0D06',
+  accentText: '#FFB199',
+  accentLine: 'rgba(255,122,89,.5)',
+
+  green: '#2FB57D',
+  greenSoft: '#5EE0A4',
+  red: '#FF5A6E',
+  amber: '#FFB347',
+
+  accentSoft: 'rgba(255,122,89,.12)',
+  redSoft: 'rgba(255,90,110,.12)',
+  amberSoft: 'rgba(255,179,71,.12)',
+  greenTint: 'rgba(94,224,164,.12)',
+
+  border: 'rgba(255,240,225,.08)',
+  borderSoft: 'rgba(255,240,225,.06)',
+  borderStrong: 'rgba(255,240,225,.15)',
+
+  userBubble: '#321E23',
+  userText: '#FFF5EE',
+  assistantBubble: 'transparent',
+
+  blush: '#FF9E7A',
+  lav: '#D8A9C9',
+  cyan: '#6AD7E8',
+  thinkBorder: 'rgba(255,240,225,0.25)',
+  btnTint: 'rgba(255,240,225,0.06)',
+}
+
+const SUNSET_SHAPE: Shape = {
+  tileSize: 30,
+  tileRadius: 12,
+  rowMinHeight: 46,
+  sheetRadius: 26,
+  radiusCard: 20,
+  radiusBubble: 20,
+  radiusBubbleTail: 8,
+  radiusComposer: 24,
+  radiusChip: 12,
+  composerBorder: 1.5,
+  sendSize: 30,
+  assistantCard: true,
+  assistantAvatar: true,
+  trayHeader: true,
+  dashedThinking: true,
+  drawerRoundedCap: true,
+  modelChipTint: true,
+  mochiIcons: true,
+  askPlaceholder: 'Ask Mochi or enter a command…',
+}
+
+const FOREST_PALETTE: Palette = {
+  bg: '#07130C',
+  bgCard: '#0F2317',
+  bgElev: '#163222',
+  bgRaised: '#163222',
+  bgHover: '#1E4230',
+  bgWell: '#050F09',
+  inputBg: '#050F09',
+  scrim: 'rgba(0,0,0,0.55)',
+
+  text: '#F2FFF6',
+  textDim: '#B6D8C1',
+  textMuted: '#7BA98B',
+  textFaint: '#8DB89C',
+
+  accent: '#3DDC97',
+  accentDark: '#1E9A66',
+  onAccent: '#042417',
+  accentText: '#86F2C2',
+  accentLine: 'rgba(61,220,151,.5)',
+
+  green: '#26C281',
+  greenSoft: '#5EE3A7',
+  red: '#FF6B6B',
+  amber: '#F6B44C',
+
+  accentSoft: 'rgba(61,220,151,.12)',
+  redSoft: 'rgba(255,107,107,.12)',
+  amberSoft: 'rgba(246,180,76,.12)',
+  greenTint: 'rgba(94,227,167,.12)',
+
+  border: 'rgba(226,255,238,.08)',
+  borderSoft: 'rgba(226,255,238,.06)',
+  borderStrong: 'rgba(226,255,238,.15)',
+
+  userBubble: '#163222',
+  userText: '#F2FFF6',
+  assistantBubble: 'transparent',
+
+  blush: '#F29C7E',
+  lav: '#9FC7B8',
+  cyan: '#5CD6E6',
+  thinkBorder: 'rgba(226,255,238,0.25)',
+  btnTint: 'rgba(226,255,238,0.06)',
+}
+
+const FOREST_SHAPE: Shape = {
+  tileSize: 28,
+  tileRadius: 7,
+  rowMinHeight: 46,
+  sheetRadius: 24,
+  radiusCard: 14,
+  radiusBubble: 14,
+  radiusBubbleTail: 5,
+  radiusComposer: 20,
+  radiusChip: 9,
+  composerBorder: 1.5,
+  sendSize: 28,
+  assistantCard: false,
+  assistantAvatar: true,
+  trayHeader: true,
+  dashedThinking: false,
+  drawerRoundedCap: true,
+  modelChipTint: true,
+  mochiIcons: true,
+  askPlaceholder: 'Ask Mochi or enter a command…',
+}
+
+const DUSK_PALETTE: Palette = {
+  bg: '#120C20',
+  bgCard: '#1D1433',
+  bgElev: '#281C45',
+  bgRaised: '#281C45',
+  bgHover: '#332557',
+  bgWell: '#0C0816',
+  inputBg: '#0C0816',
+  scrim: 'rgba(0,0,0,0.55)',
+
+  text: '#F6F2FF',
+  textDim: '#C6BBEA',
+  textMuted: '#9184C2',
+  textFaint: '#A397CF',
+
+  accent: '#A78BFA',
+  accentDark: '#7C5CE6',
+  onAccent: '#170C38',
+  accentText: '#D0C0FF',
+  accentLine: 'rgba(167,139,250,.5)',
+
+  green: '#34D399',
+  greenSoft: '#6EE7B7',
+  red: '#FB7185',
+  amber: '#FBBF24',
+
+  accentSoft: 'rgba(167,139,250,.12)',
+  redSoft: 'rgba(251,113,133,.12)',
+  amberSoft: 'rgba(251,191,36,.12)',
+  greenTint: 'rgba(110,231,183,.12)',
+
+  border: 'rgba(238,228,255,.08)',
+  borderSoft: 'rgba(238,228,255,.06)',
+  borderStrong: 'rgba(238,228,255,.15)',
+
+  userBubble: '#281C45',
+  userText: '#F6F2FF',
+  assistantBubble: 'transparent',
+
+  blush: '#F4A6C8',
+  lav: '#C4B5FD',
+  cyan: '#67E8F9',
+  thinkBorder: 'rgba(238,228,255,0.25)',
+  btnTint: 'rgba(238,228,255,0.06)',
+}
+
+const DUSK_SHAPE: Shape = {
+  tileSize: 28,
+  tileRadius: 14,
+  rowMinHeight: 44,
+  sheetRadius: 28,
+  radiusCard: 18,
+  radiusBubble: 18,
+  radiusBubbleTail: 10,
+  radiusComposer: 22,
+  radiusChip: 14,
+  composerBorder: 1.5,
+  sendSize: 30,
+  assistantCard: true,
+  assistantAvatar: true,
+  trayHeader: true,
+  dashedThinking: true,
+  drawerRoundedCap: true,
+  modelChipTint: true,
+  mochiIcons: true,
+  askPlaceholder: 'Ask Mochi or enter a command…',
+}
+
+const CATPPUCCIN_PALETTE: Palette = {
+  bg: '#1E1E2E',
+  bgCard: '#313244',
+  bgElev: '#45475A',
+  bgRaised: '#45475A',
+  bgHover: '#585B70',
+  bgWell: '#181825',
+  inputBg: '#181825',
+  scrim: 'rgba(0,0,0,0.55)',
+
+  text: '#CDD6F4',
+  textDim: '#BAC2DE',
+  textMuted: '#9399B2',
+  textFaint: '#A6ADC8',
+
+  accent: '#89B4FA',
+  accentDark: '#6294E8',
+  onAccent: '#11111B',
+  accentText: '#B4CDFF',
+  accentLine: 'rgba(137,180,250,.5)',
+
+  green: '#A6E3A1',
+  greenSoft: '#B9F0B5',
+  red: '#F38BA8',
+  amber: '#F9E2AF',
+
+  accentSoft: 'rgba(137,180,250,.12)',
+  redSoft: 'rgba(243,139,168,.12)',
+  amberSoft: 'rgba(249,226,175,.12)',
+  greenTint: 'rgba(185,240,181,.14)',
+
+  border: 'rgba(205,214,244,.10)',
+  borderSoft: 'rgba(205,214,244,.06)',
+  borderStrong: 'rgba(205,214,244,.18)',
+
+  userBubble: '#45475A',
+  userText: '#CDD6F4',
+  assistantBubble: 'transparent',
+
+  blush: '#F5C2E7',
+  lav: '#B4BEFE',
+  cyan: '#89DCEB',
+  thinkBorder: 'rgba(205,214,244,0.25)',
+  btnTint: 'rgba(205,214,244,0.06)',
+}
+
+const CATPPUCCIN_SHAPE: Shape = {
+  tileSize: 28,
+  tileRadius: 6,
+  rowMinHeight: 42,
+  sheetRadius: 18,
+  radiusCard: 10,
+  radiusBubble: 14,
+  radiusBubbleTail: 4,
+  radiusComposer: 16,
+  radiusChip: 8,
+  composerBorder: 1,
+  sendSize: 28,
+  assistantCard: true,
+  assistantAvatar: true,
+  trayHeader: false,
+  dashedThinking: false,
+  drawerRoundedCap: false,
+  modelChipTint: true,
+  mochiIcons: true,
+  askPlaceholder: 'Ask Mochi or enter a command…',
+}
+
+function makeBuiltin(
+  id: string,
+  name: string,
+  description: string,
+  appearance: ThemeAppearance,
+  colors: Palette,
+  shapes: Shape,
+  tags: string[],
+): ThemeDefinition {
+  return {
+    schemaVersion: 1,
+    id,
+    name,
+    description,
+    author: 'Moch',
+    tags,
+    appearance,
+    status: 'published',
+    colors: { ...colors },
+    shapes: { ...shapes },
+    builtin: true,
+    version: 1,
+  }
+}
+
+export const BUILTIN_THEMES: ThemeDefinition[] = [
+  makeBuiltin(
+    'mocheme',
+    'Mocheme',
+    "Mochi's palette + cute mochi shapes",
+    'dark',
+    MOHEME_PALETTE,
+    MOHEME_SHAPE,
+    ['default', 'warm', 'orange'],
+  ),
+  makeBuiltin(
+    'relay',
+    'Relay',
+    'The classic cyan-on-teal look',
+    'dark',
+    RELAY_PALETTE,
+    RELAY_SHAPE,
+    ['classic', 'cyan'],
+  ),
+  makeBuiltin(
+    'daylight',
+    'Daylight',
+    'A clean, bright paper theme for daytime reading',
+    'light',
+    DAYLIGHT_PALETTE,
+    DAYLIGHT_SHAPE,
+    ['light', 'paper', 'day'],
+  ),
+  makeBuiltin(
+    'oled',
+    'OLED Black',
+    'True-black surfaces with crisp blue accents',
+    'dark',
+    OLED_PALETTE,
+    OLED_SHAPE,
+    ['oled', 'black', 'minimal'],
+  ),
+  makeBuiltin(
+    'sunset',
+    'Sunset',
+    'Warm coral and amber tones with soft rounded cards',
+    'dark',
+    SUNSET_PALETTE,
+    SUNSET_SHAPE,
+    ['warm', 'coral', 'rounded'],
+  ),
+  makeBuiltin(
+    'forest',
+    'Forest',
+    'Deep evergreen surfaces with a fresh mint accent',
+    'dark',
+    FOREST_PALETTE,
+    FOREST_SHAPE,
+    ['green', 'nature', 'calm'],
+  ),
+  makeBuiltin(
+    'dusk',
+    'Dusk',
+    'Violet twilight with generous rounded geometry',
+    'dark',
+    DUSK_PALETTE,
+    DUSK_SHAPE,
+    ['purple', 'violet', 'rounded'],
+  ),
+  makeBuiltin(
+    'catppuccin',
+    'Catppuccin',
+    'Soft mocha tones with pastel accents',
+    'dark',
+    CATPPUCCIN_PALETTE,
+    CATPPUCCIN_SHAPE,
+    ['pastel', 'mocha', 'soft'],
+  ),
+]
+
+export const PUBLISHED_BUILTIN_THEMES: ThemeDefinition[] = BUILTIN_THEMES.filter(
+  (t) => t.status === 'published',
+)
+
+const BUILTIN_BY_ID: Map<string, ThemeDefinition> = new Map(BUILTIN_THEMES.map((t) => [t.id, t]))
+
+/** Live token objects — mutated in place by applyResolvedTheme, read by style factories. */
 export const C = { ...MOHEME_PALETTE }
 export const S = { ...MOHEME_SHAPE }
 
 /** Bumps on every switch; useStyles subscribes to it. */
 export const themeVersion = atom(0)
-export const themeId = atom<ThemeId>('mocheme')
+export const themeId = atom<string>('mocheme')
+export const themeAppearance = atom<ThemeAppearance>('dark')
+export const userThemesAtom = atom<ThemeDefinition[]>([])
+export const draftSessionAtom = atom<ThemeDraftSession | null>(null)
 
-/** Apply a theme to the live tokens. Screens restyle via useStyles. */
-export function applyTheme(id: ThemeId) {
-  Object.assign(C, PALETTES[id])
-  Object.assign(S, SHAPES[id])
-  themeId.set(id)
+export const themeStorageKeys = {
+  active: 'hermes.theme.active.v2',
+  legacy: 'hermes.theme.v1',
+  library: 'hermes.themes.library.v2',
+  draftBackup: 'hermes.theme.draft.v2',
+} as const
+
+// ── Storage seam (no react-native at module scope) ─────────────────────────
+
+export interface ThemeStorage {
+  getItem(key: string): Promise<string | null>
+  setItem(key: string, value: string): Promise<void>
+  removeItem(key: string): Promise<void>
+}
+
+const memoryStore = new Map<string, string>()
+const memoryStorage: ThemeStorage = {
+  async getItem(key) {
+    return memoryStore.get(key) ?? null
+  },
+  async setItem(key, value) {
+    memoryStore.set(key, value)
+  },
+  async removeItem(key) {
+    memoryStore.delete(key)
+  },
+}
+
+let storageOverride: ThemeStorage | null = null
+let cachedStorage: ThemeStorage | null = null
+let persistChain: Promise<void> = Promise.resolve()
+
+/** Test seam — inject an in-memory/fake storage adapter. */
+export function _useThemeStorageForTests(adapter: ThemeStorage | null) {
+  storageOverride = adapter
+  cachedStorage = null
+  persistChain = Promise.resolve()
+}
+
+/** Wait for queued fire-and-forget theme writes (used by tests). */
+export function flushThemePersistence(): Promise<void> {
+  return persistChain
+}
+
+function getStorage(): ThemeStorage {
+  if (storageOverride) return storageOverride
+  if (cachedStorage) return cachedStorage
+  try {
+    const mod = require('@react-native-async-storage/async-storage') as { default?: ThemeStorage } & ThemeStorage
+    const candidate = mod?.default ?? mod
+    if (candidate && typeof candidate.getItem === 'function' && typeof candidate.setItem === 'function') {
+      cachedStorage = candidate
+      return candidate
+    }
+  } catch {
+    // Node / tests without the native module: fall through to memory.
+  }
+  cachedStorage = memoryStorage
+  return memoryStorage
+}
+
+async function storageRead(key: string): Promise<string | null> {
+  try {
+    const value = await getStorage().getItem(key)
+    return typeof value === 'string' ? value : null
+  } catch {
+    return null
+  }
+}
+
+async function storageWrite(key: string, value: string): Promise<void> {
+  try {
+    await getStorage().setItem(key, value)
+  } catch {
+    // Storage failure must never crash the app or lose live tokens.
+  }
+}
+
+async function storageRemove(key: string): Promise<void> {
+  try {
+    const s = getStorage()
+    if (typeof s.removeItem === 'function') await s.removeItem(key)
+    else await s.setItem(key, '')
+  } catch {
+    // Ignore.
+  }
+}
+
+function queuePersist(fn: () => Promise<void>): Promise<void> {
+  const next = persistChain.then(fn).catch(() => {})
+  persistChain = next
+  return next
+}
+
+// ── Color validation + math ────────────────────────────────────────────────
+
+interface RGB {
+  r: number
+  g: number
+  b: number
+  a: number
+}
+
+function parseColor(input: string): RGB | null {
+  if (typeof input !== 'string') return null
+  const s = input.trim()
+  if (!s) return null
+  if (s.toLowerCase() === 'transparent') return { r: 0, g: 0, b: 0, a: 0 }
+  if (s.startsWith('#')) {
+    const hex = s.slice(1)
+    if (!/^[0-9a-f]+$/i.test(hex)) return null
+    if (hex.length === 3) {
+      return {
+        r: parseInt(hex[0] + hex[0], 16),
+        g: parseInt(hex[1] + hex[1], 16),
+        b: parseInt(hex[2] + hex[2], 16),
+        a: 1,
+      }
+    }
+    if (hex.length === 6) {
+      return {
+        r: parseInt(hex.slice(0, 2), 16),
+        g: parseInt(hex.slice(2, 4), 16),
+        b: parseInt(hex.slice(4, 6), 16),
+        a: 1,
+      }
+    }
+    if (hex.length === 8) {
+      return {
+        r: parseInt(hex.slice(0, 2), 16),
+        g: parseInt(hex.slice(2, 4), 16),
+        b: parseInt(hex.slice(4, 6), 16),
+        a: parseInt(hex.slice(6, 8), 16) / 255,
+      }
+    }
+    return null
+  }
+  const paren = s.indexOf('(')
+  if (paren < 0 || !s.endsWith(')')) return null
+  const fn = s.slice(0, paren).trim().toLowerCase()
+  if (fn !== 'rgb' && fn !== 'rgba') return null
+  const parts = s.slice(paren + 1, -1).split(',').map((p) => p.trim())
+  if (fn === 'rgb' && parts.length !== 3) return null
+  if (fn === 'rgba' && parts.length !== 4) return null
+  const nums = parts.map((p) => Number(p))
+  if (nums.some((n) => !Number.isFinite(n))) return null
+  const [r, g, b] = nums
+  const a = fn === 'rgba' ? nums[3] : 1
+  if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) return null
+  if (a < 0 || a > 1) return null
+  return { r: Math.round(r), g: Math.round(g), b: Math.round(b), a }
+}
+
+export function isValidColor(value: unknown): value is string {
+  return typeof value === 'string' && parseColor(value) !== null
+}
+
+function rgbToHex(rgb: RGB): string {
+  const h = (n: number) => Math.round(Math.max(0, Math.min(255, n))).toString(16).padStart(2, '0')
+  return `#${h(rgb.r)}${h(rgb.g)}${h(rgb.b)}`.toUpperCase()
+}
+
+function mixRgb(a: RGB, b: RGB, t: number): RGB {
+  const clampT = Math.max(0, Math.min(1, t))
+  return {
+    r: a.r + (b.r - a.r) * clampT,
+    g: a.g + (b.g - a.g) * clampT,
+    b: a.b + (b.b - a.b) * clampT,
+    a: 1,
+  }
+}
+
+function mixHex(a: string, b: string, t: number): string {
+  const pa = parseColor(a)
+  const pb = parseColor(b)
+  if (!pa || !pb) return a
+  return rgbToHex(mixRgb(pa, pb, t))
+}
+
+function rgbaFrom(color: string, alpha: number): string {
+  const p = parseColor(color)
+  if (!p) return color
+  const a = Math.max(0, Math.min(1, alpha))
+  const trimmed = Number(a.toFixed(4)).toString()
+  return `rgba(${Math.round(p.r)},${Math.round(p.g)},${Math.round(p.b)},${trimmed})`
+}
+
+function relativeLuminance(rgb: RGB): number {
+  const channel = (v: number) => {
+    const c = v / 255
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+  }
+  return 0.2126 * channel(rgb.r) + 0.7152 * channel(rgb.g) + 0.0722 * channel(rgb.b)
+}
+
+function contrastRatioRgb(a: RGB, b: RGB): number {
+  const la = relativeLuminance(a)
+  const lb = relativeLuminance(b)
+  const hi = Math.max(la, lb)
+  const lo = Math.min(la, lb)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+function inkForAccent(accent: string): string {
+  const p = parseColor(accent)
+  if (!p) return '#FFFFFF'
+  const white: RGB = { r: 255, g: 255, b: 255, a: 1 }
+  const dark: RGB = { r: 0x2e, g: 0x1a, b: 0x08, a: 1 }
+  const withWhite = contrastRatioRgb(white, p)
+  const withDark = contrastRatioRgb(dark, p)
+  return withDark >= withWhite ? '#2E1A08' : '#FFFFFF'
+}
+
+// ── Token validation ───────────────────────────────────────────────────────
+
+const PALETTE_KEYS = Object.keys(MOHEME_PALETTE) as (keyof Palette)[]
+const SHAPE_KEYS = Object.keys(MOHEME_SHAPE) as (keyof Shape)[]
+
+const SHAPE_NUMBER_LIMITS: Partial<Record<keyof Shape, [number, number]>> = {
+  tileSize: [16, 48],
+  tileRadius: [0, 48],
+  rowMinHeight: [30, 72],
+  sheetRadius: [0, 48],
+  radiusCard: [0, 48],
+  radiusBubble: [0, 48],
+  radiusBubbleTail: [0, 48],
+  radiusComposer: [0, 48],
+  radiusChip: [0, 48],
+  composerBorder: [0, 4],
+  sendSize: [18, 48],
+}
+
+const SHAPE_BOOLEAN_KEYS: (keyof Shape)[] = [
+  'assistantCard',
+  'assistantAvatar',
+  'trayHeader',
+  'dashedThinking',
+  'drawerRoundedCap',
+  'modelChipTint',
+  'mochiIcons',
+]
+
+const COLOR_FORMAT_HINT = '#RGB, #RRGGBB, #RRGGBBAA, rgb(r,g,b), rgba(r,g,b,a) or transparent'
+
+export interface ThemePatchValidation {
+  colors: Partial<Palette>
+  shapes: Partial<Shape>
+  appearance?: ThemeAppearance
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * Validate and clamp a theme patch. Throws a descriptive Error naming the bad
+ * token (or listing unknown tokens) before any live token can be corrupted.
+ */
+export function validateThemePatch(patch: {
+  colors?: Record<string, unknown>
+  shapes?: Record<string, unknown>
+  appearance?: unknown
+}): ThemePatchValidation {
+  if (!isPlainObject(patch)) throw new Error('Theme patch must be an object')
+  const colors: Partial<Palette> = {}
+  const shapes: Partial<Shape> = {}
+  let appearance: ThemeAppearance | undefined
+
+  if (patch.colors !== undefined) {
+    if (!isPlainObject(patch.colors)) {
+      throw new Error('colors must be an object mapping palette token names to color strings')
+    }
+    for (const [key, raw] of Object.entries(patch.colors)) {
+      if (!PALETTE_KEYS.includes(key as keyof Palette)) {
+        throw new Error(`Unknown color token "${key}". Valid color tokens: ${PALETTE_KEYS.join(', ')}`)
+      }
+      if (typeof raw !== 'string' || !isValidColor(raw)) {
+        throw new Error(
+          `Invalid color for "${key}": ${JSON.stringify(raw)}. Use ${COLOR_FORMAT_HINT}.`,
+        )
+      }
+      const trimmed = raw.trim()
+      ;(colors as Record<string, string>)[key] =
+        trimmed.toLowerCase() === 'transparent' ? 'transparent' : trimmed
+    }
+  }
+
+  if (patch.shapes !== undefined) {
+    if (!isPlainObject(patch.shapes)) {
+      throw new Error('shapes must be an object mapping shape token names to values')
+    }
+    for (const [key, raw] of Object.entries(patch.shapes)) {
+      if (!SHAPE_KEYS.includes(key as keyof Shape)) {
+        throw new Error(`Unknown shape token "${key}". Valid shape tokens: ${SHAPE_KEYS.join(', ')}`)
+      }
+      const limit = SHAPE_NUMBER_LIMITS[key as keyof Shape]
+      if (limit) {
+        const n = typeof raw === 'number' ? raw : NaN
+        if (!Number.isFinite(n)) {
+          throw new Error(
+            `Invalid shape value for "${key}": ${JSON.stringify(raw)}. Expected a number in ${limit[0]}..${limit[1]}.`,
+          )
+        }
+        ;(shapes as Record<string, number>)[key] = Math.max(limit[0], Math.min(limit[1], n))
+        continue
+      }
+      if (SHAPE_BOOLEAN_KEYS.includes(key as keyof Shape)) {
+        if (typeof raw !== 'boolean') {
+          throw new Error(
+            `Invalid shape value for "${key}": ${JSON.stringify(raw)}. Expected a boolean (true or false).`,
+          )
+        }
+        ;(shapes as Record<string, boolean>)[key] = raw
+        continue
+      }
+      if (key === 'askPlaceholder') {
+        if (typeof raw !== 'string') {
+          throw new Error(
+            `Invalid shape value for "askPlaceholder": ${JSON.stringify(raw)}. Expected a string (max 80 chars).`,
+          )
+        }
+        shapes.askPlaceholder = raw.slice(0, 80)
+        continue
+      }
+    }
+  }
+
+  if (patch.appearance !== undefined) {
+    if (patch.appearance !== 'dark' && patch.appearance !== 'light') {
+      throw new Error(
+        `Invalid appearance: ${JSON.stringify(patch.appearance)}. Expected "dark" or "light".`,
+      )
+    }
+    appearance = patch.appearance
+  }
+
+  return appearance === undefined ? { colors, shapes } : { colors, shapes, appearance }
+}
+
+// ── Resolution + derivation ────────────────────────────────────────────────
+
+function baseFor(appearance: ThemeAppearance, basedOn: string | undefined, seen: Set<string>): { colors: Palette; shapes: Shape } {
+  if (basedOn) {
+    const builtin = BUILTIN_BY_ID.get(basedOn)
+    if (builtin) {
+      return {
+        colors: { ...(builtin.colors as Palette) },
+        shapes: { ...(builtin.shapes as Shape) },
+      }
+    }
+    const user = userThemesAtom.get().find((t) => t.id === basedOn)
+    if (user && !seen.has(user.id)) {
+      const nextSeen = new Set(seen)
+      const resolved = resolveThemeInternal(user, nextSeen)
+      return { colors: { ...resolved.colors }, shapes: { ...resolved.shapes } }
+    }
+  }
+  if (appearance === 'light') {
+    const daylight = BUILTIN_BY_ID.get('daylight')!
+    return {
+      colors: { ...(daylight.colors as Palette) },
+      shapes: { ...(daylight.shapes as Shape) },
+    }
+  }
+  const mocheme = BUILTIN_BY_ID.get('mocheme')!
+  return {
+    colors: { ...(mocheme.colors as Palette) },
+    shapes: { ...(mocheme.shapes as Shape) },
+  }
+}
+
+function resolveThemeInternal(def: ThemeDefinition, seen: Set<string>): ResolvedTheme {
+  if (!def || typeof def !== 'object') throw new Error('Invalid theme definition')
+  if (def.appearance !== 'dark' && def.appearance !== 'light') {
+    throw new Error(`Invalid appearance: ${JSON.stringify(def.appearance)}. Expected "dark" or "light".`)
+  }
+  const scopedSeen = new Set(seen)
+  if (def.id) scopedSeen.add(def.id)
+  const validated = validateThemePatch({
+    colors: def.colors as Record<string, unknown> | undefined,
+    shapes: def.shapes as Record<string, unknown> | undefined,
+  })
+  const base = baseFor(def.appearance, def.basedOn, scopedSeen)
+  const colors: Palette = { ...base.colors, ...validated.colors }
+  const shapes: Shape = { ...base.shapes, ...validated.shapes }
+  const supplied = validated.colors
+  const has = (key: keyof Palette) => Object.prototype.hasOwnProperty.call(supplied, key)
+
+  // Derive soft/accent/border tokens from the supplied seed colors only when
+  // a seed was supplied and the derived token was not written explicitly.
+  if (has('bg')) {
+    const bg = colors.bg
+    const text = colors.text
+    if (def.appearance === 'light') {
+      if (!has('bgCard')) colors.bgCard = mixHex(bg, '#FFFFFF', 0.55)
+      if (!has('bgElev')) colors.bgElev = mixHex(bg, '#FFFFFF', 0.75)
+      if (!has('bgRaised')) colors.bgRaised = colors.bgElev
+      if (!has('bgHover')) colors.bgHover = mixHex(bg, text, 0.08)
+      if (!has('bgWell')) colors.bgWell = mixHex(bg, text, 0.05)
+      if (!has('inputBg')) colors.inputBg = mixHex(bg, '#FFFFFF', 0.65)
+    } else {
+      if (!has('bgCard')) colors.bgCard = mixHex(bg, '#FFFFFF', 0.07)
+      if (!has('bgElev')) colors.bgElev = mixHex(bg, '#FFFFFF', 0.11)
+      if (!has('bgRaised')) colors.bgRaised = colors.bgElev
+      if (!has('bgHover')) colors.bgHover = mixHex(bg, '#FFFFFF', 0.15)
+      if (!has('bgWell')) colors.bgWell = mixHex(bg, '#000000', 0.3)
+      if (!has('inputBg')) colors.inputBg = colors.bgWell
+    }
+  }
+  if (has('text')) {
+    const text = colors.text
+    const bg = colors.bg
+    if (!has('textDim')) colors.textDim = mixHex(text, bg, 0.25)
+    if (!has('textMuted')) colors.textMuted = mixHex(text, bg, 0.52)
+    if (!has('textFaint')) colors.textFaint = mixHex(text, bg, 0.4)
+    if (!has('border')) colors.border = rgbaFrom(text, 0.08)
+    if (!has('borderSoft')) colors.borderSoft = rgbaFrom(text, 0.06)
+    if (!has('borderStrong')) colors.borderStrong = rgbaFrom(text, 0.15)
+    if (!has('thinkBorder')) colors.thinkBorder = rgbaFrom(text, 0.25)
+    if (!has('btnTint')) colors.btnTint = rgbaFrom(text, 0.06)
+  }
+  if (has('accent')) {
+    if (!has('accentSoft')) colors.accentSoft = rgbaFrom(colors.accent, 0.12)
+    if (!has('accentLine')) colors.accentLine = rgbaFrom(colors.accent, 0.5)
+    if (!has('accentDark')) colors.accentDark = mixHex(colors.accent, '#000000', 0.22)
+    if (!has('accentText')) colors.accentText = mixHex(colors.accent, colors.text, 0.35)
+    if (!has('onAccent')) colors.onAccent = inkForAccent(colors.accent)
+  }
+  if (!has('redSoft')) colors.redSoft = rgbaFrom(colors.red, 0.12)
+  if (!has('amberSoft')) colors.amberSoft = rgbaFrom(colors.amber, 0.12)
+  if (!has('greenTint')) colors.greenTint = rgbaFrom(has('greenSoft') ? colors.greenSoft : colors.green, 0.12)
+
+  // The resolved definition keeps the full concrete palette/shape so consumers
+  // (export, library, UI) can copy it without re-deriving.
+  const definition: ThemeDefinition = {
+    ...def,
+    schemaVersion: 1,
+    colors: { ...colors },
+    shapes: { ...shapes },
+  }
+
+  return { definition, colors, shapes }
+}
+
+/** Resolve a theme definition over its base, validating/clamping tokens and deriving smart defaults. */
+export function resolveTheme(def: ThemeDefinition): ResolvedTheme {
+  const seen = new Set<string>()
+  if (def && typeof def.id === 'string' && def.id) seen.add(def.id)
+  return resolveThemeInternal(def, seen)
+}
+
+// ── Library + lookups ──────────────────────────────────────────────────────
+
+export function listPublishedThemes(): ThemeDefinition[] {
+  const userPublished = userThemesAtom
+    .get()
+    .filter((t) => t.status === 'published')
+    .slice()
+    .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))
+  return [...PUBLISHED_BUILTIN_THEMES, ...userPublished]
+}
+
+export function listSavedThemes(): ThemeDefinition[] {
+  return userThemesAtom.get().filter((t) => t.status === 'saved')
+}
+
+export function listDraftThemes(): ThemeDefinition[] {
+  return userThemesAtom.get().filter((t) => t.status === 'draft')
+}
+
+export function getThemeById(id: string): ResolvedTheme | null {
+  const builtin = BUILTIN_BY_ID.get(id)
+  if (builtin) return resolveTheme(builtin)
+  const user = userThemesAtom.get().find((t) => t.id === id)
+  if (user) {
+    try {
+      return resolveTheme(user)
+    } catch {
+      return null
+    }
+  }
+  const open = draftSessionAtom.get()
+  if (open && open.id === id) {
+    try {
+      return resolveTheme(draftSessionToDefinition(open, 'draft', open.id))
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+export function upsertUserTheme(def: ThemeDefinition): void {
+  const lib = userThemesAtom.get()
+  const idx = lib.findIndex((t) => t.id === def.id)
+  if (idx >= 0) {
+    const next = lib.slice()
+    next[idx] = def
+    userThemesAtom.set(next)
+  } else {
+    userThemesAtom.set([...lib, def])
+  }
+}
+
+export function removeUserThemeFromLibrary(id: string): void {
+  const lib = userThemesAtom.get()
+  if (!lib.some((t) => t.id === id)) return
+  userThemesAtom.set(lib.filter((t) => t.id !== id))
+}
+
+export function newUserThemeId(prefix = 'custom'): string {
+  let id = ''
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const rand = Math.random().toString(36).slice(2, 8)
+    id = `${prefix}-${Date.now().toString(36)}-${rand}`
+    if (!BUILTIN_BY_ID.has(id) && !userThemesAtom.get().some((t) => t.id === id)) break
+  }
+  return id
+}
+
+export function draftSessionToDefinition(
+  session: ThemeDraftSession,
+  status: ThemeStatus,
+  id: string = session.id,
+): ThemeDefinition {
+  const draftDef: ThemeDefinition = {
+    schemaVersion: 1,
+    id,
+    name: session.name || 'My theme',
+    description: session.description,
+    author: session.author,
+    tags: session.tags,
+    appearance: session.appearance,
+    status,
+    basedOn: session.basedOn,
+    colors: { ...session.colors },
+    shapes: { ...session.shapes },
+    builtin: false,
+    createdAt: session.createdAt,
+    updatedAt: Date.now(),
+    version: 1,
+  }
+  const resolved = resolveTheme(draftDef)
+  return {
+    ...draftDef,
+    colors: { ...resolved.colors },
+    shapes: { ...resolved.shapes },
+  }
+}
+
+// ── Persistence ────────────────────────────────────────────────────────────
+
+export async function loadUserThemes(): Promise<ThemeDefinition[]> {
+  const raw = await storageRead(themeStorageKeys.library)
+  if (!raw) {
+    userThemesAtom.set([])
+    return []
+  }
+  try {
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) {
+      userThemesAtom.set([])
+      return []
+    }
+    const valid: ThemeDefinition[] = []
+    for (const entry of parsed) {
+      if (!isPlainObject(entry) || typeof entry.id !== 'string' || !entry.id) continue
+      if (typeof entry.name !== 'string') continue
+      if (entry.appearance !== 'dark' && entry.appearance !== 'light') continue
+      if (entry.status !== 'published' && entry.status !== 'saved' && entry.status !== 'draft') continue
+      const def = { ...(entry as unknown as ThemeDefinition), schemaVersion: 1 as const, builtin: false }
+      try {
+        resolveTheme(def)
+        valid.push(def)
+      } catch {
+        // Skip corrupt entries rather than failing the whole library.
+      }
+    }
+    userThemesAtom.set(valid)
+    return valid
+  } catch {
+    userThemesAtom.set([])
+    return []
+  }
+}
+
+export async function saveUserThemes(themes?: ThemeDefinition[]): Promise<void> {
+  if (themes) userThemesAtom.set(themes)
+  const body = JSON.stringify(userThemesAtom.get())
+  await queuePersist(() => storageWrite(themeStorageKeys.library, body))
+}
+
+export async function persistActiveThemeId(id: string): Promise<void> {
+  await queuePersist(() => storageWrite(themeStorageKeys.active, id))
+}
+
+export async function saveDraftBackup(session: ThemeDraftSession | null): Promise<void> {
+  if (!session) {
+    await queuePersist(() => storageRemove(themeStorageKeys.draftBackup))
+    return
+  }
+  const body = JSON.stringify(session)
+  await queuePersist(() => storageWrite(themeStorageKeys.draftBackup, body))
+}
+
+export async function readDraftBackup(): Promise<ThemeDraftSession | null> {
+  const raw = await storageRead(themeStorageKeys.draftBackup)
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as ThemeDraftSession
+    if (!isPlainObject(parsed) || typeof parsed.id !== 'string' || !parsed.id) return null
+    if (typeof parsed.name !== 'string') return null
+    if (parsed.appearance !== 'dark' && parsed.appearance !== 'light') return null
+    if (!isPlainObject(parsed.colors) || !isPlainObject(parsed.shapes)) return null
+    if (!Array.isArray(parsed.history)) return null
+    return {
+      ...parsed,
+      tags: Array.isArray(parsed.tags) ? parsed.tags : undefined,
+      shapes: parsed.shapes ?? {},
+      colors: parsed.colors ?? {},
+      revision: typeof parsed.revision === 'number' ? parsed.revision : 1,
+      cursor: typeof parsed.cursor === 'number' ? parsed.cursor : 0,
+      previousActiveId: typeof parsed.previousActiveId === 'string' ? parsed.previousActiveId : 'mocheme',
+      createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : Date.now(),
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+    }
+  } catch {
+    return null
+  }
+}
+
+// ── Apply / switch ─────────────────────────────────────────────────────────
+
+/** Apply a resolved theme to the live tokens. Screens restyle via useStyles. */
+export function applyResolvedTheme(resolved: ResolvedTheme): void {
+  Object.assign(C, resolved.colors)
+  Object.assign(S, resolved.shapes)
+  themeAppearance.set(resolved.definition.appearance === 'light' ? 'light' : 'dark')
   themeVersion.set(themeVersion.get() + 1)
 }
 
-const THEME_KEY = 'hermes.theme.v1'
+/** Apply a theme id to the live tokens without persisting it. */
+export function applyTheme(id: ThemeId): void {
+  const resolved = getThemeById(id) ?? resolveTheme(BUILTIN_BY_ID.get('mocheme')!)
+  applyResolvedTheme(resolved)
+  themeId.set(resolved.definition.id)
+}
 
-/** Restore the saved theme (default: Mocheme). Call once at startup. */
-export async function loadTheme() {
+function stashOpenDraftForSwitch(): void {
+  const session = draftSessionAtom.get()
+  if (!session) return
+  const id = newUserThemeId()
   try {
-    const saved = await AsyncStorage.getItem(THEME_KEY)
-    if (saved === 'mocheme' || saved === 'relay') applyTheme(saved)
+    const def = draftSessionToDefinition(session, 'draft', id)
+    upsertUserTheme(def)
   } catch {
-    // Storage failure keeps the default.
+    // If the draft somehow cannot resolve, drop it rather than blocking a switch.
+  }
+  draftSessionAtom.set(null)
+  void queuePersist(async () => {
+    await storageRemove(themeStorageKeys.draftBackup)
+    await storageWrite(themeStorageKeys.library, JSON.stringify(userThemesAtom.get()))
+  })
+}
+
+/**
+ * Restore the saved theme/library (default: Mocheme). Call once at startup.
+ * Migrates the legacy `hermes.theme.v1` key and folds any persisted open draft
+ * backup into the library as a saved draft without applying it live.
+ */
+export async function loadTheme(): Promise<void> {
+  try {
+    await loadUserThemes()
+    const backup = await readDraftBackup()
+    if (backup) {
+      try {
+        const def = draftSessionToDefinition(backup, 'draft', backup.id)
+        upsertUserTheme(def)
+        await storageRemove(themeStorageKeys.draftBackup)
+        await queuePersist(() => storageWrite(themeStorageKeys.library, JSON.stringify(userThemesAtom.get())))
+      } catch {
+        // Corrupt backup: ignore it; active theme still applies below.
+        await storageRemove(themeStorageKeys.draftBackup)
+      }
+    }
+    let active = await storageRead(themeStorageKeys.active)
+    if (!active) {
+      const legacy = await storageRead(themeStorageKeys.legacy)
+      if (legacy === 'mocheme' || legacy === 'relay') {
+        active = legacy
+        await storageWrite(themeStorageKeys.active, legacy)
+      }
+    }
+    const resolved = (active && getThemeById(active)) || resolveTheme(BUILTIN_BY_ID.get('mocheme')!)
+    applyResolvedTheme(resolved)
+    themeId.set(resolved.definition.id)
+  } catch {
+    // Storage failure keeps the default Mocheme palette already in C/S.
+    const fallback = resolveTheme(BUILTIN_BY_ID.get('mocheme')!)
+    applyResolvedTheme(fallback)
+    themeId.set('mocheme')
   }
 }
 
-/** Switch and persist the theme. */
-export async function setTheme(id: ThemeId) {
-  try {
-    await AsyncStorage.setItem(THEME_KEY, id)
-  } catch {
-    // Apply anyway for this run.
+/**
+ * Switch and persist the active theme. If an open draft session exists it is
+ * first saved to the library as a draft so no iteration work is lost.
+ */
+export async function setTheme(id: ThemeId): Promise<void> {
+  if (draftSessionAtom.get()) stashOpenDraftForSwitch()
+  const resolved = getThemeById(id)
+  if (!resolved) {
+    const fallback = resolveTheme(BUILTIN_BY_ID.get('mocheme')!)
+    applyResolvedTheme(fallback)
+    themeId.set('mocheme')
+    await persistActiveThemeId('mocheme')
+    return
   }
-  applyTheme(id)
+  applyResolvedTheme(resolved)
+  themeId.set(resolved.definition.id)
+  await persistActiveThemeId(resolved.definition.id)
 }
+
+// ── Contrast ───────────────────────────────────────────────────────────────
+
+function parseOpaqueColor(color: string): RGB | null {
+  const parsed = parseColor(color)
+  if (!parsed || parsed.a < 1) return null
+  return parsed
+}
+
+/**
+ * Contrast report for the key readable pairs in a resolved theme. rgba and
+ * transparent tokens get a null ratio and are skipped from warnings. Text
+ * pairs use the 4.5:1 AA threshold; accent/status UI pairs use 3:1.
+ */
+export function contrastReport(resolved: ResolvedTheme): ContrastReport {
+  const c = resolved.colors
+  const specs: Array<{
+    label: string
+    fg: string
+    bg: string
+    threshold: number
+    kind: 'text' | 'ui'
+  }> = [
+    { label: 'text/bg', fg: c.text, bg: c.bg, threshold: 4.5, kind: 'text' },
+    { label: 'textDim/bg', fg: c.textDim, bg: c.bg, threshold: 4.5, kind: 'text' },
+    { label: 'textMuted/bg', fg: c.textMuted, bg: c.bg, threshold: 4.5, kind: 'text' },
+    { label: 'accent/onAccent', fg: c.onAccent, bg: c.accent, threshold: 3, kind: 'ui' },
+    { label: 'accentText/bg', fg: c.accentText, bg: c.bg, threshold: 4.5, kind: 'text' },
+    { label: 'red/bg', fg: c.red, bg: c.bg, threshold: 3, kind: 'ui' },
+    { label: 'amber/bg', fg: c.amber, bg: c.bg, threshold: 3, kind: 'ui' },
+    { label: 'green/bg', fg: c.green, bg: c.bg, threshold: 3, kind: 'ui' },
+  ]
+  const pairs: ContrastPair[] = []
+  const warnings: string[] = []
+  for (const spec of specs) {
+    const fg = parseOpaqueColor(spec.fg)
+    const bg = parseOpaqueColor(spec.bg)
+    let ratio: number | null = null
+    if (fg && bg) {
+      const raw = contrastRatioRgb(fg, bg)
+      ratio = Math.round(raw * 100) / 100
+      const aaaThreshold = spec.kind === 'text' ? 7 : 4.5
+      const aa = raw >= spec.threshold
+      const aaa = raw >= aaaThreshold
+      pairs.push({ label: spec.label, fg: spec.fg, bg: spec.bg, ratio, aa, aaa })
+      if (!aa) {
+        warnings.push(
+          `${spec.label} contrast is ${ratio.toFixed(2)}:1 — below ${spec.threshold}:1 (AA). Adjust the colors for better readability.`,
+        )
+      }
+    } else {
+      pairs.push({ label: spec.label, fg: spec.fg, bg: spec.bg, ratio: null, aa: false, aaa: false })
+    }
+  }
+  return { pairs, warnings }
+}
+
+// ── Styles + shared tokens ─────────────────────────────────────────────────
 
 /**
  * Build a component's styles from the live tokens and restyle it on theme
@@ -338,19 +1673,25 @@ export function useShape(): Shape {
   return S
 }
 
-/** The Appearance picker's entries. */
+/** The Appearance picker's quick entries (swatches derived from resolved palettes). */
 export const THEME_OPTIONS: { id: ThemeId; name: string; desc: string; swatches: string[] }[] = [
   {
     id: 'mocheme',
     name: 'Mocheme',
     desc: "Mochi's palette + cute mochi shapes",
-    swatches: [MOHEME_PALETTE.bg, MOHEME_PALETTE.accent, MOHEME_PALETTE.userBubble, MOHEME_PALETTE.blush],
+    swatches: (() => {
+      const r = resolveTheme(BUILTIN_BY_ID.get('mocheme')!).colors
+      return [r.bg, r.accent, r.userBubble, r.blush]
+    })(),
   },
   {
     id: 'relay',
     name: 'Relay',
     desc: 'The classic cyan-on-teal look',
-    swatches: [RELAY_PALETTE.bg, RELAY_PALETTE.accent, RELAY_PALETTE.userBubble, RELAY_PALETTE.bgElev],
+    swatches: (() => {
+      const r = resolveTheme(BUILTIN_BY_ID.get('relay')!).colors
+      return [r.bg, r.accent, r.userBubble, r.bgElev]
+    })(),
   },
 ]
 

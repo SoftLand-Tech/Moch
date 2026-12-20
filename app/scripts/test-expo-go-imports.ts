@@ -99,6 +99,7 @@ stub('react-native', {
     absoluteFillObject: {},
   },
   Animated: {
+    createAnimatedComponent: (component: unknown) => component,
     Value: class {
       interpolate() { return {} }
       setValue() {}

@@ -1,0 +1,579 @@
+/**
+ * Agent-driven theme draft session engine.
+ *
+ * One open draft at a time lives in `draftSessionAtom` (declared in theme.ts
+ * so theme lookups can see it). Draft mutations apply immediately to the live
+ * `C`/`S` tokens through `applyResolvedTheme` — `useStyles` subscribers restyle
+ * the app without a reload — while `themeId` keeps pointing at the persisted
+ * active theme until the agent explicitly saves/publishes. Every mutation also
+ * writes the backup to `hermes.theme.draft.v2` so a crash does not lose work.
+ */
+import {
+  S,
+  BUILTIN_THEMES,
+  draftSessionAtom,
+  newUserThemeId,
+  resolveTheme,
+  validateThemePatch,
+  contrastReport,
+  applyResolvedTheme,
+  getThemeById,
+  upsertUserTheme,
+  removeUserThemeFromLibrary,
+  userThemesAtom,
+  themeId,
+  saveDraftBackup,
+  saveUserThemes,
+  persistActiveThemeId,
+  draftSessionToDefinition,
+  type Palette,
+  type Shape,
+  type ThemeAppearance,
+  type ThemeDefinition,
+  type ThemeDraftSession,
+  type ResolvedTheme,
+  type ContrastReport,
+} from './theme'
+
+export type { ThemeDraftSession } from './theme'
+export { draftSessionAtom } from './theme'
+
+export const MAX_DRAFT_HISTORY = 100
+
+// ── Small helpers ──────────────────────────────────────────────────────────
+
+type DraftSnapshot = ThemeDraftSession['history'][number]
+
+function clonePartial<T extends object>(obj: Partial<T> | undefined): Partial<T> {
+  return obj ? ({ ...obj } as Partial<T>) : {}
+}
+
+function cloneTags(tags: string[] | undefined): string[] | undefined {
+  return tags ? [...tags] : undefined
+}
+
+function snapshotOf(session: ThemeDraftSession): DraftSnapshot {
+  return {
+    colors: clonePartial<Palette>(session.colors),
+    shapes: clonePartial<Shape>(session.shapes),
+    appearance: session.appearance,
+    name: session.name,
+    description: session.description,
+    author: session.author,
+    tags: cloneTags(session.tags),
+  }
+}
+
+function newDraftId(): string {
+  return `draft-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function normalizeName(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') {
+    throw new Error(`Invalid name: expected a string, got ${JSON.stringify(value)}.`)
+  }
+  const trimmed = value.trim()
+  if (!trimmed) throw new Error('Invalid name: name cannot be empty.')
+  return trimmed.slice(0, 80)
+}
+
+function normalizeText(value: unknown, field: string): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') {
+    throw new Error(`Invalid ${field}: expected a string, got ${JSON.stringify(value)}.`)
+  }
+  return value.trim().slice(0, 400)
+}
+
+function normalizeTags(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) {
+    throw new Error('Invalid tags: expected an array of strings.')
+  }
+  return value.map((v) => (v as string).trim()).filter(Boolean).slice(0, 16)
+}
+
+function validateAppearance(value: unknown): ThemeAppearance | undefined {
+  if (value === undefined) return undefined
+  if (value !== 'dark' && value !== 'light') {
+    throw new Error(`Invalid appearance: ${JSON.stringify(value)}. Expected "dark" or "light".`)
+  }
+  return value
+}
+
+function requireDraft(): ThemeDraftSession {
+  const current = draftSessionAtom.get()
+  if (!current) throw new Error('No theme draft is open. Call theme_begin first.')
+  return current
+}
+
+export function resolveDraftSession(session: ThemeDraftSession): ResolvedTheme {
+  return resolveTheme({
+    schemaVersion: 1,
+    id: session.id,
+    name: session.name,
+    description: session.description,
+    author: session.author,
+    tags: session.tags,
+    appearance: session.appearance,
+    status: 'draft',
+    basedOn: session.basedOn,
+    colors: { ...session.colors },
+    shapes: { ...session.shapes },
+    builtin: false,
+  })
+}
+
+function applySessionLive(session: ThemeDraftSession): ResolvedTheme {
+  const resolved = resolveDraftSession(session)
+  applyResolvedTheme(resolved)
+  return resolved
+}
+
+function restoreSnapshot(
+  session: ThemeDraftSession,
+  snap: DraftSnapshot,
+  cursor: number,
+): ThemeDraftSession {
+  return {
+    ...session,
+    colors: clonePartial<Palette>(snap.colors),
+    shapes: clonePartial<Shape>(snap.shapes),
+    appearance: snap.appearance,
+    name: snap.name,
+    description: snap.description,
+    author: snap.author,
+    tags: cloneTags(snap.tags),
+    revision: session.revision + 1,
+    cursor,
+    updatedAt: Date.now(),
+  }
+}
+
+function applyRestoredActive(id: string): ResolvedTheme {
+  const resolved = getThemeById(id) ?? getThemeById('mocheme') ?? resolveTheme(BUILTIN_THEMES[0])
+  applyResolvedTheme(resolved)
+  themeId.set(resolved.definition.id)
+  return resolved
+}
+
+// Seeded tokens whose *derived* companions should be recomputed when the seed
+// is patched and the companion itself was not explicitly included in the patch.
+const DERIVED_COMPANIONS: Partial<Record<keyof Palette, (keyof Palette)[]>> = {
+  bg: ['bgCard', 'bgElev', 'bgRaised', 'bgHover', 'bgWell', 'inputBg'],
+  text: ['textDim', 'textMuted', 'textFaint', 'border', 'borderSoft', 'borderStrong', 'thinkBorder', 'btnTint'],
+  accent: ['accentSoft', 'accentLine', 'accentDark', 'accentText', 'onAccent'],
+  red: ['redSoft'],
+  amber: ['amberSoft'],
+  green: ['greenTint'],
+  greenSoft: ['greenTint'],
+}
+
+/**
+ * Merge a validated color patch over a base palette, dropping derived
+ * companion tokens that were not explicitly included so `resolveTheme`
+ * recomputes them from the patched seed colors.
+ */
+export function mergeColorPatch(
+  base: Partial<Palette>,
+  patch: Partial<Palette>,
+): Partial<Palette> {
+  const next: Partial<Palette> = { ...base }
+  const supplied = patch as Record<string, string>
+  for (const seed of Object.keys(supplied) as (keyof Palette)[]) {
+    for (const companion of DERIVED_COMPANIONS[seed] ?? []) {
+      if (!Object.prototype.hasOwnProperty.call(supplied, companion)) {
+        delete next[companion]
+      }
+    }
+  }
+  Object.assign(next, patch)
+  return next
+}
+
+export interface ThemeTokenDiff {
+  colors: Record<string, { from: string | null; to: string | null }>
+  shapes: Record<string, { from: number | boolean | string | null; to: number | boolean | string | null }>
+}
+
+/** Plain diff between two resolved themes (used for `theme_patch` responses). */
+export function diffResolvedThemes(before: ResolvedTheme, after: ResolvedTheme): ThemeTokenDiff {
+  const colors: ThemeTokenDiff['colors'] = {}
+  for (const key of Object.keys(after.colors) as (keyof Palette)[]) {
+    if (before.colors[key] !== after.colors[key]) {
+      colors[key] = { from: before.colors[key] ?? null, to: after.colors[key] ?? null }
+    }
+  }
+  const shapes: ThemeTokenDiff['shapes'] = {}
+  for (const key of Object.keys(after.shapes) as (keyof Shape)[]) {
+    if (before.shapes[key] !== after.shapes[key]) {
+      shapes[key] = {
+        from: (before.shapes[key] as number | boolean | string | undefined) ?? null,
+        to: (after.shapes[key] as number | boolean | string | undefined) ?? null,
+      }
+    }
+  }
+  return { colors, shapes }
+}
+
+// ── Lifecycle ──────────────────────────────────────────────────────────────
+
+/**
+ * Open a draft session (or return the existing one — one draft at a time).
+ * Starts from the active theme or `args.base`, copies its resolved palette
+ * and shapes, applies it live immediately, and persists the backup.
+ */
+export function beginDraft(
+  args: {
+    base?: string
+    name?: string
+    description?: string
+    author?: string
+    appearance?: ThemeAppearance
+  } = {},
+): ThemeDraftSession {
+  const existing = draftSessionAtom.get()
+  if (existing) return existing
+
+  if (args.base !== undefined && typeof args.base !== 'string') {
+    throw new Error('Invalid base: expected a theme id string.')
+  }
+  const activeId = themeId.get() || 'mocheme'
+  const requestedBase = args.base?.trim()
+  let baseResolved: ResolvedTheme | null
+  if (requestedBase) {
+    baseResolved = getThemeById(requestedBase)
+    if (!baseResolved) {
+      throw new Error(`Unknown base theme "${requestedBase}". Call theme_list to see available themes.`)
+    }
+  } else {
+    baseResolved = getThemeById(activeId) ?? getThemeById('mocheme') ?? resolveTheme(BUILTIN_THEMES[0])
+  }
+  const appearance = validateAppearance(args.appearance) ?? baseResolved.definition.appearance
+  const name = normalizeName(args.name) ?? `${baseResolved.definition.name || 'My theme'} Remix`
+  const description = normalizeText(args.description, 'description')
+  const author = normalizeText(args.author, 'author')
+  const now = Date.now()
+
+  const session: ThemeDraftSession = {
+    id: newDraftId(),
+    name,
+    description,
+    author,
+    tags: undefined,
+    appearance,
+    basedOn: baseResolved.definition.id,
+    colors: { ...baseResolved.colors },
+    shapes: { ...baseResolved.shapes },
+    revision: 1,
+    history: [],
+    cursor: 0,
+    previousActiveId: activeId,
+    createdAt: now,
+    updatedAt: now,
+  }
+  session.history = [snapshotOf(session)]
+  draftSessionAtom.set(session)
+  applySessionLive(session)
+  void saveDraftBackup(session)
+  return session
+}
+
+/**
+ * Patch the open draft. Validates before mutating, rejects stale `base_rev`
+ * with a revision-conflict error, recomputes derived tokens, pushes an undo
+ * snapshot, applies live, persists, and returns contrast warnings.
+ */
+export function patchDraft(args: {
+  base_rev?: number
+  colors?: Partial<Palette>
+  shapes?: Partial<Shape>
+  appearance?: ThemeAppearance
+  name?: string
+  description?: string
+  author?: string
+  tags?: string[]
+} = {}): { session: ThemeDraftSession; warnings: string[]; contrast: ContrastReport } {
+  const current = requireDraft()
+  if (args.base_rev !== undefined && args.base_rev !== null) {
+    if (typeof args.base_rev !== 'number' || !Number.isFinite(args.base_rev) || Math.floor(args.base_rev) !== args.base_rev) {
+      throw new Error(`Invalid base_rev: expected an integer revision, got ${JSON.stringify(args.base_rev)}.`)
+    }
+    if (args.base_rev !== current.revision) {
+      throw new Error(
+        `revision conflict: current revision is ${current.revision}. Call theme_get_state and retry with base_rev ${current.revision}.`,
+      )
+    }
+  }
+  const validated = validateThemePatch({
+    colors: args.colors as Record<string, unknown> | undefined,
+    shapes: args.shapes as Record<string, unknown> | undefined,
+    appearance: args.appearance,
+  })
+  const name = normalizeName(args.name)
+  const description = normalizeText(args.description, 'description')
+  const author = normalizeText(args.author, 'author')
+  const tags = normalizeTags(args.tags)
+
+  const nextColors = mergeColorPatch(current.colors, validated.colors)
+  const nextShapes: Partial<Shape> = { ...current.shapes, ...validated.shapes }
+  const nextAppearance = validated.appearance ?? current.appearance
+
+  const nextSnapshot: DraftSnapshot = {
+    colors: clonePartial<Palette>(nextColors),
+    shapes: clonePartial<Shape>(nextShapes),
+    appearance: nextAppearance,
+    name: name ?? current.name,
+    description: description ?? current.description,
+    author: author ?? current.author,
+    tags: cloneTags(tags ?? current.tags),
+  }
+  let history = current.history.slice(0, current.cursor + 1)
+  history.push(nextSnapshot)
+  if (history.length > MAX_DRAFT_HISTORY) {
+    history = history.slice(history.length - MAX_DRAFT_HISTORY)
+  }
+  const next: ThemeDraftSession = {
+    ...current,
+    name: nextSnapshot.name,
+    description: nextSnapshot.description,
+    author: nextSnapshot.author,
+    tags: cloneTags(nextSnapshot.tags),
+    appearance: nextAppearance,
+    colors: nextColors,
+    shapes: nextShapes,
+    revision: current.revision + 1,
+    history,
+    cursor: history.length - 1,
+    updatedAt: Date.now(),
+  }
+  draftSessionAtom.set(next)
+  const resolved = applySessionLive(next)
+  void saveDraftBackup(next)
+  const contrast = contrastReport(resolved)
+  return { session: next, warnings: contrast.warnings, contrast }
+}
+
+/** Step back one snapshot in the draft history. */
+export function undoDraft(): ThemeDraftSession {
+  const current = requireDraft()
+  if (current.cursor <= 0) {
+    throw new Error('Nothing to undo — the draft is already at its earliest snapshot.')
+  }
+  const cursor = current.cursor - 1
+  const next = restoreSnapshot(current, current.history[cursor], cursor)
+  draftSessionAtom.set(next)
+  applySessionLive(next)
+  void saveDraftBackup(next)
+  return next
+}
+
+/** Step forward one snapshot in the draft history. */
+export function redoDraft(): ThemeDraftSession {
+  const current = requireDraft()
+  if (current.cursor >= current.history.length - 1) {
+    throw new Error('Nothing to redo — the draft is already at its latest snapshot.')
+  }
+  const cursor = current.cursor + 1
+  const next = restoreSnapshot(current, current.history[cursor], cursor)
+  draftSessionAtom.set(next)
+  applySessionLive(next)
+  void saveDraftBackup(next)
+  return next
+}
+
+function withMetaOverride(
+  session: ThemeDraftSession,
+  meta: { name?: string; description?: string; author?: string; tags?: string[] },
+): ThemeDraftSession {
+  return {
+    ...session,
+    name: meta.name ?? session.name,
+    description: meta.description ?? session.description,
+    author: meta.author ?? session.author,
+    tags: meta.tags !== undefined ? cloneTags(meta.tags) : cloneTags(session.tags),
+    updatedAt: Date.now(),
+  }
+}
+
+function validateSaveMeta(args: { name?: string; description?: string; author?: string; tags?: string[] }): {
+  name?: string
+  description?: string
+  author?: string
+  tags?: string[]
+} {
+  return {
+    name: normalizeName(args.name),
+    description: normalizeText(args.description, 'description'),
+    author: normalizeText(args.author, 'author'),
+    tags: normalizeTags(args.tags),
+  }
+}
+
+/**
+ * Save the open draft into the theme library as a *draft* (status 'draft'),
+ * restore the previously active theme live, and close the session. The saved
+ * theme keeps its resolved palette/shapes and gets a stable new user id.
+ */
+export function saveDraftAsDraft(args: { name?: string } = {}): { id: string; theme: ThemeDefinition } {
+  const current = requireDraft()
+  const meta = validateSaveMeta({ name: args.name })
+  const session = withMetaOverride(current, meta)
+  const id = newUserThemeId()
+  const theme = draftSessionToDefinition(session, 'draft', id)
+  upsertUserTheme(theme)
+  const restored = applyRestoredActive(session.previousActiveId)
+  draftSessionAtom.set(null)
+  void saveDraftBackup(null)
+  void saveUserThemes()
+  void persistActiveThemeId(restored.definition.id)
+  return { id, theme }
+}
+
+/**
+ * Save the open draft as a *saved* user theme (status 'saved'), make it the
+ * persisted active theme, keep it applied live, and close the session.
+ */
+export function saveDraft(
+  args: { name?: string; description?: string; author?: string; tags?: string[] } = {},
+): { id: string; theme: ThemeDefinition } {
+  const current = requireDraft()
+  const meta = validateSaveMeta(args)
+  const session = withMetaOverride(current, meta)
+  const id = newUserThemeId()
+  const theme = draftSessionToDefinition(session, 'saved', id)
+  upsertUserTheme(theme)
+  applyResolvedTheme(resolveTheme(theme))
+  themeId.set(id)
+  draftSessionAtom.set(null)
+  void saveDraftBackup(null)
+  void saveUserThemes()
+  void persistActiveThemeId(id)
+  return { id, theme }
+}
+
+/**
+ * Publish the open draft locally into the user library (status 'published').
+ * No network call: the shareable export is returned for the caller to share.
+ */
+export function publishDraft(
+  args: { name?: string; description?: string; author?: string; tags?: string[] } = {},
+): { id: string; theme: ThemeDefinition; exported: ThemeDefinition } {
+  const current = requireDraft()
+  const meta = validateSaveMeta(args)
+  const session = withMetaOverride(current, meta)
+  const id = newUserThemeId()
+  const theme = draftSessionToDefinition(session, 'published', id)
+  upsertUserTheme(theme)
+  applyResolvedTheme(resolveTheme(theme))
+  themeId.set(id)
+  draftSessionAtom.set(null)
+  void saveDraftBackup(null)
+  void saveUserThemes()
+  void persistActiveThemeId(id)
+  const exported: ThemeDefinition = {
+    ...theme,
+    colors: { ...(theme.colors as Palette) },
+    shapes: { ...(theme.shapes as Shape) },
+  }
+  return { id, theme, exported }
+}
+
+/** Discard the open draft and restore the previously active theme live. */
+export function cancelDraft(): { restoredId: string; restoredName: string } {
+  const current = requireDraft()
+  const restored = applyRestoredActive(current.previousActiveId)
+  draftSessionAtom.set(null)
+  void saveDraftBackup(null)
+  void persistActiveThemeId(restored.definition.id)
+  return { restoredId: restored.definition.id, restoredName: restored.definition.name }
+}
+
+/**
+ * Resume editing a theme:
+ * - a saved draft (status 'draft') is copied into a new open session and the
+ *   old draft entry is removed from the library to avoid duplicates;
+ * - a saved/published/builtin theme starts a remix draft named "<name> Remix";
+ * - if a draft is already open, that session is returned unchanged.
+ */
+export function resumeTheme(id: string): ThemeDraftSession {
+  const existing = draftSessionAtom.get()
+  if (existing) return existing
+  if (typeof id !== 'string' || !id.trim()) {
+    throw new Error('A theme id is required. Call theme_list to see available themes.')
+  }
+  const wanted = id.trim()
+  const userDef = userThemesAtom.get().find((t) => t.id === wanted)
+  if (userDef && userDef.status === 'draft') {
+    const resolved = resolveTheme(userDef)
+    const now = Date.now()
+    const activeId = themeId.get() || 'mocheme'
+    const session: ThemeDraftSession = {
+      id: newDraftId(),
+      name: userDef.name,
+      description: userDef.description,
+      author: userDef.author,
+      tags: cloneTags(userDef.tags),
+      appearance: userDef.appearance,
+      basedOn: userDef.basedOn,
+      colors: { ...resolved.colors },
+      shapes: { ...resolved.shapes },
+      revision: 1,
+      history: [],
+      cursor: 0,
+      previousActiveId: activeId,
+      createdAt: now,
+      updatedAt: now,
+    }
+    session.history = [snapshotOf(session)]
+    removeUserThemeFromLibrary(wanted)
+    void saveUserThemes()
+    draftSessionAtom.set(session)
+    applySessionLive(session)
+    void saveDraftBackup(session)
+    return session
+  }
+
+  const base = getThemeById(wanted)
+  if (!base) {
+    throw new Error(`Unknown theme "${wanted}". Call theme_list to see available themes.`)
+  }
+  return beginDraft({
+    base: wanted,
+    name: `${base.definition.name || 'My theme'} Remix`,
+    description: base.definition.description,
+    author: base.definition.author,
+    appearance: base.definition.appearance,
+  })
+}
+
+/** Remove a user theme from the library; if it was active, restore Mocheme. */
+export function deleteUserTheme(id: string): void {
+  const existing = userThemesAtom.get().find((t) => t.id === id)
+  if (!existing) return
+  removeUserThemeFromLibrary(id)
+  if (themeId.get() === id) {
+    const fallback = getThemeById('mocheme') ?? resolveTheme(BUILTIN_THEMES[0])
+    applyResolvedTheme(fallback)
+    themeId.set(fallback.definition.id)
+    void persistActiveThemeId(fallback.definition.id)
+  }
+  void saveUserThemes()
+}
+
+/** List summary of the current state for tools/tests. */
+export function listThemeSummaries(): {
+  published: ThemeDefinition[]
+  saved: ThemeDefinition[]
+  drafts: ThemeDefinition[]
+} {
+  return {
+    published: [
+      ...BUILTIN_THEMES.filter((t) => t.status === 'published'),
+      ...userThemesAtom.get().filter((t) => t.status === 'published'),
+    ],
+    saved: userThemesAtom.get().filter((t) => t.status === 'saved'),
+    drafts: userThemesAtom.get().filter((t) => t.status === 'draft'),
+  }
+}

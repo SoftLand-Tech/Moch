@@ -444,6 +444,17 @@ fn spawn_hermes_proot(cfg: &RuntimeConfig, token: &str) -> Result<libc::pid_t, S
         None => String::new(),
     };
     extras.insert("MOCH_BROWSER_MCP_URL".to_string(), mcp_url);
+    // The theme MCP server is started alongside the browser one so Hermes
+    // boots with the moch-theme tools already configured (empty when it
+    // could not start — Hermes then simply has no theme tools).
+    let theme_mcp_url = match crate::theme_mcp::start_in(&cfg.hermes_home, cfg.host_pid)
+        .get("url")
+        .and_then(|v| v.as_str())
+    {
+        Some(url) => url.to_string(),
+        None => String::new(),
+    };
+    extras.insert("MOCH_THEME_MCP_URL".to_string(), theme_mcp_url);
     extras.insert(
         "MOCH_CONTROL_URL".to_string(),
         format!("http://127.0.0.1:{}", cfg.control_port),
@@ -961,6 +972,9 @@ pub fn notify_browser_gate(active: bool, port: u16, token: &str) {
             body["mcp_url"] = json!(url);
         }
     }
+    // Keep the theme MCP server alive alongside the browser server; its URL is
+    // passed to Hermes at spawn (MOCH_THEME_MCP_URL), so no live flip is needed.
+    let _ = crate::theme_mcp::start_in(&cfg.hermes_home, cfg.host_pid);
     let body = body.to_string();
     let req = format!(
         "POST /moch/browser-gate HTTP/1.1\r\nHost: 127.0.0.1:{HERMES_PORT}\r\nX-Hermes-Session-Token: {gw_token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

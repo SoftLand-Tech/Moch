@@ -2,8 +2,9 @@
  * Animated cold-start brand splash.
  *
  * The native splash (config plugin) shows the logo statically on #000000;
- * this overlay takes over at mount with the same background and the same
- * logo width, so the handoff is invisible. The logo settles into place over
+ * this overlay takes over at mount with the active theme background (`C.bg`)
+ * and the same logo width, so the handoff is invisible on dark themes and
+ * light themes don't flash black. The logo settles into place over
  * two expanding cyan ripples while the Mochi WebView loads underneath; at
  * 650ms the logo crossfades into waking-up Mochi, who plays the first half
  * of his 5.8s wake loop (asleep → stretch → eyes open) and the overlay
@@ -154,7 +155,7 @@ const makeS = () => StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: '#000000', // same as the native splash backgroundColor
+    backgroundColor: C.bg, // overlay matches the active theme; the native splash is #000000
     alignItems: 'center',
     justifyContent: 'center',
   },
