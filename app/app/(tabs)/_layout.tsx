@@ -37,6 +37,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="crew" options={ocHidden} />
       <Tabs.Screen name="fleet" options={ocHidden} />
       <Tabs.Screen name="browser" />
+      <Tabs.Screen name="themes" />
       <Tabs.Screen name="sessions" options={ocHidden} />
       <Tabs.Screen name="agent" options={ocHidden} />
       <Tabs.Screen name="terminal" />

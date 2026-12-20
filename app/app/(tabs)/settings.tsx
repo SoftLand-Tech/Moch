@@ -655,6 +655,14 @@ function SettingsInner() {
         <ListGroup>
           <Row
             style={s.rowTall}
+            lead={<IconTile name="palette" size="md" />}
+            title={t('settings.appearance.browse')}
+            chevron
+            onPress={() => router.navigate('/(tabs)/themes')}
+            accessibilityLabel={t('settings.appearance.browseA11y')}
+          />
+          <Row
+            style={s.rowTall}
             lead={<IconTile name="languages" size="md" />}
             title={t('settings.language.label')}
             end={<ValueChip icon="globe">{currentNative}</ValueChip>}

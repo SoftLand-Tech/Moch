@@ -256,6 +256,7 @@ const routes = [
   'app/(tabs)/agent.tsx',
   'app/(tabs)/settings.tsx',
   'app/(tabs)/browser.tsx',
+  'app/(tabs)/themes.tsx',
   'app/(tabs)/terminal.tsx',
   'app/(tabs)/fleet.tsx',
   'app/(tabs)/automations.tsx',

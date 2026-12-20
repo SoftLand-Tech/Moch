@@ -13,6 +13,7 @@ import {
 import type { GestureResponderEvent, PanResponderGestureState } from 'react-native'
 import { Icon } from './Icon'
 import { HeaderButton, SubBar, TopBar, Txt } from './ui'
+import { ThemeDraftBar } from './ThemeDraftBar'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useStore } from '@nanostores/react'
@@ -319,6 +320,7 @@ export function ScreenShell({
       // Slice C's row definition (workspace.inboxNavItem) — one owner.
       inboxNavItem(inboxN),
       { key: 'browser', label: tr('sidebar.browser'), icon: 'globe-outline' },
+      { key: 'themes', label: tr('sidebar.themes'), icon: 'color-palette-outline' },
       { key: 'terminal', label: tr('sidebar.terminal'), icon: 'terminal-outline' },
       { key: 'automations', label: tr('sidebar.automations'), icon: 'timer-outline', mochis: runningAuto },
       { key: 'library', label: tr('sidebar.library'), icon: 'library-outline', activeFor: 'connectors' },
@@ -474,7 +476,9 @@ export function ScreenShell({
           ? '/(tabs)/chat'
           : key === 'inbox'
             ? '/(tabs)/inbox'
-            : key === 'library'
+            : key === 'themes'
+              ? '/(tabs)/themes'
+              : key === 'library'
               ? '/(tabs)/connectors'
               : key === 'browser'
                 ? '/(tabs)/browser'
@@ -650,7 +654,10 @@ export function ScreenShell({
       )}
 
       <ScreenShellContext.Provider value={{ openDrawer, drawerOpen: open }}>
-        <View style={s.body}>{children}</View>
+        <View style={s.body}>
+          <ThemeDraftBar />
+          {children}
+        </View>
       </ScreenShellContext.Provider>
 
       <Sidebar
