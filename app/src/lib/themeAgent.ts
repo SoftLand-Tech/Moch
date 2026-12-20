@@ -26,6 +26,7 @@ import {
   type Palette,
   type Shape,
   type ThemeDefinition,
+  type ThemeDraftSession,
   type ResolvedTheme,
   type ContrastReport,
 } from './theme'
@@ -175,6 +176,15 @@ function optString(args: Record<string, unknown>, key: string): string | undefin
   return value
 }
 
+function optBoolean(args: Record<string, unknown>, key: string): boolean | undefined {
+  const value = args[key]
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'boolean') {
+    throw new Error(`Invalid ${key}: expected a boolean, got ${JSON.stringify(value)}.`)
+  }
+  return value
+}
+
 function summarizeTheme(def: ThemeDefinition) {
   return {
     id: def.id,
@@ -218,15 +228,49 @@ const SHAPE_LIMITS = {
   ],
 }
 
+function editingInfo(open: ThemeDraftSession | null): {
+  id: string
+  name: string
+  status: 'published' | 'saved' | 'draft'
+  in_place: boolean
+} | null {
+  if (!open || !open.editingId) return null
+  const target = getThemeById(open.editingId)
+  return {
+    id: open.editingId,
+    name: target?.definition.name ?? open.name,
+    status: open.editingStatus ?? target?.definition.status ?? 'draft',
+    in_place: true,
+  }
+}
+
+function describeSessionStart(session: ThemeDraftSession, hadDraft: boolean): string {
+  if (hadDraft) {
+    return 'A theme draft was already open, so it was resumed instead of starting a second one.'
+  }
+  if (session.editingId) {
+    return `Editing theme "${session.name}" in place — changes update the same theme (id "${session.editingId}").`
+  }
+  const basedOn = session.basedOn
+  const builtin = basedOn ? BUILTIN_THEMES.find((t) => t.id === basedOn) : undefined
+  if (builtin) {
+    return `Started a new draft copied from builtin "${builtin.name}" (builtins cannot be edited in place).`
+  }
+  const baseName = basedOn ? getThemeById(basedOn)?.definition.name : undefined
+  return baseName
+    ? `Started a new draft copied from "${baseName}".`
+    : 'Draft started and applied live.'
+}
+
 function buildGuide() {
   return {
     intro:
-      "Customize Moch's live UI through theme tools. Call theme_get_state first to read the active theme, the color/shape token vocabulary, the contrast report, and the workflow. Changes preview live on the user's device; only one draft can be open at a time.",
+      "Customize Moch's live UI through theme tools. Call theme_get_state first to read the active theme, the color/shape token vocabulary, the contrast report, and the workflow. Changes preview live on the user's device; only one draft can be open at a time. To modify an existing saved/published theme, call theme_begin with base=<id> (or theme_resume(id) / no base for the active user theme); it edits that theme IN PLACE — same id, name, status. theme_save/theme_publish update the same id; they do not create a new theme. Only pass as_new=true when the user explicitly asks for a new/copy/remix; builtins are copied automatically.",
     colors: [...PALETTE_TOKENS],
     shapes: [...SHAPE_TOKENS],
     shapeLimits: SHAPE_LIMITS,
     workflow:
-      '1) Call theme_get_state first. 2) Call theme_begin (optionally base/name) to start a draft; it applies live. 3) Iterate freely with theme_patch (colors, shapes, appearance) — pass base_rev from the latest response to avoid conflicts; use theme_undo/theme_redo to step through history. 4) Check contrast warnings and fix any low-contrast pairs (verify with theme_validate if needed). 5) Only call theme_save, theme_save_draft, theme_publish, or theme_cancel when the user asks or confirms. 6) Explain changes to the user in plain words. One draft at a time.',
+      '1) Call theme_get_state first. 2) To modify an existing saved/published theme — especially when the user names a theme (e.g. "edit my Ocean theme accent") — call theme_begin with base=<id> (or theme_resume(id), or no base when the active theme is that user theme); it edits that theme IN PLACE — same id, name, status. Only pass as_new=true when the user explicitly asks for a new/copy/remix; builtins are copied automatically (builtins cannot be edited in place). 3) For a genuinely new theme, call theme_begin (optionally base/name); it applies live. 4) Iterate freely with theme_patch (colors, shapes, appearance) — pass base_rev from the latest response to avoid conflicts; use theme_undo/theme_redo to step through history. 5) Check contrast warnings and fix any low-contrast pairs (verify with theme_validate if needed). 6) Only call theme_save, theme_save_draft, theme_publish, or theme_cancel when the user asks or confirms; for an in-place edit, theme_save/theme_publish update the same id — they do not create a new theme. 7) Explain changes to the user in plain words. One draft at a time.',
   }
 }
 
@@ -248,6 +292,7 @@ function buildState() {
       colors: { ...draftResolved.colors },
       shapes: { ...draftResolved.shapes },
       basedOn: open.basedOn,
+      editing: editingInfo(open),
       metadata: {
         description: open.description,
         author: open.author,
@@ -326,18 +371,18 @@ function dispatchTool(tool: string, args: Record<string, unknown>): unknown {
 
     case 'theme_begin': {
       const hadDraft = draftSessionAtom.get() !== null
-      beginDraft({
+      const session = beginDraft({
         base: optString(args, 'base'),
         name: optString(args, 'name'),
         description: optString(args, 'description'),
         author: optString(args, 'author'),
         appearance: args.appearance as 'dark' | 'light' | undefined,
+        as_new: optBoolean(args, 'as_new'),
       })
       return {
         resumed: hadDraft,
-        message: hadDraft
-          ? 'A theme draft was already open, so it was resumed instead of starting a second one.'
-          : 'Draft started and applied live.',
+        message: describeSessionStart(session, hadDraft),
+        editing: editingInfo(session),
         state: buildState(),
       }
     }
@@ -361,6 +406,7 @@ function dispatchTool(tool: string, args: Record<string, unknown>): unknown {
         : { colors: {}, shapes: {} }
       return {
         state: buildState(),
+        editing: editingInfo(result.session),
         changed,
         warnings: result.warnings,
         contrast: result.contrast,
@@ -390,12 +436,12 @@ function dispatchTool(tool: string, args: Record<string, unknown>): unknown {
         author: optString(args, 'author'),
         tags: args.tags as string[] | undefined,
       })
-      return { id: saved.id, theme: saved.theme, state: buildState() }
+      return { id: saved.id, theme: saved.theme, updated: saved.updated, state: buildState() }
     }
 
     case 'theme_save_draft': {
       const saved = saveDraftAsDraft({ name: optString(args, 'name') })
-      return { id: saved.id, theme: saved.theme, state: buildState() }
+      return { id: saved.id, theme: saved.theme, updated: saved.updated, state: buildState() }
     }
 
     case 'theme_publish': {
@@ -409,6 +455,7 @@ function dispatchTool(tool: string, args: Record<string, unknown>): unknown {
         id: published.id,
         theme: published.theme,
         exported: published.exported,
+        updated: published.updated,
         state: buildState(),
       }
     }
@@ -424,10 +471,12 @@ function dispatchTool(tool: string, args: Record<string, unknown>): unknown {
         throw new Error('theme_resume requires an "id" (see theme_list for available theme ids).')
       }
       const hadDraft = draftSessionAtom.get() !== null
-      const session = resumeTheme(id)
+      const session = resumeTheme(id, { as_new: optBoolean(args, 'as_new') })
       return {
         resumed: hadDraft,
         id: session.id,
+        message: describeSessionStart(session, hadDraft),
+        editing: editingInfo(session),
         state: buildState(),
       }
     }

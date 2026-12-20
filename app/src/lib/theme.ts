@@ -169,6 +169,10 @@ export interface ThemeDraftSession {
   tags?: string[]
   appearance: ThemeAppearance
   basedOn?: string
+  /** Existing user-library theme id being edited in place (undefined for a genuinely new draft). */
+  editingId?: string
+  /** Original status of `editingId` (saved | published | draft). */
+  editingStatus?: ThemeStatus
   colors: Partial<Palette>
   shapes: Partial<Shape>
   revision: number
@@ -1485,6 +1489,14 @@ export async function readDraftBackup(): Promise<ThemeDraftSession | null> {
     if (parsed.appearance !== 'dark' && parsed.appearance !== 'light') return null
     if (!isPlainObject(parsed.colors) || !isPlainObject(parsed.shapes)) return null
     if (!Array.isArray(parsed.history)) return null
+    const editingId =
+      typeof parsed.editingId === 'string' && parsed.editingId.trim() ? parsed.editingId : undefined
+    const editingStatus =
+      parsed.editingStatus === 'published' ||
+      parsed.editingStatus === 'saved' ||
+      parsed.editingStatus === 'draft'
+        ? parsed.editingStatus
+        : undefined
     return {
       ...parsed,
       tags: Array.isArray(parsed.tags) ? parsed.tags : undefined,
@@ -1495,6 +1507,8 @@ export async function readDraftBackup(): Promise<ThemeDraftSession | null> {
       previousActiveId: typeof parsed.previousActiveId === 'string' ? parsed.previousActiveId : 'mocheme',
       createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : Date.now(),
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+      ...(editingId ? { editingId } : {}),
+      ...(editingStatus ? { editingStatus } : {}),
     }
   } catch {
     return null
@@ -1521,9 +1535,24 @@ export function applyTheme(id: ThemeId): void {
 function stashOpenDraftForSwitch(): void {
   const session = draftSessionAtom.get()
   if (!session) return
-  const id = newUserThemeId()
+  const editingId = session.editingId
+  const existing = editingId ? userThemesAtom.get().find((t) => t.id === editingId) : undefined
+  const id = editingId ?? newUserThemeId()
+  let status: ThemeStatus = 'draft'
+  if (editingId) {
+    const original = session.editingStatus ?? existing?.status ?? 'draft'
+    status = original === 'published' ? 'published' : original === 'saved' ? 'saved' : 'draft'
+  }
   try {
-    const def = draftSessionToDefinition(session, 'draft', id)
+    const base = draftSessionToDefinition(session, status, id)
+    const def = existing
+      ? {
+          ...base,
+          createdAt: existing.createdAt ?? base.createdAt,
+          version: existing.version !== undefined ? existing.version + 1 : base.version,
+          updatedAt: Date.now(),
+        }
+      : base
     upsertUserTheme(def)
   } catch {
     // If the draft somehow cannot resolve, drop it rather than blocking a switch.
@@ -1546,7 +1575,8 @@ export async function loadTheme(): Promise<void> {
     const backup = await readDraftBackup()
     if (backup) {
       try {
-        const def = draftSessionToDefinition(backup, 'draft', backup.id)
+        const foldId = backup.editingId ? newUserThemeId('draft') : backup.id
+        const def = draftSessionToDefinition(backup, 'draft', foldId)
         upsertUserTheme(def)
         await storageRemove(themeStorageKeys.draftBackup)
         await queuePersist(() => storageWrite(themeStorageKeys.library, JSON.stringify(userThemesAtom.get())))

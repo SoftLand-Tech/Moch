@@ -31,6 +31,7 @@ import {
   type ThemeAppearance,
   type ThemeDefinition,
   type ThemeDraftSession,
+  type ThemeStatus,
   type ResolvedTheme,
   type ContrastReport,
 } from './theme'
@@ -102,6 +103,73 @@ function validateAppearance(value: unknown): ThemeAppearance | undefined {
   return value
 }
 
+function validateAsNew(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'boolean') {
+    throw new Error(`Invalid as_new: expected a boolean, got ${JSON.stringify(value)}.`)
+  }
+  return value
+}
+
+function editingTargetStatus(
+  session: ThemeDraftSession,
+  existing: ThemeDefinition | undefined,
+): ThemeStatus {
+  return session.editingStatus ?? existing?.status ?? 'draft'
+}
+
+function finalizeUserTheme(
+  session: ThemeDraftSession,
+  status: ThemeStatus,
+  id: string,
+  existing: ThemeDefinition | undefined,
+): ThemeDefinition {
+  const base = draftSessionToDefinition(session, status, id)
+  if (!existing) return base
+  return {
+    ...base,
+    createdAt: existing.createdAt ?? base.createdAt,
+    version: existing.version !== undefined ? existing.version + 1 : base.version,
+    updatedAt: Date.now(),
+  }
+}
+
+function openInPlaceSession(
+  existing: ThemeDefinition,
+  resolved: ResolvedTheme,
+  activeId: string,
+  overrides: {
+    name?: string
+    description?: string
+    author?: string
+    appearance?: ThemeAppearance
+  } = {},
+): ThemeDraftSession {
+  const now = Date.now()
+  const session: ThemeDraftSession = {
+    id: existing.id,
+    name: overrides.name ?? (existing.name || 'My theme'),
+    description:
+      overrides.description !== undefined ? overrides.description : existing.description,
+    author: overrides.author !== undefined ? overrides.author : existing.author,
+    tags: cloneTags(existing.tags),
+    appearance: overrides.appearance ?? existing.appearance,
+    basedOn: existing.basedOn,
+    editingId: existing.id,
+    editingStatus: existing.status,
+    colors: { ...resolved.colors },
+    shapes: { ...resolved.shapes },
+    revision: 1,
+    history: [],
+    cursor: 0,
+    previousActiveId: activeId,
+    createdAt: now,
+    updatedAt: now,
+  }
+  session.history = [snapshotOf(session)]
+  return session
+}
+
 function requireDraft(): ThemeDraftSession {
   const current = draftSessionAtom.get()
   if (!current) throw new Error('No theme draft is open. Call theme_begin first.')
@@ -111,7 +179,7 @@ function requireDraft(): ThemeDraftSession {
 export function resolveDraftSession(session: ThemeDraftSession): ResolvedTheme {
   return resolveTheme({
     schemaVersion: 1,
-    id: session.id,
+    id: session.editingId ?? session.id,
     name: session.name,
     description: session.description,
     author: session.author,
@@ -221,8 +289,10 @@ export function diffResolvedThemes(before: ResolvedTheme, after: ResolvedTheme):
 
 /**
  * Open a draft session (or return the existing one — one draft at a time).
- * Starts from the active theme or `args.base`, copies its resolved palette
- * and shapes, applies it live immediately, and persists the backup.
+ * When the base resolves to a user-library theme (saved/published/draft) and
+ * `as_new` is not true, edits that theme in place: same id, name, metadata and
+ * status, applied live. A builtin base or `as_new: true` starts a new copy
+ * draft instead. Persists the backup.
  */
 export function beginDraft(
   args: {
@@ -231,6 +301,7 @@ export function beginDraft(
     description?: string
     author?: string
     appearance?: ThemeAppearance
+    as_new?: boolean
   } = {},
 ): ThemeDraftSession {
   const existing = draftSessionAtom.get()
@@ -239,6 +310,7 @@ export function beginDraft(
   if (args.base !== undefined && typeof args.base !== 'string') {
     throw new Error('Invalid base: expected a theme id string.')
   }
+  const asNew = validateAsNew(args.as_new)
   const activeId = themeId.get() || 'mocheme'
   const requestedBase = args.base?.trim()
   let baseResolved: ResolvedTheme | null
@@ -250,8 +322,28 @@ export function beginDraft(
   } else {
     baseResolved = getThemeById(activeId) ?? getThemeById('mocheme') ?? resolveTheme(BUILTIN_THEMES[0])
   }
-  const appearance = validateAppearance(args.appearance) ?? baseResolved.definition.appearance
-  const name = normalizeName(args.name) ?? `${baseResolved.definition.name || 'My theme'} Remix`
+  const appearanceOverride = validateAppearance(args.appearance)
+  const baseDef = baseResolved.definition
+  const userDef = !baseDef.builtin
+    ? userThemesAtom.get().find((t) => t.id === baseDef.id)
+    : undefined
+
+  if (userDef && asNew !== true) {
+    const session = openInPlaceSession(userDef, baseResolved, activeId, {
+      name: normalizeName(args.name),
+      description:
+        args.description !== undefined ? normalizeText(args.description, 'description') : undefined,
+      author: args.author !== undefined ? normalizeText(args.author, 'author') : undefined,
+      appearance: appearanceOverride,
+    })
+    draftSessionAtom.set(session)
+    applySessionLive(session)
+    void saveDraftBackup(session)
+    return session
+  }
+
+  const appearance = appearanceOverride ?? baseDef.appearance
+  const name = normalizeName(args.name) ?? `${baseDef.name || 'My theme'} Remix`
   const description = normalizeText(args.description, 'description')
   const author = normalizeText(args.author, 'author')
   const now = Date.now()
@@ -263,7 +355,7 @@ export function beginDraft(
     author,
     tags: undefined,
     appearance,
-    basedOn: baseResolved.definition.id,
+    basedOn: baseDef.id,
     colors: { ...baseResolved.colors },
     shapes: { ...baseResolved.shapes },
     revision: 1,
@@ -412,37 +504,60 @@ function validateSaveMeta(args: { name?: string; description?: string; author?: 
 }
 
 /**
- * Save the open draft into the theme library as a *draft* (status 'draft'),
- * restore the previously active theme live, and close the session. The saved
- * theme keeps its resolved palette/shapes and gets a stable new user id.
+ * Save the open draft into the theme library and restore the previously active
+ * theme live, closing the session. For an in-place session the edited theme is
+ * updated in place preserving its status (published stays published, saved
+ * stays saved, draft stays draft); a new draft gets a new id with status
+ * 'draft'.
  */
-export function saveDraftAsDraft(args: { name?: string } = {}): { id: string; theme: ThemeDefinition } {
+export function saveDraftAsDraft(
+  args: { name?: string } = {},
+): { id: string; theme: ThemeDefinition; updated: boolean } {
   const current = requireDraft()
   const meta = validateSaveMeta({ name: args.name })
   const session = withMetaOverride(current, meta)
-  const id = newUserThemeId()
-  const theme = draftSessionToDefinition(session, 'draft', id)
+  const editingId = session.editingId
+  const existing = editingId
+    ? userThemesAtom.get().find((t) => t.id === editingId)
+    : undefined
+  const updated = Boolean(editingId)
+  const id = editingId ?? newUserThemeId()
+  let status: ThemeStatus = 'draft'
+  if (updated) {
+    const original = editingTargetStatus(session, existing)
+    status = original === 'published' ? 'published' : original === 'saved' ? 'saved' : 'draft'
+  }
+  const theme = finalizeUserTheme(session, status, id, existing)
   upsertUserTheme(theme)
   const restored = applyRestoredActive(session.previousActiveId)
   draftSessionAtom.set(null)
   void saveDraftBackup(null)
   void saveUserThemes()
   void persistActiveThemeId(restored.definition.id)
-  return { id, theme }
+  return { id, theme, updated }
 }
 
 /**
- * Save the open draft as a *saved* user theme (status 'saved'), make it the
- * persisted active theme, keep it applied live, and close the session.
+ * Save the open draft as a saved theme, make it the active persisted theme,
+ * keep it applied live, and close the session. For an in-place session the
+ * existing theme id is updated (published stays published); a new draft gets a
+ * new id with status 'saved'.
  */
 export function saveDraft(
   args: { name?: string; description?: string; author?: string; tags?: string[] } = {},
-): { id: string; theme: ThemeDefinition } {
+): { id: string; theme: ThemeDefinition; updated: boolean } {
   const current = requireDraft()
   const meta = validateSaveMeta(args)
   const session = withMetaOverride(current, meta)
-  const id = newUserThemeId()
-  const theme = draftSessionToDefinition(session, 'saved', id)
+  const editingId = session.editingId
+  const existing = editingId
+    ? userThemesAtom.get().find((t) => t.id === editingId)
+    : undefined
+  const updated = Boolean(editingId)
+  const id = editingId ?? newUserThemeId()
+  const status: ThemeStatus =
+    updated && editingTargetStatus(session, existing) === 'published' ? 'published' : 'saved'
+  const theme = finalizeUserTheme(session, status, id, existing)
   upsertUserTheme(theme)
   applyResolvedTheme(resolveTheme(theme))
   themeId.set(id)
@@ -450,21 +565,27 @@ export function saveDraft(
   void saveDraftBackup(null)
   void saveUserThemes()
   void persistActiveThemeId(id)
-  return { id, theme }
+  return { id, theme, updated }
 }
 
 /**
  * Publish the open draft locally into the user library (status 'published').
+ * For an in-place session the same theme id is updated — no duplicate entry.
  * No network call: the shareable export is returned for the caller to share.
  */
 export function publishDraft(
   args: { name?: string; description?: string; author?: string; tags?: string[] } = {},
-): { id: string; theme: ThemeDefinition; exported: ThemeDefinition } {
+): { id: string; theme: ThemeDefinition; exported: ThemeDefinition; updated: boolean } {
   const current = requireDraft()
   const meta = validateSaveMeta(args)
   const session = withMetaOverride(current, meta)
-  const id = newUserThemeId()
-  const theme = draftSessionToDefinition(session, 'published', id)
+  const editingId = session.editingId
+  const existing = editingId
+    ? userThemesAtom.get().find((t) => t.id === editingId)
+    : undefined
+  const updated = Boolean(editingId)
+  const id = editingId ?? newUserThemeId()
+  const theme = finalizeUserTheme(session, 'published', id, existing)
   upsertUserTheme(theme)
   applyResolvedTheme(resolveTheme(theme))
   themeId.set(id)
@@ -477,7 +598,7 @@ export function publishDraft(
     colors: { ...(theme.colors as Palette) },
     shapes: { ...(theme.shapes as Shape) },
   }
-  return { id, theme, exported }
+  return { id, theme, exported, updated }
 }
 
 /** Discard the open draft and restore the previously active theme live. */
@@ -492,43 +613,34 @@ export function cancelDraft(): { restoredId: string; restoredName: string } {
 
 /**
  * Resume editing a theme:
- * - a saved draft (status 'draft') is copied into a new open session and the
- *   old draft entry is removed from the library to avoid duplicates;
- * - a saved/published/builtin theme starts a remix draft named "<name> Remix";
+ * - a user-library theme (saved/published/draft) is edited IN PLACE — same id,
+ *   name, metadata, status; the library entry stays in place while open. Pass
+ *   `as_new: true` to start a copy draft instead;
+ * - a builtin theme starts a new copy draft named "<name> Remix";
  * - if a draft is already open, that session is returned unchanged.
  */
-export function resumeTheme(id: string): ThemeDraftSession {
+export function resumeTheme(id: string, opts: { as_new?: boolean } = {}): ThemeDraftSession {
   const existing = draftSessionAtom.get()
   if (existing) return existing
   if (typeof id !== 'string' || !id.trim()) {
     throw new Error('A theme id is required. Call theme_list to see available themes.')
   }
+  const asNew = validateAsNew(opts?.as_new)
   const wanted = id.trim()
   const userDef = userThemesAtom.get().find((t) => t.id === wanted)
-  if (userDef && userDef.status === 'draft') {
-    const resolved = resolveTheme(userDef)
-    const now = Date.now()
-    const activeId = themeId.get() || 'mocheme'
-    const session: ThemeDraftSession = {
-      id: newDraftId(),
-      name: userDef.name,
-      description: userDef.description,
-      author: userDef.author,
-      tags: cloneTags(userDef.tags),
-      appearance: userDef.appearance,
-      basedOn: userDef.basedOn,
-      colors: { ...resolved.colors },
-      shapes: { ...resolved.shapes },
-      revision: 1,
-      history: [],
-      cursor: 0,
-      previousActiveId: activeId,
-      createdAt: now,
-      updatedAt: now,
+  if (userDef) {
+    if (asNew === true) {
+      return beginDraft({
+        base: wanted,
+        as_new: true,
+        description: userDef.description,
+        author: userDef.author,
+        appearance: userDef.appearance,
+      })
     }
-    session.history = [snapshotOf(session)]
-    removeUserThemeFromLibrary(wanted)
-    void saveUserThemes()
+    const resolved = resolveTheme(userDef)
+    const activeId = themeId.get() || 'mocheme'
+    const session = openInPlaceSession(userDef, resolved, activeId)
     draftSessionAtom.set(session)
     applySessionLive(session)
     void saveDraftBackup(session)

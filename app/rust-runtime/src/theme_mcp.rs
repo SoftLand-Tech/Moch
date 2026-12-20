@@ -295,10 +295,11 @@ fn tool_defs() -> Vec<Value> {
         }),
         json!({
             "name": "theme_begin",
-            "description": format!("Start editing a live theme draft, or resume the existing open draft (only one draft at a time). Optionally pass base (theme id to copy), name, description, author, or appearance; defaults to the current active theme. The draft applies immediately to the user's live UI. {workflow_hint}"),
+            "description": format!("Start editing a theme draft. If base is an existing saved/published/draft user theme (or active is a user theme when base omitted), edits that theme IN PLACE (same id/status); if base is a builtin or as_new=true, creates a new copy. Optionally pass name, description, author, or appearance. The draft applies immediately to the user's live UI; pass as_new=true only when the user asks for a new/copy/remix/new theme. {workflow_hint}"),
             "inputSchema": object(json!({
                 "base": str_prop("Optional base theme id (see theme_list); defaults to the active theme"),
-                "name": str_prop("Optional draft name (defaults to '<base name> Remix')"),
+                "as_new": {"type": "boolean", "description": "Force a new draft copy instead of editing an existing user theme in place; only when the user asks for a copy/remix/new theme"},
+                "name": str_prop("Optional draft name (defaults to the existing theme name when editing in place, or '<base name> Remix' for a new copy)"),
                 "description": str_prop("Optional description"),
                 "author": str_prop("Optional author"),
                 "appearance": appearance
@@ -339,19 +340,19 @@ fn tool_defs() -> Vec<Value> {
         }),
         json!({
             "name": "theme_save",
-            "description": format!("Save the open draft as a saved user theme (status 'saved'), make it the active persisted theme, keep it applied live, and close the draft. Optional metadata overrides. Only call after the user asks or confirms. {workflow_hint}"),
+            "description": format!("Save the open draft as a saved user theme (status 'saved'), make it the active persisted theme, keep it applied live, and close the draft. For an in-place draft (editing an existing user theme) it updates that same theme id instead of creating a new theme — published stays published, saved stays saved, draft becomes saved. Optional metadata overrides. Only call after the user asks or confirms. {workflow_hint}"),
             "inputSchema": object(meta_props(true), &[])
         }),
         json!({
             "name": "theme_save_draft",
-            "description": format!("Save the open draft into the user library with status 'draft' (editable later via theme_resume), restore the previously active theme live, and close the draft. Optional name override. Only call after the user asks or confirms. {workflow_hint}"),
+            "description": format!("Save the open draft into the user library, restore the previously active theme live, and close the draft. For an in-place draft (editing an existing user theme) it updates the same theme id preserving its status (published stays published, saved stays saved, draft stays draft) instead of creating a new theme; a new draft is stored with status 'draft' (editable later via theme_resume). Optional name override. Only call after the user asks or confirms. {workflow_hint}"),
             "inputSchema": object(json!({
                 "name": str_prop("Optional name override")
             }), &[])
         }),
         json!({
             "name": "theme_publish",
-            "description": format!("Publish the open draft locally into the published theme gallery (status 'published', visible in theme_list and the Themes UI), make it active, close the draft, and return a shareable export definition. No network call is performed. Only call after the user asks or confirms. {workflow_hint}"),
+            "description": format!("Publish the open draft locally into the published theme gallery (status 'published', visible in theme_list and the Themes UI), make it active, close the draft, and return a shareable export definition. For an in-place draft (editing an existing user theme) it updates the same theme id instead of creating a duplicate published entry. No network call is performed. Only call when the user asks or confirms. {workflow_hint}"),
             "inputSchema": object(meta_props(true), &[])
         }),
         json!({
@@ -361,9 +362,10 @@ fn tool_defs() -> Vec<Value> {
         }),
         json!({
             "name": "theme_resume",
-            "description": format!("Resume editing a saved draft (removes the old draft entry to avoid duplicates), or start a remix draft from a saved/published/builtin theme named '<name> Remix'. If a draft is already open, that draft is returned unchanged. {workflow_hint}"),
+            "description": format!("Resume editing a theme. A saved/published/draft user theme is edited IN PLACE (same id/name/status, library entry kept); pass as_new=true to create a copy draft instead. A builtin theme starts a new copy draft named '<name> Remix' because builtins cannot be edited in place. If a draft is already open, that draft is returned unchanged. {workflow_hint}"),
             "inputSchema": object(json!({
-                "id": str_prop("Theme id from theme_list (published, saved, or drafts)")
+                "id": str_prop("Theme id from theme_list (published, saved, or drafts)"),
+                "as_new": {"type": "boolean", "description": "Force a new copy draft instead of editing an existing user theme in place; only when the user asks for a copy/remix/new theme"}
             }), &["id"])
         }),
         json!({
