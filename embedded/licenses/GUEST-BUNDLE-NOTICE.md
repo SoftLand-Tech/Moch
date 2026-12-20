@@ -8,7 +8,7 @@ nothing against them and modifies none of them.
 | Component | Version | License | License text | Corresponding source |
 | --- | --- | --- | --- | --- |
 | proot | 5.1.107.105 (.deb) | GPL-2.0-or-later | `proot-COPYING` | https://github.com/termux/proot/tree/v5.1.107.105 |
-| libtalloc | 2.5.0 | LGPL-3.0-or-later | `LGPL-3.0.txt` | https://www.samba.org/ftp/talloc/talloc-2.5.0.tar.gz |
+| libtalloc | 2.6.0 | LGPL-3.0-or-later | `LGPL-3.0.txt` | https://www.samba.org/ftp/talloc/talloc-2.6.0.tar.gz |
 | libandroid-shmem | 0.7 | BSD-3-Clause | `libandroid-shmem-LICENSE` | https://github.com/termux/libandroid-shmem/tree/v0.7 |
 | Alpine minirootfs | 3.22.8 | mixed (see below) | GPL-2.0 text in `proot-COPYING`; others per package | https://gitlab.alpinelinux.org/alpine/aports/-/tree/v3.22.8 |
 
