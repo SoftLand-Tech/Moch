@@ -14,6 +14,7 @@ import type { GestureResponderEvent, PanResponderGestureState } from 'react-nati
 import { Icon } from './Icon'
 import { HeaderButton, SubBar, TopBar, Txt } from './ui'
 import { ThemeDraftBar } from './ThemeDraftBar'
+import { ThemeBackdrop } from './ThemeBackdrop'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useStore } from '@nanostores/react'
@@ -634,6 +635,7 @@ export function ScreenShell({
 
   return (
     <View style={s.root} {...openPan.panHandlers}>
+      <ThemeBackdrop />
       {mode === 'flat' ? null : (
         <View style={[s.headerWrap, { paddingTop: insets.top + 4 }]}>
           {mode === 'top' ? (

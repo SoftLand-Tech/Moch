@@ -1276,7 +1276,7 @@ const TabPage = memo(function TabPage({
 
 const makeS = () =>
   StyleSheet.create({
-    safe: { flex: 1, backgroundColor: C.bg },
+    safe: { flex: 1 },
     root: { flex: 1 },
     // ── Floating controls (sidebar pill start, tool pill group end) ──────────
     floats: {

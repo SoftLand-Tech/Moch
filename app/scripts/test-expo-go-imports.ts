@@ -54,7 +54,7 @@ function stub(name: string, value: unknown): void {
 // Node has no such loader, so stand one in (routes may require images).
 const pngLoad = load._load
 load._load = function (id: string, parent: unknown, isMain: boolean): unknown {
-  if (id.endsWith('.png')) return { __metroAsset: true, uri: id }
+  if (/\.(png|jpe?g|webp|gif)$/i.test(id)) return { __metroAsset: true, uri: id }
   return pngLoad.call(this, id, parent, isMain)
 }
 

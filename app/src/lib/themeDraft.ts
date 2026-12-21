@@ -532,6 +532,50 @@ export function patchDraft(args: {
   return { session: next, warnings: contrast.warnings, contrast }
 }
 
+export interface ThemeExtrasPatchResult {
+  /** True when no draft was open and the patch was persisted immediately. */
+  saved: boolean
+  session: ThemeDraftSession
+  theme?: ThemeDefinition
+}
+
+/**
+ * Apply a fonts/wallpaper/icons patch from the in-app Customize sheet.
+ *
+ * - If a draft is already open (agent or previous Customize edit), patch it and
+ *   keep the draft open so the draft bar remains available.
+ * - Otherwise open an in-place draft for the active theme, patch it, then save
+ *   it: builtins are stored as user overrides under the same id; user themes
+ *   update in place. Validation errors throw before any draft is opened.
+ */
+export function applyThemeExtrasPatch(patch: {
+  fonts?: Partial<ThemeFonts>
+  wallpaper?: ThemeWallpaper
+  icons?: Partial<ThemeIcons>
+}): ThemeExtrasPatchResult {
+  validateThemePatch({
+    fonts: patch.fonts as unknown,
+    wallpaper: patch.wallpaper as unknown,
+    icons: patch.icons as unknown,
+  })
+  if (draftSessionAtom.get()) {
+    const result = patchDraft({
+      fonts: patch.fonts,
+      wallpaper: patch.wallpaper,
+      icons: patch.icons,
+    })
+    return { saved: false, session: result.session }
+  }
+  beginDraft()
+  const result = patchDraft({
+    fonts: patch.fonts,
+    wallpaper: patch.wallpaper,
+    icons: patch.icons,
+  })
+  const saved = saveDraft()
+  return { saved: true, session: result.session, theme: saved.theme }
+}
+
 /** Step back one snapshot in the draft history. */
 export function undoDraft(): ThemeDraftSession {
   const current = requireDraft()

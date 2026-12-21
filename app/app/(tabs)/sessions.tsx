@@ -609,7 +609,7 @@ function SessionDot({ status }: { status?: RowStatus }) {
 
 const makeS = () => StyleSheet.create({
   frame: { flex: 1, backgroundColor: C.bg },
-  root: { flex: 1, backgroundColor: C.bg },
+  root: { flex: 1 },
   header: { paddingHorizontal: 14, paddingTop: 10 },
   searchRow: { alignItems: 'center', gap: 7, marginBottom: 10 },
   // [12] active-project filter chip.
