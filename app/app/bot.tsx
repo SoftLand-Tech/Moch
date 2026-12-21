@@ -446,7 +446,7 @@ const makeS = () =>
 
     warnCard: {
       backgroundColor: C.amberSoft,
-      borderColor: 'rgba(245,165,36,0.35)',
+      borderColor: C.amberBorder,
     },
     warnHead: { alignItems: 'center', gap: 6, marginBottom: 4 },
     warnTitle: { flexShrink: 1 },

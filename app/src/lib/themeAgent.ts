@@ -23,8 +23,27 @@ import {
   listPublishedThemes,
   listSavedThemes,
   listDraftThemes,
+  isThemeOverridden,
+  isBuiltinThemeId,
+  resetTheme,
+  assetWarnings,
+  BUNDLED_FONT_IDS,
+  BUNDLED_BODY_FONT_IDS,
+  BUNDLED_MONO_FONT_IDS,
+  WALLPAPER_PRESET_IDS,
+  FONT_SCALE_MIN,
+  FONT_SCALE_MAX,
+  WALLPAPER_DEFAULT_SHADE,
+  WALLPAPER_DEFAULT_OPACITY,
+  WALLPAPER_SHADE_MIN,
+  WALLPAPER_SHADE_MAX,
+  WALLPAPER_OPACITY_MIN,
+  WALLPAPER_OPACITY_MAX,
   type Palette,
   type Shape,
+  type ThemeFonts,
+  type ThemeIcons,
+  type ThemeWallpaper,
   type ThemeDefinition,
   type ThemeDraftSession,
   type ResolvedTheme,
@@ -60,6 +79,7 @@ export const THEME_TOOL_NAMES = [
   'theme_cancel',
   'theme_resume',
   'theme_list',
+  'theme_reset',
 ] as const
 
 type ThemeBridgeModule = {
@@ -193,6 +213,8 @@ function summarizeTheme(def: ThemeDefinition) {
     author: def.author ?? '',
     appearance: def.appearance,
     builtin: Boolean(def.builtin),
+    overridden: isThemeOverridden(def.id),
+    hasWallpaper: (def.wallpaper?.kind ?? 'none') !== 'none',
   }
 }
 
@@ -233,6 +255,8 @@ function editingInfo(open: ThemeDraftSession | null): {
   name: string
   status: 'published' | 'saved' | 'draft'
   in_place: boolean
+  builtin: boolean
+  overridden: boolean
 } | null {
   if (!open || !open.editingId) return null
   const target = getThemeById(open.editingId)
@@ -241,6 +265,8 @@ function editingInfo(open: ThemeDraftSession | null): {
     name: target?.definition.name ?? open.name,
     status: open.editingStatus ?? target?.definition.status ?? 'draft',
     in_place: true,
+    builtin: isBuiltinThemeId(open.editingId),
+    overridden: isThemeOverridden(open.editingId),
   }
 }
 
@@ -249,12 +275,15 @@ function describeSessionStart(session: ThemeDraftSession, hadDraft: boolean): st
     return 'A theme draft was already open, so it was resumed instead of starting a second one.'
   }
   if (session.editingId) {
+    if (isBuiltinThemeId(session.editingId)) {
+      return `Editing theme "${session.name}" in place — changes update the same theme (id "${session.editingId}"). This is a builtin: saving stores a user override for the same id/status; use theme_reset to restore the shipped builtin.`
+    }
     return `Editing theme "${session.name}" in place — changes update the same theme (id "${session.editingId}").`
   }
   const basedOn = session.basedOn
   const builtin = basedOn ? BUILTIN_THEMES.find((t) => t.id === basedOn) : undefined
   if (builtin) {
-    return `Started a new draft copied from builtin "${builtin.name}" (builtins cannot be edited in place).`
+    return `Started a new draft copied from builtin "${builtin.name}" (a separate copy; the builtin is unchanged).`
   }
   const baseName = basedOn ? getThemeById(basedOn)?.definition.name : undefined
   return baseName
@@ -265,13 +294,45 @@ function describeSessionStart(session: ThemeDraftSession, hadDraft: boolean): st
 function buildGuide() {
   return {
     intro:
-      "Customize Moch's live UI through theme tools. Call theme_get_state first to read the active theme, the color/shape token vocabulary, the contrast report, and the workflow. Changes preview live on the user's device; only one draft can be open at a time. To modify an existing saved/published theme, call theme_begin with base=<id> (or theme_resume(id) / no base for the active user theme); it edits that theme IN PLACE — same id, name, status. theme_save/theme_publish update the same id; they do not create a new theme. Only pass as_new=true when the user explicitly asks for a new/copy/remix; builtins are copied automatically.",
+      'Customize Moch\'s live UI through theme tools: colors, shapes, fonts, wallpaper, icons, and appearance. Call theme_get_state first to read the active theme, the token vocabulary, the contrast report, extras, asset warnings, and the workflow. Changes preview live on the user\'s device; only one draft can be open at a time. Any existing theme — saved, published, draft, user-created, OR builtin — is edited IN PLACE by default: theme_begin with base=<id> (or theme_resume(id) / no base for the active theme) edits that same theme (same id, name, status); do not create a new theme for an edit. Builtins are editable in place too: saving stores a user override with the same id/status, and theme_reset(id) restores the shipped builtin. Only pass as_new=true when the user explicitly asks for a new/copy/remix. Workspace assets live at /workspace/moch-theme/fonts/, /workspace/moch-theme/images/, and /workspace/moch-theme/icons/<packName>/; bundled fonts: inter, lora, space-grotesk, jetbrains-mono, fira-code; wallpaper presets: aurora, sunrise, forest, dusk, ocean, paper; custom refs: custom:fonts/<file>.ttf, custom:images/<file>.png, custom:icons/<folderName>.',
     colors: [...PALETTE_TOKENS],
     shapes: [...SHAPE_TOKENS],
     shapeLimits: SHAPE_LIMITS,
+    fonts: {
+      body: [...BUNDLED_BODY_FONT_IDS],
+      mono: [...BUNDLED_MONO_FONT_IDS],
+      bundled: [...BUNDLED_FONT_IDS],
+      customRef: 'custom:fonts/<filename>.ttf|.otf',
+      scale: { min: FONT_SCALE_MIN, max: FONT_SCALE_MAX, default: 1 },
+    },
+    wallpapers: {
+      presets: [...WALLPAPER_PRESET_IDS],
+      customRef: 'custom:images/<filename>.png|.jpg|.jpeg|.webp',
+      shade: { min: WALLPAPER_SHADE_MIN, max: WALLPAPER_SHADE_MAX, default: WALLPAPER_DEFAULT_SHADE },
+      opacity: { min: WALLPAPER_OPACITY_MIN, max: WALLPAPER_OPACITY_MAX, default: WALLPAPER_DEFAULT_OPACITY },
+    },
+    icons: {
+      builtin: ['lucide', 'ionicons'],
+      customRef: 'custom:icons/<folderName>',
+    },
+    workspace: {
+      guest: {
+        root: '/workspace/moch-theme',
+        fonts: '/workspace/moch-theme/fonts/',
+        images: '/workspace/moch-theme/images/',
+        icons: '/workspace/moch-theme/icons/<packName>/',
+      },
+      host: '<app files dir>/.hermes/workspace/moch-theme/ (the guest agent sees the shared workspace as /workspace)',
+      note: 'Write custom font/image/icon files from the agent workspace under /workspace/moch-theme/ and reference them as custom:fonts/<file>.ttf|.otf, custom:images/<file>.png|.jpg|.jpeg|.webp, or custom:icons/<folderName>.',
+    },
+    tools: [...THEME_TOOL_NAMES],
     workflow:
-      '1) Call theme_get_state first. 2) To modify an existing saved/published theme — especially when the user names a theme (e.g. "edit my Ocean theme accent") — call theme_begin with base=<id> (or theme_resume(id), or no base when the active theme is that user theme); it edits that theme IN PLACE — same id, name, status. Only pass as_new=true when the user explicitly asks for a new/copy/remix; builtins are copied automatically (builtins cannot be edited in place). 3) For a genuinely new theme, call theme_begin (optionally base/name); it applies live. 4) Iterate freely with theme_patch (colors, shapes, appearance) — pass base_rev from the latest response to avoid conflicts; use theme_undo/theme_redo to step through history. 5) Check contrast warnings and fix any low-contrast pairs (verify with theme_validate if needed). 6) Only call theme_save, theme_save_draft, theme_publish, or theme_cancel when the user asks or confirms; for an in-place edit, theme_save/theme_publish update the same id — they do not create a new theme. 7) Explain changes to the user in plain words. One draft at a time.',
+      '1) Call theme_get_state first. 2) To modify an existing theme — user theme or builtin, especially when the user names a theme — call theme_begin with base=<id> (or theme_resume(id), or no base when the active theme is the target); it edits that theme IN PLACE — same id, name, status; do not create a new theme. Builtins are edited in place too (saving stores a user override; theme_reset(id) restores the shipped builtin). Only pass as_new=true when the user explicitly asks for a new/copy/remix. 3) For a genuinely new theme, call theme_begin with as_new=true (optionally base/name); it applies live. 4) Iterate freely with theme_patch (colors, shapes, fonts, wallpaper, icons, appearance) — pass base_rev from the latest response to avoid conflicts; use theme_undo/theme_redo to step through history. 5) Check contrast warnings and fix any low-contrast pairs (verify with theme_validate if needed). 6) Only call theme_save, theme_save_draft, theme_publish, or theme_cancel when the user asks or confirms; for an in-place edit, theme_save/theme_publish update the same id — they do not create a new theme. Use theme_reset(id) to restore a builtin from its user override. 7) Explain changes to the user in plain words. One draft at a time.',
   }
+}
+
+function cloneWallpaperState(w: ThemeWallpaper): ThemeWallpaper {
+  return { ...w }
 }
 
 function buildState() {
@@ -291,6 +352,9 @@ function buildState() {
       appearance: open.appearance,
       colors: { ...draftResolved.colors },
       shapes: { ...draftResolved.shapes },
+      fonts: { ...draftResolved.fonts },
+      wallpaper: cloneWallpaperState(draftResolved.wallpaper),
+      icons: { ...draftResolved.icons },
       basedOn: open.basedOn,
       editing: editingInfo(open),
       metadata: {
@@ -308,8 +372,19 @@ function buildState() {
       name: active.definition.name,
       appearance: active.definition.appearance,
       status: active.definition.status,
+      builtin: Boolean(active.definition.builtin),
+      overridden: isThemeOverridden(active.definition.id),
+      fonts: { ...active.fonts },
+      wallpaper: cloneWallpaperState(active.wallpaper),
+      icons: { ...active.icons },
     },
     draft,
+    extras: {
+      fonts: { ...focus.fonts },
+      wallpaper: cloneWallpaperState(focus.wallpaper),
+      icons: { ...focus.icons },
+    },
+    assetWarnings: [...assetWarnings],
     contrast,
     themes: {
       published: listPublishedThemes().map(summarizeTheme),
@@ -334,13 +409,21 @@ function validateTool(args: Record<string, unknown>) {
   const baseResolved = open ? resolveDraftSession(open) : activeResolved()
   const baseDef = baseResolved.definition
   const hasPatch =
-    args.colors !== undefined || args.shapes !== undefined || args.appearance !== undefined
+    args.colors !== undefined ||
+    args.shapes !== undefined ||
+    args.appearance !== undefined ||
+    args.fonts !== undefined ||
+    args.wallpaper !== undefined ||
+    args.icons !== undefined
   let resolved: ResolvedTheme
   if (hasPatch) {
     const validated = validateThemePatch({
       colors: args.colors as Record<string, unknown> | undefined,
       shapes: args.shapes as Record<string, unknown> | undefined,
       appearance: args.appearance,
+      fonts: args.fonts as unknown,
+      wallpaper: args.wallpaper as unknown,
+      icons: args.icons as unknown,
     })
     const candidateColors = mergeColorPatch(baseDef.colors, validated.colors)
     const candidateShapes = { ...(baseDef.shapes ?? {}), ...validated.shapes }
@@ -350,6 +433,11 @@ function validateTool(args: Record<string, unknown>) {
       shapes: candidateShapes,
       appearance: validated.appearance ?? baseDef.appearance,
       status: 'draft',
+      ...(validated.fonts
+        ? { fonts: { ...(baseDef.fonts ?? {}), ...validated.fonts } }
+        : {}),
+      ...(validated.wallpaper ? { wallpaper: validated.wallpaper } : {}),
+      ...(validated.icons ? { icons: { ...(baseDef.icons ?? {}), ...validated.icons } } : {}),
     }
     resolved = resolveTheme(candidate)
   } else {
@@ -361,6 +449,9 @@ function validateTool(args: Record<string, unknown>) {
     valid: true,
     contrast,
     warnings: contrast.warnings,
+    fonts: { ...resolved.fonts },
+    wallpaper: cloneWallpaperState(resolved.wallpaper),
+    icons: { ...resolved.icons },
   }
 }
 
@@ -394,6 +485,9 @@ function dispatchTool(tool: string, args: Record<string, unknown>): unknown {
         base_rev: args.base_rev as number | undefined,
         colors: args.colors as Partial<Palette> | undefined,
         shapes: args.shapes as Partial<Shape> | undefined,
+        fonts: args.fonts as Partial<ThemeFonts> | undefined,
+        wallpaper: args.wallpaper as ThemeWallpaper | undefined,
+        icons: args.icons as Partial<ThemeIcons> | undefined,
         appearance: args.appearance as 'dark' | 'light' | undefined,
         name: args.name as string | undefined,
         description: args.description as string | undefined,
@@ -403,7 +497,7 @@ function dispatchTool(tool: string, args: Record<string, unknown>): unknown {
       const afterResolved = resolveDraftSession(result.session)
       const changed = beforeResolved
         ? diffResolvedThemes(beforeResolved, afterResolved)
-        : { colors: {}, shapes: {} }
+        : { colors: {}, shapes: {}, fonts: {}, icons: {} }
       return {
         state: buildState(),
         editing: editingInfo(result.session),
@@ -487,6 +581,20 @@ function dispatchTool(tool: string, args: Record<string, unknown>): unknown {
         saved: listSavedThemes().map(summarizeTheme),
         drafts: listDraftThemes().map(summarizeTheme),
       }
+
+    case 'theme_reset': {
+      const id = optString(args, 'id') ?? optString(args, 'theme_id')
+      if (!id) {
+        throw new Error('theme_reset requires an "id" (a builtin theme id; see theme_list).')
+      }
+      const result = resetTheme(id)
+      return {
+        id: result.id,
+        restored: result.restored,
+        message: `Restored builtin theme "${result.restored.name}" (id "${result.id}") and removed any user override.`,
+        state: buildState(),
+      }
+    }
 
     default:
       throw new Error(

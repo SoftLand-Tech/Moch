@@ -388,7 +388,7 @@ const makeS = () => StyleSheet.create({
     right: 0,
     bottom: 0,
     justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0,0,0,0.28)',
+    backgroundColor: C.scrimSoft,
   },
   sheet: {
     marginHorizontal: 8,
@@ -398,7 +398,7 @@ const makeS = () => StyleSheet.create({
     borderWidth: 1,
     borderColor: C.border,
     paddingVertical: 6,
-    shadowColor: '#000000',
+    shadowColor: C.shadow,
     shadowOpacity: 0.4,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 8 },

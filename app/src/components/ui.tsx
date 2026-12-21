@@ -29,7 +29,7 @@ import {
   type LayoutChangeEvent,
   type ScrollViewProps,
 } from 'react-native'
-import { C, ease, FF, MOTION, S, useStyles } from '../lib/theme'
+import { C, ease, FF, MOTION, S, useStyles, useThemeExtras } from '../lib/theme'
 import { useDir, useT } from '../lib/strings'
 import { Icon, type IconName } from './Icon'
 import { BrandLogo, type BrandId } from './BrandLogo'
@@ -108,12 +108,13 @@ function PressableSurface({
 
 // ─── Text ───────────────────────────────────────────────────────────────────
 
-const FAMILY: Record<'400' | '500' | '600' | '700' | '800', string> = {
-  '400': FF.regular,
-  '500': FF.medium,
-  '600': FF.semibold,
-  '700': FF.bold,
-  '800': FF.bold,
+function familyForWeight(weight: '400' | '500' | '600' | '700' | '800'): string {
+  switch (weight) {
+    case '400': return FF.regular
+    case '500': return FF.medium
+    case '600': return FF.semibold
+    default: return FF.bold
+  }
 }
 
 export interface TxtProps extends TextProps {
@@ -141,6 +142,7 @@ export function Txt({
   ...rest
 }: TxtProps) {
   const dir = useDir()
+  const extras = useThemeExtras()
   const writingDirection = ltr ? 'ltr' : dir.writingDirection
   const textAlign = center ? 'center' : ltr ? 'left' : dir.textAlign
   return (
@@ -148,8 +150,8 @@ export function Txt({
       {...rest}
       style={[
         {
-          fontSize: size,
-          fontFamily: mono ? FF.mono : FAMILY[weight],
+          fontSize: size * extras.fonts.scale,
+          fontFamily: mono ? FF.mono : familyForWeight(weight),
           color: color ?? C.text,
           writingDirection,
           textAlign,

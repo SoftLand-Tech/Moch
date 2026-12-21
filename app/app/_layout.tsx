@@ -113,6 +113,16 @@ export default function RootLayout() {
           Inter_700Bold: require('../assets/fonts/Inter_700Bold.ttf'),
           JetBrainsMono_400Regular: require('../assets/fonts/JetBrainsMono_400Regular.ttf'),
           JetBrainsMono_500Medium: require('../assets/fonts/JetBrainsMono_500Medium.ttf'),
+          Lora_400Regular: require('../assets/fonts/Lora_400Regular.ttf'),
+          Lora_500Medium: require('../assets/fonts/Lora_500Medium.ttf'),
+          Lora_600SemiBold: require('../assets/fonts/Lora_600SemiBold.ttf'),
+          Lora_700Bold: require('../assets/fonts/Lora_700Bold.ttf'),
+          SpaceGrotesk_400Regular: require('../assets/fonts/SpaceGrotesk_400Regular.ttf'),
+          SpaceGrotesk_500Medium: require('../assets/fonts/SpaceGrotesk_500Medium.ttf'),
+          SpaceGrotesk_600SemiBold: require('../assets/fonts/SpaceGrotesk_600SemiBold.ttf'),
+          SpaceGrotesk_700Bold: require('../assets/fonts/SpaceGrotesk_700Bold.ttf'),
+          FiraCode_400Regular: require('../assets/fonts/FiraCode_400Regular.ttf'),
+          FiraCode_500Medium: require('../assets/fonts/FiraCode_500Medium.ttf'),
         })
       } catch {}
       // Resolved before the first commit, so the splash decision is final on

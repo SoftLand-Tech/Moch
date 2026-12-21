@@ -37,6 +37,65 @@ export type ThemeId = string
 export type ThemeAppearance = 'dark' | 'light'
 export type ThemeStatus = 'published' | 'saved' | 'draft'
 
+export type WallpaperPresetId = 'aurora' | 'sunrise' | 'forest' | 'dusk' | 'ocean' | 'paper'
+
+export type ThemeWallpaper =
+  | { kind: 'none' }
+  | { kind: 'preset'; preset: WallpaperPresetId; shade?: number; opacity?: number }
+  | { kind: 'image'; source: string; shade?: number; opacity?: number }
+
+export interface ThemeFonts {
+  /** Bundled id ('inter' | 'lora' | 'space-grotesk' | 'jetbrains-mono' | 'fira-code') or 'custom:fonts/<file>.ttf|otf'. */
+  body: string
+  /** Same vocabulary as body; commonly 'jetbrains-mono' | 'fira-code' | custom. */
+  mono: string
+  /** Global type scale 0.85..1.25 (default 1). Applied by Txt in ui.tsx. */
+  scale: number
+}
+
+export interface ThemeIcons {
+  /** 'lucide' | 'ionicons' | 'custom:icons/<folderName>' */
+  pack: string
+}
+
+export const WALLPAPER_PRESET_IDS: WallpaperPresetId[] = [
+  'aurora',
+  'sunrise',
+  'forest',
+  'dusk',
+  'ocean',
+  'paper',
+]
+
+export const BUNDLED_BODY_FONT_IDS = ['inter', 'lora', 'space-grotesk'] as const
+export const BUNDLED_MONO_FONT_IDS = ['jetbrains-mono', 'fira-code'] as const
+export const BUNDLED_FONT_IDS = [
+  'inter',
+  'lora',
+  'space-grotesk',
+  'jetbrains-mono',
+  'fira-code',
+] as const
+
+export const FONT_SCALE_MIN = 0.85
+export const FONT_SCALE_MAX = 1.25
+export const WALLPAPER_DEFAULT_SHADE = 0.35
+export const WALLPAPER_DEFAULT_OPACITY = 1
+export const WALLPAPER_SHADE_MIN = 0
+export const WALLPAPER_SHADE_MAX = 0.9
+export const WALLPAPER_OPACITY_MIN = 0
+export const WALLPAPER_OPACITY_MAX = 1
+
+export const DEFAULT_THEME_FONTS: ThemeFonts = {
+  body: 'inter',
+  mono: 'jetbrains-mono',
+  scale: 1,
+}
+
+export const DEFAULT_THEME_WALLPAPER: ThemeWallpaper = { kind: 'none' }
+
+export const DEFAULT_THEME_ICONS: ThemeIcons = { pack: 'lucide' }
+
 export interface Palette {
   // Surfaces
   bg: string
@@ -100,6 +159,19 @@ export interface Palette {
   cyan: string
   thinkBorder: string
   btnTint: string
+
+  // Expanded theme tokens — shadows, overlay scrims, status borders, danger
+  // ink and the terminal surface all flow through the active theme.
+  shadow: string
+  scrimSoft: string
+  scrimModal: string
+  amberBorder: string
+  greenBorder: string
+  redBorder: string
+  onDanger: string
+  terminalBg: string
+  terminalBorder: string
+  terminalHairline: string
 }
 
 export interface Shape {
@@ -149,7 +221,12 @@ export interface ThemeDefinition {
   /** Zero-init/hidden filler tokens omitted; resolveTheme fills them. */
   colors: Partial<Palette>
   shapes?: Partial<Shape>
+  fonts?: Partial<ThemeFonts>
+  wallpaper?: ThemeWallpaper
+  icons?: Partial<ThemeIcons>
   builtin?: boolean
+  /** True on user-library overrides of shipped builtins (same id). */
+  overridden?: boolean
   createdAt?: number
   updatedAt?: number
   version?: number
@@ -159,6 +236,9 @@ export interface ResolvedTheme {
   definition: ThemeDefinition
   colors: Palette
   shapes: Shape
+  fonts: ThemeFonts
+  wallpaper: ThemeWallpaper
+  icons: ThemeIcons
 }
 
 export interface ThemeDraftSession {
@@ -169,16 +249,22 @@ export interface ThemeDraftSession {
   tags?: string[]
   appearance: ThemeAppearance
   basedOn?: string
-  /** Existing user-library theme id being edited in place (undefined for a genuinely new draft). */
+  /** Existing user-library or builtin theme id being edited in place (undefined for a genuinely new draft). */
   editingId?: string
-  /** Original status of `editingId` (saved | published | draft). */
+  /** Original status of `editingId` (published | saved | draft). */
   editingStatus?: ThemeStatus
   colors: Partial<Palette>
   shapes: Partial<Shape>
+  fonts: ThemeFonts
+  wallpaper: ThemeWallpaper
+  icons: ThemeIcons
   revision: number
   history: Array<{
     colors: Partial<Palette>
     shapes: Partial<Shape>
+    fonts: ThemeFonts
+    wallpaper: ThemeWallpaper
+    icons: ThemeIcons
     appearance: ThemeAppearance
     name: string
     description?: string
@@ -253,6 +339,17 @@ const MOHEME_PALETTE: Palette = {
   cyan: '#5CD6E6',
   thinkBorder: 'rgba(248,239,229,0.25)',
   btnTint: 'rgba(248,239,229,0.06)',
+
+  shadow: '#000000',
+  scrimSoft: 'rgba(0,0,0,0.28)',
+  scrimModal: 'rgba(0,0,0,0.62)',
+  amberBorder: 'rgba(245,165,36,0.35)',
+  greenBorder: 'rgba(74,222,128,0.3)',
+  redBorder: 'rgba(255,90,90,0.35)',
+  onDanger: '#FFFFFF',
+  terminalBg: '#050807',
+  terminalBorder: 'rgba(127,199,154,0.42)',
+  terminalHairline: 'rgba(127,199,154,0.14)',
 }
 
 const RELAY_PALETTE: Palette = {
@@ -303,6 +400,17 @@ const RELAY_PALETTE: Palette = {
   cyan: '#39CADB',
   thinkBorder: 'transparent',
   btnTint: 'transparent',
+
+  shadow: '#000000',
+  scrimSoft: 'rgba(0,0,0,0.28)',
+  scrimModal: 'rgba(0,0,0,0.62)',
+  amberBorder: 'rgba(245,165,36,0.35)',
+  greenBorder: 'rgba(74,222,128,0.3)',
+  redBorder: 'rgba(255,90,90,0.35)',
+  onDanger: '#FFFFFF',
+  terminalBg: '#050807',
+  terminalBorder: 'rgba(127,199,154,0.42)',
+  terminalHairline: 'rgba(127,199,154,0.14)',
 }
 
 const MOHEME_SHAPE: Shape = {
@@ -393,6 +501,17 @@ const DAYLIGHT_PALETTE: Palette = {
   cyan: '#0E9BB5',
   thinkBorder: 'rgba(28,26,34,0.25)',
   btnTint: 'rgba(28,26,34,0.06)',
+
+  shadow: '#000000',
+  scrimSoft: 'rgba(20,16,10,0.28)',
+  scrimModal: 'rgba(20,16,10,0.45)',
+  amberBorder: 'rgba(180,83,9,0.35)',
+  greenBorder: 'rgba(22,163,74,0.3)',
+  redBorder: 'rgba(200,30,30,0.35)',
+  onDanger: '#FFFFFF',
+  terminalBg: '#050807',
+  terminalBorder: 'rgba(22,163,74,0.42)',
+  terminalHairline: 'rgba(22,163,74,0.14)',
 }
 
 const DAYLIGHT_SHAPE: Shape = {
@@ -461,6 +580,17 @@ const OLED_PALETTE: Palette = {
   cyan: '#5CD6E6',
   thinkBorder: 'rgba(255,255,255,0.25)',
   btnTint: 'rgba(255,255,255,0.06)',
+
+  shadow: '#000000',
+  scrimSoft: 'rgba(0,0,0,0.28)',
+  scrimModal: 'rgba(0,0,0,0.62)',
+  amberBorder: 'rgba(245,165,36,0.35)',
+  greenBorder: 'rgba(74,222,128,0.3)',
+  redBorder: 'rgba(255,92,92,0.35)',
+  onDanger: '#FFFFFF',
+  terminalBg: '#050807',
+  terminalBorder: 'rgba(74,222,128,0.42)',
+  terminalHairline: 'rgba(74,222,128,0.14)',
 }
 
 const OLED_SHAPE: Shape = {
@@ -529,6 +659,17 @@ const SUNSET_PALETTE: Palette = {
   cyan: '#6AD7E8',
   thinkBorder: 'rgba(255,240,225,0.25)',
   btnTint: 'rgba(255,240,225,0.06)',
+
+  shadow: '#000000',
+  scrimSoft: 'rgba(0,0,0,0.28)',
+  scrimModal: 'rgba(0,0,0,0.62)',
+  amberBorder: 'rgba(255,179,71,0.35)',
+  greenBorder: 'rgba(94,224,164,0.3)',
+  redBorder: 'rgba(255,90,110,0.35)',
+  onDanger: '#FFFFFF',
+  terminalBg: '#050807',
+  terminalBorder: 'rgba(94,224,164,0.42)',
+  terminalHairline: 'rgba(94,224,164,0.14)',
 }
 
 const SUNSET_SHAPE: Shape = {
@@ -597,6 +738,17 @@ const FOREST_PALETTE: Palette = {
   cyan: '#5CD6E6',
   thinkBorder: 'rgba(226,255,238,0.25)',
   btnTint: 'rgba(226,255,238,0.06)',
+
+  shadow: '#000000',
+  scrimSoft: 'rgba(0,0,0,0.28)',
+  scrimModal: 'rgba(0,0,0,0.62)',
+  amberBorder: 'rgba(246,180,76,0.35)',
+  greenBorder: 'rgba(94,227,167,0.3)',
+  redBorder: 'rgba(255,107,107,0.35)',
+  onDanger: '#FFFFFF',
+  terminalBg: '#050807',
+  terminalBorder: 'rgba(94,227,167,0.42)',
+  terminalHairline: 'rgba(94,227,167,0.14)',
 }
 
 const FOREST_SHAPE: Shape = {
@@ -665,6 +817,17 @@ const DUSK_PALETTE: Palette = {
   cyan: '#67E8F9',
   thinkBorder: 'rgba(238,228,255,0.25)',
   btnTint: 'rgba(238,228,255,0.06)',
+
+  shadow: '#000000',
+  scrimSoft: 'rgba(0,0,0,0.28)',
+  scrimModal: 'rgba(0,0,0,0.62)',
+  amberBorder: 'rgba(251,191,36,0.35)',
+  greenBorder: 'rgba(110,231,183,0.3)',
+  redBorder: 'rgba(251,113,133,0.35)',
+  onDanger: '#FFFFFF',
+  terminalBg: '#050807',
+  terminalBorder: 'rgba(110,231,183,0.42)',
+  terminalHairline: 'rgba(110,231,183,0.14)',
 }
 
 const DUSK_SHAPE: Shape = {
@@ -733,6 +896,17 @@ const CATPPUCCIN_PALETTE: Palette = {
   cyan: '#89DCEB',
   thinkBorder: 'rgba(205,214,244,0.25)',
   btnTint: 'rgba(205,214,244,0.06)',
+
+  shadow: '#000000',
+  scrimSoft: 'rgba(0,0,0,0.28)',
+  scrimModal: 'rgba(0,0,0,0.62)',
+  amberBorder: 'rgba(249,226,175,0.35)',
+  greenBorder: 'rgba(185,240,181,0.3)',
+  redBorder: 'rgba(243,139,168,0.35)',
+  onDanger: '#FFFFFF',
+  terminalBg: '#050807',
+  terminalBorder: 'rgba(185,240,181,0.42)',
+  terminalHairline: 'rgba(185,240,181,0.14)',
 }
 
 const CATPPUCCIN_SHAPE: Shape = {
@@ -866,6 +1040,62 @@ const BUILTIN_BY_ID: Map<string, ThemeDefinition> = new Map(BUILTIN_THEMES.map((
 /** Live token objects — mutated in place by applyResolvedTheme, read by style factories. */
 export const C = { ...MOHEME_PALETTE }
 export const S = { ...MOHEME_SHAPE }
+
+/**
+ * Live expanded-theme tokens (typography, wallpaper, icon pack). Mutated in
+ * place by applyResolvedTheme so component references stay live; subscribe
+ * with useThemeExtras() (themeVersion-backed).
+ */
+export const T: { fonts: ThemeFonts; wallpaper: ThemeWallpaper; icons: ThemeIcons } = {
+  fonts: { ...DEFAULT_THEME_FONTS },
+  wallpaper: { ...DEFAULT_THEME_WALLPAPER },
+  icons: { ...DEFAULT_THEME_ICONS },
+}
+
+/** Descriptive non-fatal warnings from loading custom workspace assets. */
+export const assetWarnings: string[] = []
+
+/** Live custom icon pack map (pack ref + iconName -> file URI). */
+const customIconsState: { pack: string; icons: Record<string, string> } = {
+  pack: '',
+  icons: {},
+}
+
+/** Live read of the currently loaded custom icon pack (used by Icon.tsx). */
+export function getCustomIcons(): { pack: string; icons: Record<string, string> } {
+  return customIconsState
+}
+
+/**
+ * Workspace asset directories on the host. The guest agent sees these as
+ * /workspace/moch-theme/{fonts,images,icons/<pack>}/. Falls back to relative
+ * strings when expo-file-system is unavailable (Node tests).
+ */
+export function themeWorkspaceDirs(): {
+  workspace: string
+  assets: string
+  fonts: string
+  images: string
+  icons: string
+} {
+  let doc = ''
+  try {
+    const fs = require('expo-file-system/legacy') as { documentDirectory?: string | null }
+    if (typeof fs.documentDirectory === 'string') doc = fs.documentDirectory
+  } catch {
+    // Node tests / partial environment.
+  }
+  if (doc && !doc.endsWith('/')) doc += '/'
+  const workspace = `${doc}.hermes/workspace`
+  const assets = `${workspace}/moch-theme`
+  return {
+    workspace,
+    assets,
+    fonts: `${assets}/fonts`,
+    images: `${assets}/images`,
+    icons: `${assets}/icons`,
+  }
+}
 
 /** Bumps on every switch; useStyles subscribes to it. */
 export const themeVersion = atom(0)
@@ -1118,10 +1348,184 @@ const SHAPE_BOOLEAN_KEYS: (keyof Shape)[] = [
 
 const COLOR_FORMAT_HINT = '#RGB, #RRGGBB, #RRGGBBAA, rgb(r,g,b), rgba(r,g,b,a) or transparent'
 
+const BUILTIN_FONT_SET = new Set<string>(BUNDLED_FONT_IDS)
+const CUSTOM_FONT_RE = /^custom:fonts\/([A-Za-z0-9_-][A-Za-z0-9._-]{0,119})\.(ttf|otf)$/i
+const CUSTOM_IMAGE_RE = /^custom:images\/([A-Za-z0-9_-][A-Za-z0-9._-]{0,119})\.(png|jpg|jpeg|webp)$/i
+const CUSTOM_ICON_RE = /^custom:icons\/([A-Za-z0-9_-]{1,64})$/
+
+function isValidCustomFontRef(value: string): boolean {
+  const m = CUSTOM_FONT_RE.exec(value)
+  return !!m && !m[1].includes('..')
+}
+
+function isValidCustomImageRef(value: string): boolean {
+  const m = CUSTOM_IMAGE_RE.exec(value)
+  return !!m && !m[1].includes('..')
+}
+
+export function isValidFontFamilyRef(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    (BUILTIN_FONT_SET.has(value) || isValidCustomFontRef(value))
+  )
+}
+
+export function isValidWallpaperImageSource(value: unknown): value is string {
+  return typeof value === 'string' && isValidCustomImageRef(value)
+}
+
+export function isValidIconPackRef(value: unknown): value is string {
+  if (value === 'lucide' || value === 'ionicons') return true
+  return typeof value === 'string' && CUSTOM_ICON_RE.test(value)
+}
+
+function clampNumber(value: number | undefined, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+  return Math.max(min, Math.min(max, value))
+}
+
+/** Normalize a wallpaper to its canonical shape (default shade 0.35, opacity 1). */
+export function normalizeWallpaper(w: ThemeWallpaper | undefined | null): ThemeWallpaper {
+  if (!w || typeof w !== 'object' || w.kind === 'none') return { kind: 'none' }
+  if (w.kind === 'preset' && WALLPAPER_PRESET_IDS.includes(w.preset)) {
+    return {
+      kind: 'preset',
+      preset: w.preset,
+      shade: clampNumber(w.shade, WALLPAPER_DEFAULT_SHADE, WALLPAPER_SHADE_MIN, WALLPAPER_SHADE_MAX),
+      opacity: clampNumber(w.opacity, WALLPAPER_DEFAULT_OPACITY, WALLPAPER_OPACITY_MIN, WALLPAPER_OPACITY_MAX),
+    }
+  }
+  if (w.kind === 'image' && isValidCustomImageRef(w.source)) {
+    return {
+      kind: 'image',
+      source: w.source,
+      shade: clampNumber(w.shade, WALLPAPER_DEFAULT_SHADE, WALLPAPER_SHADE_MIN, WALLPAPER_SHADE_MAX),
+      opacity: clampNumber(w.opacity, WALLPAPER_DEFAULT_OPACITY, WALLPAPER_OPACITY_MIN, WALLPAPER_OPACITY_MAX),
+    }
+  }
+  return { kind: 'none' }
+}
+
+function validateNumberInRange(raw: unknown, label: string, min: number, max: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    throw new Error(
+      `Invalid ${label}: ${JSON.stringify(raw)}. Expected a number in ${min}..${max}.`,
+    )
+  }
+  return Math.max(min, Math.min(max, raw))
+}
+
+function validateFontsPatch(raw: unknown): Partial<ThemeFonts> {
+  if (!isPlainObject(raw)) {
+    throw new Error('fonts must be an object with optional body, mono, and scale fields.')
+  }
+  const out: Partial<ThemeFonts> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === 'body' || key === 'mono') {
+      if (!isValidFontFamilyRef(value)) {
+        throw new Error(
+          `Invalid font family for "${key}": ${JSON.stringify(value)}. Use one of ${BUNDLED_FONT_IDS.join(', ')}, or a safe custom ref "custom:fonts/<file>.ttf|.otf" (filename letters, digits, ., _, -; no "..").`,
+        )
+      }
+      out[key] = value
+    } else if (key === 'scale') {
+      out.scale = validateNumberInRange(value, 'font scale', FONT_SCALE_MIN, FONT_SCALE_MAX)
+    } else {
+      throw new Error(`Unknown font field "${key}". Valid font fields: body, mono, scale.`)
+    }
+  }
+  return out
+}
+
+function validateWallpaperPatch(raw: unknown): ThemeWallpaper {
+  if (!isPlainObject(raw)) {
+    throw new Error(
+      'wallpaper must be an object: {"kind":"none"}, {"kind":"preset","preset":...}, or {"kind":"image","source":"custom:images/..."}.',
+    )
+  }
+  const kind = raw.kind
+  if (kind === 'none') {
+    const extra = Object.keys(raw).filter((k) => k !== 'kind')
+    if (extra.length) {
+      throw new Error(
+        `Unknown wallpaper field(s) for kind "none": ${extra.join(', ')}. Only "kind" is allowed.`,
+      )
+    }
+    return { kind: 'none' }
+  }
+  if (kind === 'preset' || kind === 'image') {
+    const allowed =
+      kind === 'preset' ? ['kind', 'preset', 'shade', 'opacity'] : ['kind', 'source', 'shade', 'opacity']
+    const extra = Object.keys(raw).filter((k) => !allowed.includes(k))
+    if (extra.length) {
+      throw new Error(
+        `Unknown wallpaper field(s) for kind "${kind}": ${extra.join(', ')}. Allowed fields: ${allowed.join(', ')}.`,
+      )
+    }
+    const shade =
+      raw.shade === undefined
+        ? undefined
+        : validateNumberInRange(raw.shade, 'wallpaper shade', WALLPAPER_SHADE_MIN, WALLPAPER_SHADE_MAX)
+    const opacity =
+      raw.opacity === undefined
+        ? undefined
+        : validateNumberInRange(raw.opacity, 'wallpaper opacity', WALLPAPER_OPACITY_MIN, WALLPAPER_OPACITY_MAX)
+    if (kind === 'preset') {
+      if (typeof raw.preset !== 'string' || !WALLPAPER_PRESET_IDS.includes(raw.preset as WallpaperPresetId)) {
+        throw new Error(
+          `Invalid wallpaper preset: ${JSON.stringify(raw.preset)}. Valid presets: ${WALLPAPER_PRESET_IDS.join(', ')}.`,
+        )
+      }
+      return {
+        kind: 'preset',
+        preset: raw.preset as WallpaperPresetId,
+        ...(shade !== undefined ? { shade } : {}),
+        ...(opacity !== undefined ? { opacity } : {}),
+      }
+    }
+    if (!isValidWallpaperImageSource(raw.source)) {
+      throw new Error(
+        `Invalid wallpaper image source: ${JSON.stringify(raw.source)}. Use "custom:images/<filename>.png|.jpg|.jpeg|.webp" with a safe filename (letters, digits, ., _, -; no ".." or subdirectories).`,
+      )
+    }
+    return {
+      kind: 'image',
+      source: raw.source,
+      ...(shade !== undefined ? { shade } : {}),
+      ...(opacity !== undefined ? { opacity } : {}),
+    }
+  }
+  throw new Error(
+    `Invalid wallpaper kind: ${JSON.stringify(kind)}. Expected "none", "preset", or "image".`,
+  )
+}
+
+function validateIconsPatch(raw: unknown): Partial<ThemeIcons> {
+  if (!isPlainObject(raw)) {
+    throw new Error('icons must be an object with optional pack field.')
+  }
+  const out: Partial<ThemeIcons> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (key !== 'pack') {
+      throw new Error(`Unknown icon field "${key}". Valid icon fields: pack.`)
+    }
+    if (!isValidIconPackRef(value)) {
+      throw new Error(
+        `Invalid icon pack: ${JSON.stringify(value)}. Use "lucide", "ionicons", or "custom:icons/<folderName>" (folder name letters, digits, _, -; 1..64 chars).`,
+      )
+    }
+    out.pack = value
+  }
+  return out
+}
+
 export interface ThemePatchValidation {
   colors: Partial<Palette>
   shapes: Partial<Shape>
   appearance?: ThemeAppearance
+  fonts?: Partial<ThemeFonts>
+  wallpaper?: ThemeWallpaper
+  icons?: Partial<ThemeIcons>
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -1136,11 +1540,17 @@ export function validateThemePatch(patch: {
   colors?: Record<string, unknown>
   shapes?: Record<string, unknown>
   appearance?: unknown
+  fonts?: unknown
+  wallpaper?: unknown
+  icons?: unknown
 }): ThemePatchValidation {
   if (!isPlainObject(patch)) throw new Error('Theme patch must be an object')
   const colors: Partial<Palette> = {}
   const shapes: Partial<Shape> = {}
   let appearance: ThemeAppearance | undefined
+  let fonts: Partial<ThemeFonts> | undefined
+  let wallpaper: ThemeWallpaper | undefined
+  let icons: Partial<ThemeIcons> | undefined
 
   if (patch.colors !== undefined) {
     if (!isPlainObject(patch.colors)) {
@@ -1210,38 +1620,96 @@ export function validateThemePatch(patch: {
     appearance = patch.appearance
   }
 
-  return appearance === undefined ? { colors, shapes } : { colors, shapes, appearance }
+  if (patch.fonts !== undefined) fonts = validateFontsPatch(patch.fonts)
+  if (patch.wallpaper !== undefined) wallpaper = validateWallpaperPatch(patch.wallpaper)
+  if (patch.icons !== undefined) icons = validateIconsPatch(patch.icons)
+
+  const out: ThemePatchValidation = { colors, shapes }
+  if (appearance !== undefined) out.appearance = appearance
+  if (fonts !== undefined) out.fonts = fonts
+  if (wallpaper !== undefined) out.wallpaper = wallpaper
+  if (icons !== undefined) out.icons = icons
+  return out
 }
 
 // ── Resolution + derivation ────────────────────────────────────────────────
 
-function baseFor(appearance: ThemeAppearance, basedOn: string | undefined, seen: Set<string>): { colors: Palette; shapes: Shape } {
+interface ThemeBase {
+  colors: Palette
+  shapes: Shape
+  fonts: ThemeFonts
+  wallpaper: ThemeWallpaper
+  icons: ThemeIcons
+}
+
+function extrasForBuiltin(
+  def: ThemeDefinition,
+): { fonts: ThemeFonts; wallpaper: ThemeWallpaper; icons: ThemeIcons } {
+  const shapes = def.shapes as Shape
+  const pack =
+    def.icons?.pack && isValidIconPackRef(def.icons.pack)
+      ? def.icons.pack
+      : shapes.mochiIcons
+        ? 'lucide'
+        : 'ionicons'
+  return {
+    fonts: { ...DEFAULT_THEME_FONTS, ...(def.fonts as Partial<ThemeFonts> | undefined) },
+    wallpaper: normalizeWallpaper(def.wallpaper),
+    icons: { pack },
+  }
+}
+
+function inheritedIconsPack(basedOn: string | undefined, seen: Set<string>): string | undefined {
+  let currentId = basedOn
+  const visited = new Set(seen)
+  while (currentId && !visited.has(currentId)) {
+    visited.add(currentId)
+    const builtin = BUILTIN_BY_ID.get(currentId)
+    if (builtin) {
+      return builtin.icons?.pack && isValidIconPackRef(builtin.icons.pack)
+        ? builtin.icons.pack
+        : undefined
+    }
+    const user = userThemesAtom.get().find((t) => t.id === currentId)
+    if (!user) return undefined
+    if (user.icons?.pack && isValidIconPackRef(user.icons.pack)) return user.icons.pack
+    currentId = user.basedOn
+  }
+  return undefined
+}
+
+function baseFor(
+  appearance: ThemeAppearance,
+  basedOn: string | undefined,
+  seen: Set<string>,
+): ThemeBase {
   if (basedOn) {
     const builtin = BUILTIN_BY_ID.get(basedOn)
     if (builtin) {
       return {
         colors: { ...(builtin.colors as Palette) },
         shapes: { ...(builtin.shapes as Shape) },
+        ...extrasForBuiltin(builtin),
       }
     }
     const user = userThemesAtom.get().find((t) => t.id === basedOn)
     if (user && !seen.has(user.id)) {
       const nextSeen = new Set(seen)
       const resolved = resolveThemeInternal(user, nextSeen)
-      return { colors: { ...resolved.colors }, shapes: { ...resolved.shapes } }
+      return {
+        colors: { ...resolved.colors },
+        shapes: { ...resolved.shapes },
+        fonts: { ...resolved.fonts },
+        wallpaper: normalizeWallpaper(resolved.wallpaper),
+        icons: { ...resolved.icons },
+      }
     }
   }
-  if (appearance === 'light') {
-    const daylight = BUILTIN_BY_ID.get('daylight')!
-    return {
-      colors: { ...(daylight.colors as Palette) },
-      shapes: { ...(daylight.shapes as Shape) },
-    }
-  }
-  const mocheme = BUILTIN_BY_ID.get('mocheme')!
+  const fallback = appearance === 'light' ? BUILTIN_BY_ID.get('daylight')! : BUILTIN_BY_ID.get('mocheme')!
   return {
-    colors: { ...(mocheme.colors as Palette) },
-    shapes: { ...(mocheme.shapes as Shape) },
+    colors: { ...(fallback.colors as Palette) },
+    shapes: { ...(fallback.shapes as Shape) },
+    ...extrasForBuiltin(fallback),
   }
 }
 
@@ -1255,6 +1723,9 @@ function resolveThemeInternal(def: ThemeDefinition, seen: Set<string>): Resolved
   const validated = validateThemePatch({
     colors: def.colors as Record<string, unknown> | undefined,
     shapes: def.shapes as Record<string, unknown> | undefined,
+    fonts: def.fonts as unknown,
+    wallpaper: def.wallpaper as unknown,
+    icons: def.icons as unknown,
   })
   const base = baseFor(def.appearance, def.basedOn, scopedSeen)
   const colors: Palette = { ...base.colors, ...validated.colors }
@@ -1282,6 +1753,12 @@ function resolveThemeInternal(def: ThemeDefinition, seen: Set<string>): Resolved
       if (!has('bgWell')) colors.bgWell = mixHex(bg, '#000000', 0.3)
       if (!has('inputBg')) colors.inputBg = colors.bgWell
     }
+    if (!has('terminalBg')) {
+      colors.terminalBg =
+        def.appearance === 'light'
+          ? mixHex(bg, '#000000', 0.85)
+          : mixHex(bg, '#000000', 0.35)
+    }
   }
   if (has('text')) {
     const text = colors.text
@@ -1305,17 +1782,41 @@ function resolveThemeInternal(def: ThemeDefinition, seen: Set<string>): Resolved
   if (!has('redSoft')) colors.redSoft = rgbaFrom(colors.red, 0.12)
   if (!has('amberSoft')) colors.amberSoft = rgbaFrom(colors.amber, 0.12)
   if (!has('greenTint')) colors.greenTint = rgbaFrom(has('greenSoft') ? colors.greenSoft : colors.green, 0.12)
+  if (has('red')) {
+    if (!has('redBorder')) colors.redBorder = rgbaFrom(colors.red, 0.35)
+    if (!has('onDanger')) colors.onDanger = inkForAccent(colors.red)
+  }
+  if (has('amber') && !has('amberBorder')) colors.amberBorder = rgbaFrom(colors.amber, 0.35)
+  if (has('green') || has('greenSoft')) {
+    const greenSeed = has('greenSoft') ? colors.greenSoft : colors.green
+    if (!has('greenBorder')) colors.greenBorder = rgbaFrom(greenSeed, 0.3)
+    if (!has('terminalBorder')) colors.terminalBorder = rgbaFrom(greenSeed, 0.42)
+    if (!has('terminalHairline')) colors.terminalHairline = rgbaFrom(greenSeed, 0.14)
+  }
 
-  // The resolved definition keeps the full concrete palette/shape so consumers
-  // (export, library, UI) can copy it without re-deriving.
+  const fonts: ThemeFonts = { ...base.fonts, ...(validated.fonts ?? {}) }
+  const wallpaper: ThemeWallpaper = normalizeWallpaper(validated.wallpaper ?? base.wallpaper)
+  const explicitPack = validated.icons?.pack
+  const pack =
+    explicitPack ??
+    inheritedIconsPack(def.basedOn, scopedSeen) ??
+    (shapes.mochiIcons ? 'lucide' : 'ionicons')
+  const icons: ThemeIcons = { pack }
+  shapes.mochiIcons = pack !== 'ionicons'
+
+  // The resolved definition keeps the full concrete palette/shape/extras so
+  // consumers (export, library, UI) can copy them without re-deriving.
   const definition: ThemeDefinition = {
     ...def,
     schemaVersion: 1,
     colors: { ...colors },
     shapes: { ...shapes },
+    fonts: { ...fonts },
+    wallpaper: { ...wallpaper },
+    icons: { ...icons },
   }
 
-  return { definition, colors, shapes }
+  return { definition, colors, shapes, fonts, wallpaper, icons }
 }
 
 /** Resolve a theme definition over its base, validating/clamping tokens and deriving smart defaults. */
@@ -1327,13 +1828,25 @@ export function resolveTheme(def: ThemeDefinition): ResolvedTheme {
 
 // ── Library + lookups ──────────────────────────────────────────────────────
 
+export function isBuiltinThemeId(id: string): boolean {
+  return BUILTIN_BY_ID.has(id)
+}
+
+/** True when a user-library entry overrides a shipped builtin with the same id. */
+export function isThemeOverridden(id: string): boolean {
+  return BUILTIN_BY_ID.has(id) && userThemesAtom.get().some((t) => t.id === id)
+}
+
 export function listPublishedThemes(): ThemeDefinition[] {
-  const userPublished = userThemesAtom
-    .get()
-    .filter((t) => t.status === 'published')
+  const lib = userThemesAtom.get()
+  const builtinSlots = PUBLISHED_BUILTIN_THEMES.map(
+    (builtin) => lib.find((t) => t.id === builtin.id) ?? builtin,
+  )
+  const userPublished = lib
+    .filter((t) => t.status === 'published' && !BUILTIN_BY_ID.has(t.id))
     .slice()
     .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))
-  return [...PUBLISHED_BUILTIN_THEMES, ...userPublished]
+  return [...builtinSlots, ...userPublished]
 }
 
 export function listSavedThemes(): ThemeDefinition[] {
@@ -1345,8 +1858,6 @@ export function listDraftThemes(): ThemeDefinition[] {
 }
 
 export function getThemeById(id: string): ResolvedTheme | null {
-  const builtin = BUILTIN_BY_ID.get(id)
-  if (builtin) return resolveTheme(builtin)
   const user = userThemesAtom.get().find((t) => t.id === id)
   if (user) {
     try {
@@ -1355,6 +1866,8 @@ export function getThemeById(id: string): ResolvedTheme | null {
       return null
     }
   }
+  const builtin = BUILTIN_BY_ID.get(id)
+  if (builtin) return resolveTheme(builtin)
   const open = draftSessionAtom.get()
   if (open && open.id === id) {
     try {
@@ -1364,6 +1877,29 @@ export function getThemeById(id: string): ResolvedTheme | null {
     }
   }
   return null
+}
+
+/**
+ * Remove the user override for a builtin theme and restore the shipped
+ * builtin. If that builtin is active it is re-applied live and persisted;
+ * the active id stays the same.
+ */
+export function resetTheme(id: string): { id: string; restored: ThemeDefinition } {
+  const builtin = BUILTIN_BY_ID.get(id)
+  if (!builtin) {
+    throw new Error(
+      `Cannot reset theme "${id}": only builtin theme ids can be reset to their shipped version.`,
+    )
+  }
+  const hadOverride = userThemesAtom.get().some((t) => t.id === id)
+  if (hadOverride) removeUserThemeFromLibrary(id)
+  const resolved = resolveTheme(builtin)
+  if (themeId.get() === id) {
+    applyResolvedTheme(resolved)
+    void persistActiveThemeId(id)
+  }
+  if (hadOverride) void saveUserThemes()
+  return { id, restored: resolved.definition }
 }
 
 export function upsertUserTheme(def: ThemeDefinition): void {
@@ -1399,6 +1935,7 @@ export function draftSessionToDefinition(
   status: ThemeStatus,
   id: string = session.id,
 ): ThemeDefinition {
+  const isBuiltin = isBuiltinThemeId(id)
   const draftDef: ThemeDefinition = {
     schemaVersion: 1,
     id,
@@ -1411,7 +1948,11 @@ export function draftSessionToDefinition(
     basedOn: session.basedOn,
     colors: { ...session.colors },
     shapes: { ...session.shapes },
-    builtin: false,
+    fonts: { ...DEFAULT_THEME_FONTS, ...session.fonts },
+    wallpaper: normalizeWallpaper(session.wallpaper),
+    icons: { ...DEFAULT_THEME_ICONS, ...session.icons },
+    builtin: isBuiltin,
+    ...(isBuiltin ? { overridden: true } : {}),
     createdAt: session.createdAt,
     updatedAt: Date.now(),
     version: 1,
@@ -1421,6 +1962,9 @@ export function draftSessionToDefinition(
     ...draftDef,
     colors: { ...resolved.colors },
     shapes: { ...resolved.shapes },
+    fonts: { ...resolved.fonts },
+    wallpaper: { ...resolved.wallpaper },
+    icons: { ...resolved.icons },
   }
 }
 
@@ -1444,7 +1988,14 @@ export async function loadUserThemes(): Promise<ThemeDefinition[]> {
       if (typeof entry.name !== 'string') continue
       if (entry.appearance !== 'dark' && entry.appearance !== 'light') continue
       if (entry.status !== 'published' && entry.status !== 'saved' && entry.status !== 'draft') continue
-      const def = { ...(entry as unknown as ThemeDefinition), schemaVersion: 1 as const, builtin: false }
+      const isBuiltin = isBuiltinThemeId(entry.id)
+      const def: ThemeDefinition = {
+        ...(entry as unknown as ThemeDefinition),
+        schemaVersion: 1 as const,
+        builtin: isBuiltin,
+      }
+      if (isBuiltin) def.overridden = true
+      else delete def.overridden
       try {
         resolveTheme(def)
         valid.push(def)
@@ -1497,11 +2048,55 @@ export async function readDraftBackup(): Promise<ThemeDraftSession | null> {
       parsed.editingStatus === 'draft'
         ? parsed.editingStatus
         : undefined
+    const extras = validateThemePatch({
+      fonts: (parsed as unknown as { fonts?: unknown }).fonts,
+      wallpaper: (parsed as unknown as { wallpaper?: unknown }).wallpaper,
+      icons: (parsed as unknown as { icons?: unknown }).icons,
+    })
+    const defaultIcons: ThemeIcons =
+      isPlainObject(parsed.shapes) && parsed.shapes.mochiIcons === false
+        ? { pack: 'ionicons' }
+        : { pack: 'lucide' }
+    const fonts: ThemeFonts = { ...DEFAULT_THEME_FONTS, ...(extras.fonts ?? {}) }
+    const wallpaper = normalizeWallpaper(extras.wallpaper ?? { kind: 'none' })
+    const icons: ThemeIcons = { ...defaultIcons, ...(extras.icons ?? {}) }
+    const history = parsed.history
+      .map((snap: unknown): ThemeDraftSession['history'][number] | null => {
+        if (!isPlainObject(snap)) return null
+        let snapExtras: ThemePatchValidation | null = null
+        try {
+          snapExtras = validateThemePatch({
+            fonts: snap.fonts,
+            wallpaper: snap.wallpaper,
+            icons: snap.icons,
+          })
+        } catch {
+          snapExtras = null
+        }
+        const snapshot: ThemeDraftSession['history'][number] = {
+          colors: (isPlainObject(snap.colors) ? snap.colors : {}) as Partial<Palette>,
+          shapes: (isPlainObject(snap.shapes) ? snap.shapes : {}) as Partial<Shape>,
+          fonts: { ...fonts, ...(snapExtras?.fonts ?? {}) },
+          wallpaper: normalizeWallpaper(snapExtras?.wallpaper ?? wallpaper),
+          icons: { ...icons, ...(snapExtras?.icons ?? {}) },
+          appearance: snap.appearance === 'light' ? 'light' : 'dark',
+          name: typeof snap.name === 'string' ? snap.name : parsed.name,
+          description: typeof snap.description === 'string' ? snap.description : undefined,
+          author: typeof snap.author === 'string' ? snap.author : undefined,
+          tags: Array.isArray(snap.tags) ? (snap.tags as string[]) : undefined,
+        }
+        return snapshot
+      })
+      .filter((s): s is ThemeDraftSession['history'][number] => s !== null)
     return {
       ...parsed,
       tags: Array.isArray(parsed.tags) ? parsed.tags : undefined,
       shapes: parsed.shapes ?? {},
       colors: parsed.colors ?? {},
+      fonts,
+      wallpaper,
+      icons,
+      history,
       revision: typeof parsed.revision === 'number' ? parsed.revision : 1,
       cursor: typeof parsed.cursor === 'number' ? parsed.cursor : 0,
       previousActiveId: typeof parsed.previousActiveId === 'string' ? parsed.previousActiveId : 'mocheme',
@@ -1517,12 +2112,31 @@ export async function readDraftBackup(): Promise<ThemeDraftSession | null> {
 
 // ── Apply / switch ─────────────────────────────────────────────────────────
 
+let pendingExtrasSync: Promise<void> = Promise.resolve()
+
+/** Wait for the last fire-and-forget extras sync (used by tests). */
+export function flushThemeExtras(): Promise<void> {
+  return pendingExtrasSync.catch(() => {})
+}
+
+function assignWallpaperInPlace(target: ThemeWallpaper, next: ThemeWallpaper): void {
+  const obj = target as unknown as Record<string, unknown>
+  for (const key of Object.keys(obj)) delete obj[key]
+  Object.assign(obj, next)
+}
+
 /** Apply a resolved theme to the live tokens. Screens restyle via useStyles. */
 export function applyResolvedTheme(resolved: ResolvedTheme): void {
   Object.assign(C, resolved.colors)
   Object.assign(S, resolved.shapes)
+  Object.assign(T.fonts, resolved.fonts)
+  assignWallpaperInPlace(T.wallpaper, normalizeWallpaper(resolved.wallpaper))
+  Object.assign(T.icons, resolved.icons)
+  S.mochiIcons = T.icons.pack !== 'ionicons'
+  applyThemeFonts(T.fonts)
   themeAppearance.set(resolved.definition.appearance === 'light' ? 'light' : 'dark')
   themeVersion.set(themeVersion.get() + 1)
+  pendingExtrasSync = syncThemeExtras(resolved).catch(() => {})
 }
 
 /** Apply a theme id to the live tokens without persisting it. */
@@ -1536,8 +2150,9 @@ function stashOpenDraftForSwitch(): void {
   const session = draftSessionAtom.get()
   if (!session) return
   const editingId = session.editingId
-  const existing = editingId ? userThemesAtom.get().find((t) => t.id === editingId) : undefined
+  const existing = editingId ? getThemeById(editingId)?.definition : undefined
   const id = editingId ?? newUserThemeId()
+  const builtinOverride = editingId ? isBuiltinThemeId(editingId) : false
   let status: ThemeStatus = 'draft'
   if (editingId) {
     const original = session.editingStatus ?? existing?.status ?? 'draft'
@@ -1551,6 +2166,8 @@ function stashOpenDraftForSwitch(): void {
           createdAt: existing.createdAt ?? base.createdAt,
           version: existing.version !== undefined ? existing.version + 1 : base.version,
           updatedAt: Date.now(),
+          builtin: builtinOverride,
+          ...(builtinOverride ? { overridden: true } : {}),
         }
       : base
     upsertUserTheme(def)
@@ -1703,6 +2320,12 @@ export function useShape(): Shape {
   return S
 }
 
+/** Live expanded-theme tokens: fonts, wallpaper, icons (subscribes themeVersion). */
+export function useThemeExtras(): { fonts: ThemeFonts; wallpaper: ThemeWallpaper; icons: ThemeIcons } {
+  useStore(themeVersion)
+  return T
+}
+
 /** The Appearance picker's quick entries (swatches derived from resolved palettes). */
 export const THEME_OPTIONS: { id: ThemeId; name: string; desc: string; swatches: string[] }[] = [
   {
@@ -1728,18 +2351,351 @@ export const THEME_OPTIONS: { id: ThemeId; name: string; desc: string; swatches:
 export const FONT = { regular: '400', medium: '500', bold: '700' } as const
 
 /**
- * Named static font families (loaded in app/_layout.tsx). Set `fontFamily`
- * only — with static fonts also setting `fontWeight` makes Android synthesise
- * a second bold.
+ * Bundled font family file maps (loaded in app/_layout.tsx). Families with
+ * only 400/500 weights (the mono families) map semibold/bold to their 500 face.
  */
-export const FF = {
+export const BUNDLED_FONT_FILES: Record<
+  string,
+  { regular: string; medium: string; semibold: string; bold: string }
+> = {
+  inter: {
+    regular: 'Inter_400Regular',
+    medium: 'Inter_500Medium',
+    semibold: 'Inter_600SemiBold',
+    bold: 'Inter_700Bold',
+  },
+  lora: {
+    regular: 'Lora_400Regular',
+    medium: 'Lora_500Medium',
+    semibold: 'Lora_600SemiBold',
+    bold: 'Lora_700Bold',
+  },
+  'space-grotesk': {
+    regular: 'SpaceGrotesk_400Regular',
+    medium: 'SpaceGrotesk_500Medium',
+    semibold: 'SpaceGrotesk_600SemiBold',
+    bold: 'SpaceGrotesk_700Bold',
+  },
+  'jetbrains-mono': {
+    regular: 'JetBrainsMono_400Regular',
+    medium: 'JetBrainsMono_500Medium',
+    semibold: 'JetBrainsMono_500Medium',
+    bold: 'JetBrainsMono_500Medium',
+  },
+  'fira-code': {
+    regular: 'FiraCode_400Regular',
+    medium: 'FiraCode_500Medium',
+    semibold: 'FiraCode_500Medium',
+    bold: 'FiraCode_500Medium',
+  },
+}
+
+/** Aliased bundled families for UI pickers (body/display vs mono). */
+export const BUNDLED_BODY_FONT_FAMILIES: Record<
+  string,
+  { regular: string; medium: string; semibold: string; bold: string }
+> = {
+  inter: BUNDLED_FONT_FILES.inter,
+  lora: BUNDLED_FONT_FILES.lora,
+  'space-grotesk': BUNDLED_FONT_FILES['space-grotesk'],
+}
+
+export const BUNDLED_MONO_FONT_FAMILIES: Record<
+  string,
+  { regular: string; medium: string; semibold: string; bold: string }
+> = {
+  'jetbrains-mono': BUNDLED_FONT_FILES['jetbrains-mono'],
+  'fira-code': BUNDLED_FONT_FILES['fira-code'],
+}
+
+/**
+ * Named static font families (loaded in app/_layout.tsx and updated in place
+ * by applyThemeFonts on every theme switch). Set `fontFamily` only — with
+ * static fonts also setting `fontWeight` makes Android synthesise a second bold.
+ */
+export const FF: {
+  regular: string
+  medium: string
+  semibold: string
+  bold: string
+  mono: string
+  monoMedium: string
+} = {
   regular: 'Inter_400Regular',
   medium: 'Inter_500Medium',
   semibold: 'Inter_600SemiBold',
   bold: 'Inter_700Bold',
   mono: 'JetBrainsMono_400Regular',
   monoMedium: 'JetBrainsMono_500Medium',
-} as const
+}
+
+/** Resolved custom font refs currently loaded through expo-font, keyed by ref. */
+const loadedCustomFonts: Map<string, string> = new Map()
+
+function customFontFileName(ref: string): string | null {
+  if (!isValidCustomFontRef(ref)) return null
+  return ref.slice('custom:fonts/'.length)
+}
+
+function fnv1a(value: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < value.length; i++) {
+    h ^= value.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return (h >>> 0).toString(36)
+}
+
+/** Deterministic RN-safe alias for a custom font ref. */
+export function customFontAlias(ref: string): string {
+  const fileName = customFontFileName(ref) ?? ref
+  return `MochCustom_${fnv1a(fileName)}`
+}
+
+/** True once a custom font ref has been loaded through expo-font. */
+export function isCustomFontLoaded(ref: string): boolean {
+  return loadedCustomFonts.has(ref)
+}
+
+/** Test seam: mark a custom font ref as loaded so alias mapping can be tested in Node. */
+export function _markCustomFontLoadedForTests(ref: string): void {
+  if (isValidCustomFontRef(ref)) loadedCustomFonts.set(ref, customFontAlias(ref))
+}
+
+/**
+ * Update FF in place for a resolved font selection. Custom refs map to their
+ * loaded alias when available, otherwise fall back to Inter / JetBrains Mono.
+ */
+export function applyThemeFonts(fonts: Partial<ThemeFonts>): void {
+  const bodyRef = typeof fonts.body === 'string' ? fonts.body : DEFAULT_THEME_FONTS.body
+  const monoRef = typeof fonts.mono === 'string' ? fonts.mono : DEFAULT_THEME_FONTS.mono
+  const bodyCustom = isValidCustomFontRef(bodyRef) ? loadedCustomFonts.get(bodyRef) : undefined
+  const monoCustom = isValidCustomFontRef(monoRef) ? loadedCustomFonts.get(monoRef) : undefined
+  const bodyFamily = bodyCustom
+    ? { regular: bodyCustom, medium: bodyCustom, semibold: bodyCustom, bold: bodyCustom }
+    : BUNDLED_FONT_FILES[bodyRef] ?? BUNDLED_FONT_FILES.inter
+  const monoFamily = monoCustom
+    ? { regular: monoCustom, medium: monoCustom, semibold: monoCustom, bold: monoCustom }
+    : BUNDLED_FONT_FILES[monoRef] ?? BUNDLED_FONT_FILES['jetbrains-mono']
+  Object.assign(FF, {
+    regular: bodyFamily.regular,
+    medium: bodyFamily.medium,
+    semibold: bodyFamily.semibold,
+    bold: bodyFamily.bold,
+    mono: monoFamily.regular,
+    monoMedium: monoFamily.medium,
+  })
+}
+
+function errMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+async function ensureCustomFontLoaded(ref: string): Promise<{ ok: boolean; warning?: string }> {
+  const fileName = customFontFileName(ref)
+  if (!fileName) {
+    return { ok: false, warning: `Invalid custom font reference "${ref}"; falling back to built-in fonts.` }
+  }
+  if (loadedCustomFonts.has(ref)) return { ok: true }
+  const dirs = themeWorkspaceDirs()
+  let fsAvailable = false
+  try {
+    const fs = require('expo-file-system/legacy') as {
+      documentDirectory?: string | null
+      getInfoAsync?: (uri: string) => Promise<{ exists?: boolean }>
+    }
+    const doc = typeof fs.documentDirectory === 'string' ? fs.documentDirectory : ''
+    if (!doc) {
+      return {
+        ok: false,
+        warning: `Custom font "${ref}" could not be loaded (filesystem unavailable); falling back to built-in fonts.`,
+      }
+    }
+    fsAvailable = true
+    const uri = `${dirs.fonts}/${fileName}`
+    if (typeof fs.getInfoAsync === 'function') {
+      try {
+        const info = await fs.getInfoAsync(uri)
+        if (info && info.exists === false) {
+          return {
+            ok: false,
+            warning: `Custom font "${ref}" was not found at /workspace/moch-theme/fonts/${fileName}; falling back to built-in fonts.`,
+          }
+        }
+      } catch {
+        // Existence check is best-effort.
+      }
+    }
+    const FontMod = require('expo-font') as {
+      loadAsync?: (map: Record<string, { uri: string }>) => Promise<void>
+    }
+    if (!FontMod || typeof FontMod.loadAsync !== 'function') {
+      return {
+        ok: false,
+        warning: `Custom font "${ref}" could not be loaded because expo-font is unavailable; falling back to built-in fonts.`,
+      }
+    }
+    const alias = customFontAlias(ref)
+    await FontMod.loadAsync({ [alias]: { uri } })
+    loadedCustomFonts.set(ref, alias)
+    return { ok: true }
+  } catch (error) {
+    if (!fsAvailable) {
+      return {
+        ok: false,
+        warning: `Custom font "${ref}" could not be loaded (${errMessage(error)}); falling back to built-in fonts.`,
+      }
+    }
+    return {
+      ok: false,
+      warning: `Custom font "${ref}" failed to load (${errMessage(error)}); falling back to built-in fonts. Put the file in /workspace/moch-theme/fonts/${fileName}.`,
+    }
+  }
+}
+
+async function scanCustomIconPack(
+  folder: string,
+): Promise<{ ok: boolean; icons?: Record<string, string>; warning?: string }> {
+  try {
+    const fs = require('expo-file-system/legacy') as {
+      documentDirectory?: string | null
+      readDirectoryAsync?: (uri: string) => Promise<string[]>
+    }
+    const doc = typeof fs.documentDirectory === 'string' ? fs.documentDirectory : ''
+    if (!doc || typeof fs.readDirectoryAsync !== 'function') {
+      return {
+        ok: false,
+        warning: `Custom icon pack "custom:icons/${folder}" could not be read (filesystem unavailable); falling back to Lucide/Ionicons.`,
+      }
+    }
+    const dirs = themeWorkspaceDirs()
+    const base = `${dirs.icons}/${folder}`
+    const dir = base.endsWith('/') ? base : `${base}/`
+    const entries = await fs.readDirectoryAsync(dir)
+    const icons: Record<string, string> = {}
+    for (const entry of Array.isArray(entries) ? entries : []) {
+      if (typeof entry !== 'string' || !/\.png$/i.test(entry)) continue
+      const name = entry.replace(/\.png$/i, '')
+      if (!name) continue
+      icons[name] = `${dir}${entry}`
+    }
+    if (Object.keys(icons).length === 0) {
+      return {
+        ok: false,
+        warning: `Custom icon pack "custom:icons/${folder}" has no PNG icons in /workspace/moch-theme/icons/${folder}/; falling back to Lucide/Ionicons.`,
+      }
+    }
+    return { ok: true, icons }
+  } catch (error) {
+    return {
+      ok: false,
+      warning: `Custom icon pack "custom:icons/${folder}" could not be read from /workspace/moch-theme/icons/${folder}/ (${errMessage(error)}); falling back to Lucide/Ionicons.`,
+    }
+  }
+}
+
+async function checkCustomImageExists(fileName: string): Promise<string | null> {
+  try {
+    const fs = require('expo-file-system/legacy') as {
+      documentDirectory?: string | null
+      getInfoAsync?: (uri: string) => Promise<{ exists?: boolean }>
+    }
+    const doc = typeof fs.documentDirectory === 'string' ? fs.documentDirectory : ''
+    if (!doc || typeof fs.getInfoAsync !== 'function') return null
+    const dirs = themeWorkspaceDirs()
+    const uri = `${dirs.images}/${fileName}`
+    const info = await fs.getInfoAsync(uri)
+    if (info && info.exists === false) {
+      return `Custom wallpaper "${fileName}" was not found in /workspace/moch-theme/images/; use wallpaper {"kind":"none"} or add the image there.`
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function sameIconMap(a: Record<string, string>, b: Record<string, string>): boolean {
+  const ak = Object.keys(a)
+  const bk = Object.keys(b)
+  if (ak.length !== bk.length) return false
+  for (const key of ak) {
+    if (a[key] !== b[key]) return false
+  }
+  return true
+}
+
+let extrasSyncSeq = 0
+
+/**
+ * Asynchronously realize custom workspace assets for a resolved theme:
+ * load custom fonts, scan a custom icon pack, verify a custom wallpaper image.
+ * Failures append descriptive warnings to `assetWarnings`; never throws.
+ */
+export async function syncThemeExtras(resolved: ResolvedTheme): Promise<void> {
+  const seq = ++extrasSyncSeq
+  const warnings: string[] = []
+  let fontsChanged = false
+
+  const customRefs: string[] = []
+  for (const ref of [resolved.fonts.body, resolved.fonts.mono]) {
+    if (typeof ref !== 'string' || !ref.startsWith('custom:fonts/')) continue
+    if (!customRefs.includes(ref)) customRefs.push(ref)
+  }
+  for (const ref of customRefs) {
+    const had = loadedCustomFonts.has(ref)
+    let result: { ok: boolean; warning?: string }
+    if (had) {
+      result = { ok: true }
+    } else {
+      result = await ensureCustomFontLoaded(ref)
+    }
+    if (result.ok && !had && loadedCustomFonts.has(ref)) fontsChanged = true
+    else if (!result.ok && result.warning) warnings.push(result.warning)
+  }
+
+  let pendingIconState: { pack: string; icons: Record<string, string> } | null = null
+  const iconPack = resolved.icons.pack
+  if (iconPack.startsWith('custom:icons/')) {
+    const folder = iconPack.slice('custom:icons/'.length)
+    const scanned = await scanCustomIconPack(folder)
+    if (scanned.ok && scanned.icons) {
+      if (customIconsState.pack !== iconPack || !sameIconMap(customIconsState.icons, scanned.icons)) {
+        pendingIconState = { pack: iconPack, icons: scanned.icons }
+      }
+    } else {
+      if (scanned.warning) warnings.push(scanned.warning)
+      if (customIconsState.pack !== iconPack || Object.keys(customIconsState.icons).length > 0) {
+        pendingIconState = { pack: iconPack, icons: {} }
+      }
+    }
+  } else if (customIconsState.pack !== '') {
+    pendingIconState = { pack: '', icons: {} }
+  }
+
+  if (resolved.wallpaper.kind === 'image') {
+    const fileName = resolved.wallpaper.source.slice('custom:images/'.length)
+    const warning = await checkCustomImageExists(fileName)
+    if (warning) warnings.push(warning)
+  }
+
+  if (seq !== extrasSyncSeq) return
+  let iconMapChanged = false
+  if (pendingIconState) {
+    if (
+      customIconsState.pack !== pendingIconState.pack ||
+      !sameIconMap(customIconsState.icons, pendingIconState.icons)
+    ) {
+      customIconsState.pack = pendingIconState.pack
+      customIconsState.icons = pendingIconState.icons
+      iconMapChanged = true
+    }
+  }
+  assetWarnings.splice(0, assetWarnings.length, ...warnings)
+  if (fontsChanged || iconMapChanged) {
+    if (fontsChanged) applyThemeFonts(T.fonts)
+    themeVersion.set(themeVersion.get() + 1)
+  }
+}
 
 /** Motion durations (ms). Press is `fast`; menus/sheets enter in `menu`–`enter`. */
 export const MOTION = { fast: 160, menu: 220, enter: 320 } as const

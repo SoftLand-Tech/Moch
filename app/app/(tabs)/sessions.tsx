@@ -633,7 +633,7 @@ const makeS = () => StyleSheet.create({
   banner: {
     backgroundColor: C.amberSoft,
     borderWidth: 1,
-    borderColor: 'rgba(245,165,36,0.32)',
+    borderColor: C.amberBorder,
     borderRadius: 12,
     paddingVertical: 9,
     paddingHorizontal: 12,

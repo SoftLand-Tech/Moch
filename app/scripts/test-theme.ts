@@ -2,6 +2,10 @@
 // lifecycle (src/lib/themeDraft.ts), and the moch-theme MCP RPC handler
 // (src/lib/themeAgent.ts). No RN, no device: storage is injected in-memory and
 // the native module/emitter are fakes.
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 export {}
 
 type ThemeMod = typeof import('../src/lib/theme')
@@ -48,6 +52,7 @@ async function reset() {
   th.themeId.set('mocheme')
   const mocheme = th.BUILTIN_THEMES.find((t) => t.id === 'mocheme')!
   th.applyResolvedTheme(th.resolveTheme(mocheme))
+  await th.flushThemeExtras()
   await th.flushThemePersistence()
   return store
 }
@@ -149,6 +154,21 @@ async function main() {
       mr.colors.btnTint === 'rgba(248,239,229,0.06)',
   )
   check(
+    'mocheme/relay preserve expanded token defaults',
+    mr.colors.shadow === '#000000' &&
+      mr.colors.scrimSoft === 'rgba(0,0,0,0.28)' &&
+      mr.colors.scrimModal === 'rgba(0,0,0,0.62)' &&
+      mr.colors.amberBorder === 'rgba(245,165,36,0.35)' &&
+      mr.colors.greenBorder === 'rgba(74,222,128,0.3)' &&
+      mr.colors.redBorder === 'rgba(255,90,90,0.35)' &&
+      mr.colors.onDanger === '#FFFFFF' &&
+      mr.colors.terminalBg === '#050807' &&
+      mr.colors.terminalBorder === 'rgba(127,199,154,0.42)' &&
+      mr.colors.terminalHairline === 'rgba(127,199,154,0.14)' &&
+      rr.colors.amberBorder === mr.colors.amberBorder &&
+      rr.colors.terminalBg === mr.colors.terminalBg,
+  )
+  check(
     'mocheme resolves to exact existing shapes',
     mr.shapes.tileSize === 28 &&
       mr.shapes.tileRadius === 5 &&
@@ -167,7 +187,23 @@ async function main() {
       rr.colors.btnTint === 'transparent' &&
       rr.shapes.composerBorder === 1,
   )
-  check('Palette has 36 tokens and Shape has 19', Object.keys(mr.colors).length === 36 && Object.keys(mr.shapes).length === 19)
+  check('Palette has 46 tokens and Shape has 19', Object.keys(mr.colors).length === 46 && Object.keys(mr.shapes).length === 19)
+  check(
+    'resolved defaults: fonts inter/jetbrains scale 1, wallpaper none, icons lucide',
+    mr.fonts.body === 'inter' &&
+      mr.fonts.mono === 'jetbrains-mono' &&
+      mr.fonts.scale === 1 &&
+      mr.wallpaper.kind === 'none' &&
+      mr.icons.pack === 'lucide',
+  )
+  check(
+    'theme constants export wallpaper presets and bundled font families',
+    th.WALLPAPER_PRESET_IDS.join(',') === 'aurora,sunrise,forest,dusk,ocean,paper' &&
+      th.BUNDLED_BODY_FONT_IDS.join(',') === 'inter,lora,space-grotesk' &&
+      th.BUNDLED_MONO_FONT_IDS.join(',') === 'jetbrains-mono,fira-code' &&
+      th.BUNDLED_FONT_FILES.lora.bold === 'Lora_700Bold' &&
+      th.BUNDLED_FONT_FILES['fira-code'].medium === 'FiraCode_500Medium',
+  )
   check(
     'THEME_OPTIONS keeps mocheme/relay with derived swatches',
     th.THEME_OPTIONS.length === 2 &&
@@ -206,10 +242,17 @@ async function main() {
       th.isValidColor(pr.colors.accentText),
   )
   check(
-    'partial theme derives status soft tints + borders from text',
+    'partial theme derives status soft tints + borders from text/seeds',
     pr.colors.redSoft === 'rgba(255,68,68,0.12)' &&
       pr.colors.amberSoft === 'rgba(255,176,32,0.12)' &&
       pr.colors.greenTint === 'rgba(34,197,94,0.12)' &&
+      pr.colors.redBorder === 'rgba(255,68,68,0.35)' &&
+      pr.colors.amberBorder === 'rgba(255,176,32,0.35)' &&
+      pr.colors.greenBorder === 'rgba(34,197,94,0.3)' &&
+      pr.colors.terminalBorder === 'rgba(34,197,94,0.42)' &&
+      pr.colors.terminalHairline === 'rgba(34,197,94,0.14)' &&
+      pr.colors.terminalBg === '#0A0A0A' &&
+      th.isValidColor(pr.colors.onDanger) &&
       pr.colors.border.startsWith('rgba(240,240,240,') &&
       pr.colors.textDim !== '#F0F0F0',
   )
@@ -270,18 +313,173 @@ async function main() {
   )
   check('valid #RGB/#RRGGBB/#RRGGBBAA/rgb/rgba colors accepted', th.isValidColor('#abc') && th.isValidColor('#AABBCC') && th.isValidColor('#AABBCC80') && th.isValidColor('rgb(1, 2, 3)') && th.isValidColor('rgba(1,2,3,0.5)') && !th.isValidColor('#12345'))
 
+  // Expanded extras validation + normalization.
+  const fontsPatch = th.validateThemePatch({
+    fonts: { body: 'lora', mono: 'custom:fonts/MyMono.otf', scale: 9 },
+  })
+  check(
+    'fonts validation accepts bundled/custom refs and clamps scale',
+    fontsPatch.fonts?.body === 'lora' &&
+      fontsPatch.fonts?.mono === 'custom:fonts/MyMono.otf' &&
+      fontsPatch.fonts?.scale === 1.25,
+  )
+  const scaleLow = th.validateThemePatch({ fonts: { scale: 0.1 } })
+  check('font scale clamps low to 0.85', scaleLow.fonts?.scale === 0.85)
+  expectThrow(() => th.validateThemePatch({ fonts: { body: 'comic-sans' } }), /Invalid font family for "body"/)
+  expectThrow(() => th.validateThemePatch({ fonts: { body: 'custom:fonts/../evil.ttf' } }), /Invalid font family/)
+  expectThrow(() => th.validateThemePatch({ fonts: { mono: 'custom:fonts/sub/dir.ttf' } }), /Invalid font family/)
+  expectThrow(() => th.validateThemePatch({ fonts: { body: 'custom:fonts/a.woff' } }), /Invalid font family/)
+  expectThrow(() => th.validateThemePatch({ fonts: { scale: 'big' } }), /Invalid font scale/)
+  expectThrow(() => th.validateThemePatch({ fonts: { nope: 'lora' } }), /Unknown font field "nope"/)
+
+  const validWall = th.validateThemePatch({
+    wallpaper: { kind: 'preset', preset: 'aurora', shade: 2, opacity: -1 },
+  })
+  check(
+    'wallpaper preset validation clamps shade/opacity',
+    validWall.wallpaper?.kind === 'preset' &&
+      validWall.wallpaper.shade === 0.9 &&
+      validWall.wallpaper.opacity === 0,
+  )
+  const normWall = th.normalizeWallpaper({ kind: 'preset', preset: 'dusk' })
+  check(
+    'wallpaper normalization defaults shade 0.35 opacity 1',
+    normWall.kind === 'preset' && normWall.shade === 0.35 && normWall.opacity === 1,
+  )
+  const imageWall = th.resolveTheme({
+    schemaVersion: 1,
+    id: 'wp',
+    name: 'Wp',
+    appearance: 'dark',
+    status: 'draft',
+    colors: {},
+    wallpaper: { kind: 'image', source: 'custom:images/bg.jpg' },
+  })
+  check(
+    'image wallpaper resolves normalized with defaults',
+    imageWall.wallpaper.kind === 'image' &&
+      imageWall.wallpaper.source === 'custom:images/bg.jpg' &&
+      imageWall.wallpaper.shade === 0.35 &&
+      imageWall.wallpaper.opacity === 1,
+  )
+  expectThrow(() => th.validateThemePatch({ wallpaper: { kind: 'preset' } }), /Invalid wallpaper preset/)
+  expectThrow(
+    () => th.validateThemePatch({ wallpaper: { kind: 'preset', preset: 'nope' } }),
+    /Invalid wallpaper preset/,
+  )
+  expectThrow(
+    () => th.validateThemePatch({ wallpaper: { kind: 'image', source: 'custom:images/../x.jpg' } }),
+    /Invalid wallpaper image source/,
+  )
+  expectThrow(
+    () => th.validateThemePatch({ wallpaper: { kind: 'image', source: 'custom:images/x.gif' } }),
+    /Invalid wallpaper image source/,
+  )
+  expectThrow(
+    () => th.validateThemePatch({ wallpaper: { kind: 'none', shade: 0.2 } }),
+    /Unknown wallpaper field/,
+  )
+  expectThrow(
+    () => th.validateThemePatch({ wallpaper: { kind: 'preset', preset: 'aurora', nope: 1 } }),
+    /Unknown wallpaper field/,
+  )
+  expectThrow(() => th.validateThemePatch({ wallpaper: { kind: 'weird' } }), /Invalid wallpaper kind/)
+  expectThrow(
+    () => th.validateThemePatch({ wallpaper: { kind: 'preset', preset: 'aurora', shade: 'x' } }),
+    /Invalid wallpaper shade/,
+  )
+
+  const iconsPatch = th.validateThemePatch({ icons: { pack: 'custom:icons/My_Pack-1' } })
+  check(
+    'icons validation accepts lucide/ionicons/custom pack',
+    iconsPatch.icons?.pack === 'custom:icons/My_Pack-1' &&
+      th.validateThemePatch({ icons: { pack: 'lucide' } }).icons?.pack === 'lucide' &&
+      th.validateThemePatch({ icons: { pack: 'ionicons' } }).icons?.pack === 'ionicons',
+  )
+  expectThrow(
+    () => th.validateThemePatch({ icons: { pack: 'custom:icons/../evil' } }),
+    /Invalid icon pack/,
+  )
+  expectThrow(() => th.validateThemePatch({ icons: { pack: 'custom:icons/a/b' } }), /Invalid icon pack/)
+  expectThrow(() => th.validateThemePatch({ icons: { pack: 'emoji' } }), /Invalid icon pack/)
+  expectThrow(() => th.validateThemePatch({ icons: { other: 'x' } }), /Unknown icon field/)
+
+  const noMochi = th.resolveTheme({
+    schemaVersion: 1,
+    id: 'nomochi',
+    name: 'No Mochi',
+    appearance: 'dark',
+    status: 'draft',
+    colors: {},
+    shapes: { mochiIcons: false },
+  })
+  check(
+    'theme with mochiIcons false and no icons defaults to ionicons',
+    noMochi.icons.pack === 'ionicons' && noMochi.shapes.mochiIcons === false,
+  )
+  const explicitLucide = th.resolveTheme({
+    schemaVersion: 1,
+    id: 'expl',
+    name: 'Explicit Lucide',
+    appearance: 'dark',
+    status: 'draft',
+    colors: {},
+    shapes: { mochiIcons: false },
+    icons: { pack: 'lucide' },
+  })
+  check(
+    'explicit icons.pack overrides shapes.mochiIcons sync',
+    explicitLucide.icons.pack === 'lucide' && explicitLucide.shapes.mochiIcons === true,
+  )
+  const extrasPartial = th.resolveTheme({
+    schemaVersion: 1,
+    id: 'extras-partial',
+    name: 'Extras Partial',
+    appearance: 'dark',
+    status: 'draft',
+    colors: {},
+    fonts: { body: 'lora' },
+    wallpaper: { kind: 'preset', preset: 'dusk' },
+    icons: { pack: 'ionicons' },
+  })
+  check(
+    'partial fonts/wallpaper/icons merge over defaults and normalize',
+    extrasPartial.fonts.body === 'lora' &&
+      extrasPartial.fonts.mono === 'jetbrains-mono' &&
+      extrasPartial.fonts.scale === 1 &&
+      extrasPartial.wallpaper.kind === 'preset' &&
+      extrasPartial.wallpaper.preset === 'dusk' &&
+      extrasPartial.wallpaper.shade === 0.35 &&
+      extrasPartial.wallpaper.opacity === 1 &&
+      extrasPartial.icons.pack === 'ionicons' &&
+      extrasPartial.shapes.mochiIcons === false,
+  )
+  check(
+    'fonts/wallpaper/icons carried into resolved definition',
+    extrasPartial.definition.fonts?.body === 'lora' &&
+      extrasPartial.definition.wallpaper?.kind === 'preset' &&
+      extrasPartial.definition.icons?.pack === 'ionicons',
+  )
+
   // ── Draft lifecycle ──────────────────────────────────────────────────────
   let store = await reset()
   const began = dr.beginDraft()
   check(
-    'beginDraft copies active builtin theme into a new draft, revision 1, history 1, live applied',
-    began.name === 'Mocheme Remix' &&
-      began.basedOn === 'mocheme' &&
-      began.editingId === undefined &&
+    'beginDraft edits active builtin in place: same id/name/status, revision 1, history 1, live applied',
+    began.name === 'Mocheme' &&
+      began.id === 'mocheme' &&
+      began.basedOn === undefined &&
+      began.editingId === 'mocheme' &&
+      began.editingStatus === 'published' &&
       began.previousActiveId === 'mocheme' &&
       began.revision === 1 &&
       began.history.length === 1 &&
       began.cursor === 0 &&
+      began.fonts.body === 'inter' &&
+      began.fonts.mono === 'jetbrains-mono' &&
+      began.fonts.scale === 1 &&
+      began.wallpaper.kind === 'none' &&
+      began.icons.pack === 'lucide' &&
       th.C.accent === '#F79236' &&
       th.S.radiusCard === 12 &&
       th.themeId.get() === 'mocheme',
@@ -351,21 +549,37 @@ async function main() {
   await reset()
   const fromBase = dr.beginDraft({ base: 'daylight' })
   check(
-    'beginDraft(base builtin) creates a Remix copy draft with no editingId',
-    fromBase.basedOn === 'daylight' &&
+    'beginDraft(base builtin) edits that builtin in place (same id/name/status, live)',
+    fromBase.basedOn === undefined &&
       fromBase.appearance === 'light' &&
-      fromBase.editingId === undefined &&
-      fromBase.id.startsWith('draft-') &&
+      fromBase.editingId === 'daylight' &&
+      fromBase.editingStatus === 'published' &&
+      fromBase.id === 'daylight' &&
+      fromBase.name === 'Daylight' &&
       th.themeAppearance.get() === 'light' &&
-      th.C.bg === daylight.colors.bg &&
-      fromBase.name === 'Daylight Remix',
+      th.C.bg === daylight.colors.bg,
   )
+  dr.cancelDraft()
+  const copyFromBase = dr.beginDraft({ base: 'daylight', as_new: true })
+  check(
+    'beginDraft(base builtin, as_new:true) creates a Remix copy draft with no editingId',
+    copyFromBase.basedOn === 'daylight' &&
+      copyFromBase.appearance === 'light' &&
+      copyFromBase.editingId === undefined &&
+      copyFromBase.id.startsWith('draft-') &&
+      copyFromBase.name === 'Daylight Remix' &&
+      copyFromBase.fonts.body === 'inter' &&
+      copyFromBase.wallpaper.kind === 'none' &&
+      copyFromBase.icons.pack === 'lucide' &&
+      th.C.bg === daylight.colors.bg,
+  )
+  dr.cancelDraft()
 
   // save_draft restores previous active.
   store = await reset()
   await th.setTheme('relay')
   await th.flushThemePersistence()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#FF8800' } })
   const savedDraft = dr.saveDraftAsDraft({ name: 'Saved Draft Theme' })
   await th.flushThemePersistence()
@@ -374,8 +588,11 @@ async function main() {
     savedDraft.updated === false &&
       savedDraft.theme.status === 'draft' &&
       savedDraft.theme.name === 'Saved Draft Theme' &&
-      Object.keys(savedDraft.theme.colors).length === 36 &&
+      Object.keys(savedDraft.theme.colors).length === 46 &&
       Object.keys(savedDraft.theme.shapes ?? {}).length === 19 &&
+      savedDraft.theme.fonts?.body === 'inter' &&
+      savedDraft.theme.wallpaper?.kind === 'none' &&
+      savedDraft.theme.icons?.pack === 'lucide' &&
       th.draftSessionAtom.get() === null &&
       th.themeId.get() === 'relay' &&
       th.C.bg === rr.colors.bg &&
@@ -390,7 +607,7 @@ async function main() {
 
   // saveDraft sets active persisted theme.
   let saveStore = await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { bg: '#0A1A2A' }, shapes: { radiusComposer: 24 } })
   const saved = dr.saveDraft({ name: 'Ocean', author: 'Ada', tags: ['blue', 'calm'] })
   await th.flushThemePersistence()
@@ -400,6 +617,8 @@ async function main() {
       saved.theme.status === 'saved' &&
       saved.theme.author === 'Ada' &&
       saved.theme.tags?.join(',') === 'blue,calm' &&
+      saved.theme.fonts?.body === 'inter' &&
+      saved.theme.icons?.pack === 'lucide' &&
       th.themeId.get() === saved.id &&
       th.C.bg === '#0A1A2A' &&
       th.S.radiusComposer === 24 &&
@@ -410,7 +629,7 @@ async function main() {
 
   // publishDraft.
   await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#FF3366' } })
   const published = dr.publishDraft({ name: 'Rose' })
   await th.flushThemePersistence()
@@ -420,7 +639,7 @@ async function main() {
       published.theme.status === 'published' &&
       published.exported.status === 'published' &&
       published.exported.id === published.id &&
-      Object.keys(published.exported.colors).length === 36 &&
+      Object.keys(published.exported.colors).length === 46 &&
       Object.keys(published.exported.shapes ?? {}).length === 19 &&
       th.listPublishedThemes().some((t) => t.id === published.id) &&
       th.themeId.get() === published.id &&
@@ -433,7 +652,7 @@ async function main() {
 
   // cancel restores exact previous active (custom user theme).
   store = await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { bg: '#111111' } })
   const activeCustom = dr.saveDraft({ name: 'Custom Active' })
   await th.flushThemePersistence()
@@ -461,7 +680,7 @@ async function main() {
   // resume user themes in place (draft -> saved promotion) + explicit copy.
   await reset()
   await th.setTheme('relay')
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#AABBCC' } })
   const draftToResume = dr.saveDraftAsDraft({ name: 'Resumable' })
   const resumedDraft = dr.resumeTheme(draftToResume.id)
@@ -488,11 +707,26 @@ async function main() {
   )
   const resumedBuiltin = dr.resumeTheme('daylight')
   check(
-    'resumeTheme(builtin) starts a Remix copy draft with no editingId',
-    resumedBuiltin.name === 'Daylight Remix' &&
-      resumedBuiltin.basedOn === 'daylight' &&
-      resumedBuiltin.editingId === undefined &&
+    'resumeTheme(builtin) edits the builtin in place (same id/name/status, light appearance)',
+    resumedBuiltin.name === 'Daylight' &&
+      resumedBuiltin.id === 'daylight' &&
+      resumedBuiltin.basedOn === undefined &&
+      resumedBuiltin.editingId === 'daylight' &&
+      resumedBuiltin.editingStatus === 'published' &&
       resumedBuiltin.appearance === 'light' &&
+      th.C.bg === daylight.colors.bg,
+  )
+  dr.cancelDraft()
+  const resumedBuiltinCopy = dr.resumeTheme('daylight', { as_new: true })
+  check(
+    'resumeTheme(builtin, {as_new:true}) starts a Remix copy draft with no editingId',
+    resumedBuiltinCopy.name === 'Daylight Remix' &&
+      resumedBuiltinCopy.basedOn === 'daylight' &&
+      resumedBuiltinCopy.editingId === undefined &&
+      resumedBuiltinCopy.appearance === 'light' &&
+      resumedBuiltinCopy.fonts.body === 'inter' &&
+      resumedBuiltinCopy.wallpaper.kind === 'none' &&
+      resumedBuiltinCopy.icons.pack === 'lucide' &&
       th.C.bg === daylight.colors.bg,
   )
   dr.cancelDraft()
@@ -527,7 +761,7 @@ async function main() {
   // ── In-place editing of existing user themes ─────────────────────────────
   // 1. Active saved theme: beginDraft() edits it in place, saveDraft() keeps id.
   await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { bg: '#10151F' } })
   const inPlaceX = dr.saveDraft({ name: 'In Place' })
   await th.flushThemePersistence()
@@ -565,7 +799,7 @@ async function main() {
 
   // 2. beginDraft({base: X}) from another active theme edits X in place; cancel/save.
   await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { bg: '#12161C' } })
   const targetX = dr.saveDraft({
     name: 'Target X',
@@ -627,7 +861,7 @@ async function main() {
 
   // 3. Published theme edited in place: saveDraft and publishDraft keep id/status published.
   await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#AA0000' } })
   const pubP = dr.publishDraft({ name: 'Published P' })
   await th.flushThemePersistence()
@@ -681,7 +915,7 @@ async function main() {
   // 4. Saved draft resumed in place; saveDraftAsDraft preserves existing statuses.
   await reset()
   await th.setTheme('relay')
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#0F0F0F' } })
   const draftD = dr.saveDraftAsDraft({ name: 'Draft D' })
   const dOpen = dr.resumeTheme(draftD.id)
@@ -709,7 +943,7 @@ async function main() {
       th.themeId.get() === draftD.id,
   )
   await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   const pubKeep = dr.publishDraft({ name: 'Pub Keep' })
   await th.flushThemePersistence()
   dr.beginDraft()
@@ -729,7 +963,7 @@ async function main() {
       th.C.accent === '#AB0000',
   )
   await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   const savedKeep = dr.saveDraft({ name: 'Saved Keep' })
   await th.flushThemePersistence()
   dr.beginDraft()
@@ -749,7 +983,7 @@ async function main() {
 
   // 5. Explicit copies (as_new) and builtins create a new draft with a new id.
   await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#AAAAAA' } })
   const originalX = dr.saveDraft({ name: 'Original X' })
   await th.flushThemePersistence()
@@ -796,7 +1030,7 @@ async function main() {
 
   // 6. Draft backup persists editingId/editingStatus.
   await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   const backupTarget = dr.saveDraft({ name: 'Backup Target' })
   await th.flushThemePersistence()
   await th.setTheme('relay')
@@ -814,7 +1048,7 @@ async function main() {
 
   // 7. loadTheme folding of an in-place backup never clobbers the target theme.
   store = await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#111111' } })
   const crashTarget = dr.saveDraft({ name: 'Crash Target' })
   await th.flushThemePersistence()
@@ -827,6 +1061,9 @@ async function main() {
     editingStatus: 'saved',
     colors: { accent: '#ABCDEF' },
     shapes: { radiusCard: 22 },
+    fonts: { body: 'inter', mono: 'jetbrains-mono', scale: 1 },
+    wallpaper: { kind: 'none' },
+    icons: { pack: 'lucide' },
     revision: 2,
     history: [],
     cursor: 0,
@@ -854,7 +1091,7 @@ async function main() {
 
   // deleteUserTheme restores mocheme when active.
   store = await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   const toDelete = dr.saveDraft({ name: 'Delete Me' })
   await th.flushThemePersistence()
   check('delete precondition: saved theme active', th.themeId.get() === toDelete.id)
@@ -870,7 +1107,7 @@ async function main() {
 
   // setTheme stashes an open draft instead of losing it.
   store = await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#123456' } })
   await th.setTheme('relay')
   await th.flushThemePersistence()
@@ -887,7 +1124,7 @@ async function main() {
 
   // setTheme stashes an in-place draft back to the edited theme (no duplicate).
   store = await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#222222' } })
   const stashTarget = dr.saveDraft({ name: 'Stash Target' })
   await th.flushThemePersistence()
@@ -911,7 +1148,7 @@ async function main() {
       !store.map.has(th.themeStorageKeys.draftBackup),
   )
   store = await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   const stashPub = dr.publishDraft({ name: 'Stash Pub' })
   await th.flushThemePersistence()
   dr.beginDraft()
@@ -928,7 +1165,7 @@ async function main() {
       th.listDraftThemes().length === 0,
   )
   store = await reset()
-  dr.beginDraft()
+  dr.beginDraft({ as_new: true })
   const stashDraft = dr.saveDraftAsDraft({ name: 'Stash Draft' })
   await th.flushThemePersistence()
   const stashDraftResumed = dr.resumeTheme(stashDraft.id)
@@ -960,6 +1197,9 @@ async function main() {
     basedOn: 'mocheme',
     colors: { accent: '#777777' },
     shapes: { radiusCard: 22 },
+    fonts: { body: 'inter', mono: 'jetbrains-mono', scale: 1 },
+    wallpaper: { kind: 'none' },
+    icons: { pack: 'lucide' },
     revision: 3,
     history: [],
     cursor: 0,
@@ -1026,13 +1266,26 @@ async function main() {
   const stateRes = await rpc('theme_get_state')
   const stateOut = parseOk(stateRes, 'theme_get_state')
   check(
-    'theme_get_state works with no draft and includes guide + token vocabulary',
+    'theme_get_state works with no draft and includes guide + token vocabulary + extras',
     stateOut.state.active.id === 'mocheme' &&
       stateOut.state.active.status === 'published' &&
+      stateOut.state.active.builtin === true &&
+      stateOut.state.active.overridden === false &&
+      stateOut.state.active.fonts.body === 'inter' &&
+      stateOut.state.active.fonts.mono === 'jetbrains-mono' &&
+      stateOut.state.active.fonts.scale === 1 &&
+      stateOut.state.active.wallpaper.kind === 'none' &&
+      stateOut.state.active.icons.pack === 'lucide' &&
       stateOut.state.draft === null &&
-      stateOut.state.guide.colors.length === 36 &&
+      stateOut.state.extras.fonts.body === 'inter' &&
+      stateOut.state.extras.wallpaper.kind === 'none' &&
+      stateOut.state.extras.icons.pack === 'lucide' &&
+      Array.isArray(stateOut.state.assetWarnings) &&
+      stateOut.state.assetWarnings.length === 0 &&
+      stateOut.state.guide.colors.length === 46 &&
       stateOut.state.guide.shapes.length === 19 &&
       !!stateOut.state.guide.shapeLimits.tileSize &&
+      !stateOut.state.guide.shapeLimits.fontScale &&
       /theme_get_state/.test(stateOut.state.guide.workflow) &&
       /theme_save/.test(stateOut.state.guide.workflow) &&
       /IN PLACE/.test(stateOut.state.guide.intro) &&
@@ -1042,14 +1295,28 @@ async function main() {
       /as_new=true/.test(stateOut.state.guide.intro) &&
       /as_new=true/.test(stateOut.state.guide.workflow) &&
       /theme_resume/.test(stateOut.state.guide.workflow) &&
-      stateOut.state.themes.published.some((t: any) => t.id === 'relay' && t.builtin === true) &&
+      /theme_reset/.test(stateOut.state.guide.intro) &&
+      /theme_reset/.test(stateOut.state.guide.workflow) &&
+      /builtin/.test(stateOut.state.guide.intro) &&
+      !/cannot be edited in place/.test(stateOut.state.guide.intro) &&
+      stateOut.state.guide.fonts.bundled.includes('lora') &&
+      stateOut.state.guide.fonts.bundled.includes('fira-code') &&
+      stateOut.state.guide.wallpapers.presets.includes('aurora') &&
+      stateOut.state.guide.wallpapers.presets.includes('paper') &&
+      stateOut.state.guide.workspace.guest.fonts === '/workspace/moch-theme/fonts/' &&
+      stateOut.state.guide.workspace.guest.images === '/workspace/moch-theme/images/' &&
+      stateOut.state.guide.workspace.guest.icons === '/workspace/moch-theme/icons/<packName>/' &&
+      stateOut.state.guide.tools.includes('theme_reset') &&
+      stateOut.state.guide.tools.length === 13 &&
+      stateOut.state.themes.published.some((t: any) => t.id === 'relay' && t.builtin === true && t.overridden === false && t.appearance === 'dark') &&
+      stateOut.state.themes.published.some((t: any) => t.id === 'daylight' && t.appearance === 'light') &&
       stateOut.state.contrast.pairs.length === 8,
   )
 
-  const beginRes = rpc('theme_begin', { name: 'Agent Theme' })
+  const beginRes = rpc('theme_begin', { name: 'Agent Theme', as_new: true })
   const beginOut = parseOk(beginRes, 'theme_begin')
   check(
-    'theme_begin creates draft state applied live (no editing target)',
+    'theme_begin as_new creates draft state applied live (no editing target) with extras',
     beginOut.resumed === false &&
       beginOut.editing === null &&
       beginOut.state.draft.editing === null &&
@@ -1057,8 +1324,12 @@ async function main() {
       beginOut.state.draft.revision === 1 &&
       beginOut.state.draft.canUndo === false &&
       beginOut.state.draft.canRedo === false &&
-      Object.keys(beginOut.state.draft.colors).length === 36 &&
+      Object.keys(beginOut.state.draft.colors).length === 46 &&
       Object.keys(beginOut.state.draft.shapes).length === 19 &&
+      beginOut.state.draft.fonts.body === 'inter' &&
+      beginOut.state.draft.fonts.mono === 'jetbrains-mono' &&
+      beginOut.state.draft.wallpaper.kind === 'none' &&
+      beginOut.state.draft.icons.pack === 'lucide' &&
       beginOut.message.includes('builtin "Mocheme"'),
   )
   const beginAgain = parseOk(rpc('theme_begin', {}), 'theme_begin again')
@@ -1170,9 +1441,9 @@ async function main() {
 
   // ── RPC in-place editing flows ───────────────────────────────────────────
   await reset()
-  const rpcBeginNew = parseOk(rpc('theme_begin', { name: 'RPC Base' }), 'rpc theme_begin new')
+  const rpcBeginNew = parseOk(rpc('theme_begin', { name: 'RPC Base', as_new: true }), 'rpc theme_begin new')
   check(
-    'rpc theme_begin new builtin draft has editing=null',
+    'rpc theme_begin as_new builtin draft has editing=null',
     rpcBeginNew.state.draft.editing === null &&
       rpcBeginNew.editing === null &&
       rpcBeginNew.message.includes('copied from builtin'),
@@ -1291,12 +1562,21 @@ async function main() {
   await th.setTheme('relay')
   const rpcBuiltinBegin = parseOk(rpc('theme_begin', { base: 'daylight' }), 'rpc theme_begin builtin')
   check(
-    'rpc theme_begin builtin notes copy because builtins are read-only',
-    rpcBuiltinBegin.editing === null &&
-      rpcBuiltinBegin.state.draft.editing === null &&
-      rpcBuiltinBegin.state.draft.name === 'Daylight Remix' &&
-      rpcBuiltinBegin.message.includes('builtin "Daylight"') &&
-      rpcBuiltinBegin.message.includes('cannot be edited in place'),
+    'rpc theme_begin base=builtin edits in place with override notice',
+    rpcBuiltinBegin.resumed === false &&
+      rpcBuiltinBegin.editing?.id === 'daylight' &&
+      rpcBuiltinBegin.editing?.status === 'published' &&
+      rpcBuiltinBegin.editing?.in_place === true &&
+      rpcBuiltinBegin.editing?.builtin === true &&
+      rpcBuiltinBegin.state.draft.id === 'daylight' &&
+      rpcBuiltinBegin.state.draft.name === 'Daylight' &&
+      rpcBuiltinBegin.state.draft.editing?.id === 'daylight' &&
+      rpcBuiltinBegin.state.draft.editing?.in_place === true &&
+      rpcBuiltinBegin.state.draft.appearance === 'light' &&
+      rpcBuiltinBegin.message.includes('Editing theme') &&
+      rpcBuiltinBegin.message.includes('in place') &&
+      rpcBuiltinBegin.message.includes('builtin') &&
+      rpcBuiltinBegin.message.includes('theme_reset'),
   )
   parseOk(rpc('theme_cancel'), 'rpc cancel builtin')
   const rpcBadAsNew = rpc('theme_begin', { as_new: 'yes' })
@@ -1329,13 +1609,548 @@ async function main() {
   check('theme_resume missing id returns error', missingResume.is_error === true && missingResume.text.includes('"id"'))
 
   const unknownTool = rpc('theme_bogus')
-  check('unknown tool returns error listing available tools', unknownTool.is_error === true && unknownTool.text.includes('Available tools') && unknownTool.text.includes('theme_get_state') && unknownTool.text.includes('theme_list'))
+  check('unknown tool returns error listing available tools', unknownTool.is_error === true && unknownTool.text.includes('Available tools') && unknownTool.text.includes('theme_get_state') && unknownTool.text.includes('theme_list') && unknownTool.text.includes('theme_reset'))
   const malformed = ag.handleThemeRpcPayload('{not json')
   check('malformed payload returns is_error without throwing', malformed.is_error === true && malformed.text.includes('Invalid theme request JSON'))
   const notObj = ag.handleThemeRpcPayload('[]')
   check('non-object payload returns is_error', notObj.is_error === true && notObj.text.includes('Invalid theme request'))
   const noTool = ag.handleThemeRpcPayload('{}')
   check('missing tool returns is_error', noTool.is_error === true && noTool.text.includes('"tool"'))
+
+  // ── Expanded extras: fonts/wallpaper/icons live draft + persistence ──────
+  store = await reset()
+  const tRef = th.T
+  const wallRef = th.T.wallpaper
+  const dExtras = dr.beginDraft({ as_new: true })
+  check(
+    'new draft starts with default extras',
+    dExtras.fonts.body === 'inter' &&
+      dExtras.fonts.mono === 'jetbrains-mono' &&
+      dExtras.fonts.scale === 1 &&
+      dExtras.wallpaper.kind === 'none' &&
+      dExtras.icons.pack === 'lucide',
+  )
+  const patchedExtras = dr.patchDraft({
+    base_rev: 1,
+    fonts: { body: 'lora', mono: 'fira-code', scale: 1.1 },
+    wallpaper: { kind: 'preset', preset: 'ocean' },
+    icons: { pack: 'ionicons' },
+  })
+  check(
+    'patchDraft applies fonts/wallpaper/icons live: T mutates in place, S.mochiIcons syncs, FF restyled',
+    th.T === tRef &&
+      th.T.wallpaper === wallRef &&
+      tRef.fonts.body === 'lora' &&
+      tRef.fonts.mono === 'fira-code' &&
+      tRef.fonts.scale === 1.1 &&
+      tRef.wallpaper.kind === 'preset' &&
+      tRef.wallpaper.preset === 'ocean' &&
+      tRef.wallpaper.shade === 0.35 &&
+      tRef.wallpaper.opacity === 1 &&
+      tRef.icons.pack === 'ionicons' &&
+      th.S.mochiIcons === false &&
+      th.FF.regular === 'Lora_400Regular' &&
+      th.FF.medium === 'Lora_500Medium' &&
+      th.FF.semibold === 'Lora_600SemiBold' &&
+      th.FF.bold === 'Lora_700Bold' &&
+      th.FF.mono === 'FiraCode_400Regular' &&
+      th.FF.monoMedium === 'FiraCode_500Medium' &&
+      patchedExtras.session.fonts.body === 'lora' &&
+      patchedExtras.session.wallpaper.kind === 'preset' &&
+      patchedExtras.session.icons.pack === 'ionicons',
+  )
+  const clearedWallpaper = dr.patchDraft({
+    base_rev: 2,
+    wallpaper: { kind: 'none' },
+    icons: { pack: 'lucide' },
+  })
+  check(
+    'patchDraft wallpaper kind none clears + icons pack lucide syncs',
+    th.T.wallpaper.kind === 'none' &&
+      th.T.icons.pack === 'lucide' &&
+      th.S.mochiIcons === true &&
+      clearedWallpaper.session.revision === 3,
+  )
+  const undoExtras1 = dr.undoDraft()
+  check(
+    'undoDraft restores fonts/wallpaper/icons snapshot live',
+    undoExtras1.cursor === 1 &&
+      th.T.wallpaper.kind === 'preset' &&
+      th.T.wallpaper.preset === 'ocean' &&
+      th.T.fonts.body === 'lora' &&
+      th.T.fonts.scale === 1.1 &&
+      th.T.icons.pack === 'ionicons' &&
+      th.S.mochiIcons === false &&
+      th.FF.regular === 'Lora_400Regular' &&
+      th.FF.mono === 'FiraCode_400Regular',
+  )
+  const undoExtras2 = dr.undoDraft()
+  check(
+    'undoDraft back to initial snapshot restores default extras + FF',
+    undoExtras2.cursor === 0 &&
+      th.T.wallpaper.kind === 'none' &&
+      th.T.fonts.body === 'inter' &&
+      th.T.fonts.scale === 1 &&
+      th.T.icons.pack === 'lucide' &&
+      th.S.mochiIcons === true &&
+      th.FF.regular === 'Inter_400Regular' &&
+      th.FF.mono === 'JetBrainsMono_400Regular',
+  )
+  const redoExtras1 = dr.redoDraft()
+  check(
+    'redoDraft restores extras snapshot live',
+    redoExtras1.cursor === 1 &&
+      th.T.fonts.body === 'lora' &&
+      th.T.fonts.scale === 1.1 &&
+      th.T.wallpaper.kind === 'preset' &&
+      th.T.wallpaper.preset === 'ocean' &&
+      th.T.icons.pack === 'ionicons' &&
+      th.FF.regular === 'Lora_400Regular',
+  )
+  const redoExtras2 = dr.redoDraft()
+  check(
+    'redoDraft restores cleared wallpaper snapshot',
+    redoExtras2.cursor === 2 &&
+      th.T.wallpaper.kind === 'none' &&
+      th.T.icons.pack === 'lucide' &&
+      th.S.mochiIcons === true,
+  )
+  dr.cancelDraft()
+  await th.flushThemePersistence()
+
+  store = await reset()
+  dr.beginDraft({ as_new: true })
+  dr.patchDraft({
+    base_rev: 1,
+    colors: { accent: '#44AA88' },
+    fonts: { body: 'space-grotesk', mono: 'fira-code', scale: 0.9 },
+    wallpaper: { kind: 'image', source: 'custom:images/bg.png', shade: 0.5, opacity: 0.8 },
+    icons: { pack: 'custom:icons/MyPack' },
+  })
+  const extrasSaved = dr.saveDraft({ name: 'Extras Saved' })
+  await th.flushThemePersistence()
+  const persistedLib = JSON.parse(store.map.get(th.themeStorageKeys.library) ?? '[]').find(
+    (t: ThemeDefinition) => t.id === extrasSaved.id,
+  )
+  check(
+    'saveDraft persists fonts/wallpaper/icons full extras on saved theme',
+    extrasSaved.theme.fonts?.body === 'space-grotesk' &&
+      extrasSaved.theme.fonts?.mono === 'fira-code' &&
+      extrasSaved.theme.fonts?.scale === 0.9 &&
+      extrasSaved.theme.wallpaper?.kind === 'image' &&
+      extrasSaved.theme.wallpaper.source === 'custom:images/bg.png' &&
+      extrasSaved.theme.wallpaper.shade === 0.5 &&
+      extrasSaved.theme.wallpaper.opacity === 0.8 &&
+      extrasSaved.theme.icons?.pack === 'custom:icons/MyPack' &&
+      persistedLib?.fonts?.body === 'space-grotesk' &&
+      persistedLib?.wallpaper?.source === 'custom:images/bg.png' &&
+      persistedLib?.icons?.pack === 'custom:icons/MyPack',
+  )
+  // Simulate a fresh boot reading the same storage.
+  th.userThemesAtom.set([])
+  th.themeId.set('mocheme')
+  th.applyResolvedTheme(th.resolveTheme(th.BUILTIN_THEMES.find((t) => t.id === 'mocheme')!))
+  await th.flushThemeExtras()
+  await th.loadTheme()
+  await th.flushThemeExtras()
+  check(
+    'loadTheme restores active extras + FF + custom icon warning',
+    th.themeId.get() === extrasSaved.id &&
+      th.T.fonts.body === 'space-grotesk' &&
+      th.T.fonts.mono === 'fira-code' &&
+      th.T.fonts.scale === 0.9 &&
+      th.T.wallpaper.kind === 'image' &&
+      th.T.wallpaper.source === 'custom:images/bg.png' &&
+      th.T.wallpaper.shade === 0.5 &&
+      th.T.wallpaper.opacity === 0.8 &&
+      th.T.icons.pack === 'custom:icons/MyPack' &&
+      th.S.mochiIcons === true &&
+      th.FF.regular === 'SpaceGrotesk_400Regular' &&
+      th.FF.mono === 'FiraCode_400Regular' &&
+      th.S.mochiIcons === true &&
+      th.assetWarnings.some((w) => w.includes('custom:icons/MyPack')),
+  )
+
+  // Custom font fallback + deterministic alias + workspace dirs.
+  const customFontDef = th.resolveTheme({
+    schemaVersion: 1,
+    id: 'custom-font',
+    name: 'Custom Font',
+    appearance: 'dark',
+    status: 'draft',
+    colors: {},
+    fonts: { body: 'custom:fonts/MyBody.ttf', mono: 'custom:fonts/MyMono.otf' },
+  })
+  th.applyResolvedTheme(customFontDef)
+  check(
+    'custom font refs fall back to Inter/JetBrains before loading',
+    th.T.fonts.body === 'custom:fonts/MyBody.ttf' &&
+      th.T.fonts.mono === 'custom:fonts/MyMono.otf' &&
+      th.FF.regular === 'Inter_400Regular' &&
+      th.FF.bold === 'Inter_700Bold' &&
+      th.FF.mono === 'JetBrainsMono_400Regular' &&
+      th.FF.monoMedium === 'JetBrainsMono_500Medium',
+  )
+  await th.flushThemeExtras()
+  check(
+    'syncThemeExtras records custom font warnings in Node without crashing',
+    th.assetWarnings.some((w) => w.includes('custom:fonts/MyBody.ttf')) &&
+      th.assetWarnings.some((w) => w.includes('custom:fonts/MyMono.otf')),
+  )
+  th._markCustomFontLoadedForTests('custom:fonts/MyBody.ttf')
+  th.applyThemeFonts(th.T.fonts)
+  const customAlias = th.customFontAlias('custom:fonts/MyBody.ttf')
+  check(
+    'loaded custom font alias maps all body weights deterministically',
+    customAlias.startsWith('MochCustom_') &&
+      th.isCustomFontLoaded('custom:fonts/MyBody.ttf') &&
+      th.FF.regular === customAlias &&
+      th.FF.medium === customAlias &&
+      th.FF.semibold === customAlias &&
+      th.FF.bold === customAlias &&
+      th.FF.mono === 'JetBrainsMono_400Regular' &&
+      th.FF.monoMedium === 'JetBrainsMono_500Medium',
+  )
+  const wsDirs = th.themeWorkspaceDirs()
+  check(
+    'themeWorkspaceDirs exposes host workspace asset subdirs with fallbacks',
+    wsDirs.workspace.endsWith('.hermes/workspace') &&
+      wsDirs.assets === `${wsDirs.workspace}/moch-theme` &&
+      wsDirs.fonts === `${wsDirs.assets}/fonts` &&
+      wsDirs.images === `${wsDirs.assets}/images` &&
+      wsDirs.icons === `${wsDirs.assets}/icons`,
+  )
+  await th.flushThemeExtras()
+  await th.flushThemePersistence()
+
+  // ── Builtin in-place overrides + reset ───────────────────────────────────
+  store = await reset()
+  const daylightResolved = th.resolveTheme(th.BUILTIN_THEMES.find((t) => t.id === 'daylight')!)
+  await th.setTheme('daylight')
+  await th.flushThemePersistence()
+  const overrideSession = dr.beginDraft()
+  check(
+    'beginDraft on active daylight edits builtin in place',
+    overrideSession.id === 'daylight' &&
+      overrideSession.name === 'Daylight' &&
+      overrideSession.editingId === 'daylight' &&
+      overrideSession.editingStatus === 'published' &&
+      overrideSession.basedOn === undefined &&
+      th.themeId.get() === 'daylight',
+  )
+  const overridePatch = dr.patchDraft({
+    base_rev: 1,
+    colors: { accent: '#0055FF' },
+    shapes: { radiusCard: 20 },
+    fonts: { body: 'lora' },
+    wallpaper: { kind: 'preset', preset: 'paper' },
+    icons: { pack: 'ionicons' },
+  })
+  check(
+    'builtin draft patch previews extras live',
+    overridePatch.session.editingId === 'daylight' &&
+      th.C.accent === '#0055FF' &&
+      th.S.radiusCard === 20 &&
+      th.T.fonts.body === 'lora' &&
+      th.T.wallpaper.kind === 'preset' &&
+      th.T.wallpaper.preset === 'paper' &&
+      th.T.icons.pack === 'ionicons' &&
+      th.S.mochiIcons === false &&
+      th.FF.regular === 'Lora_400Regular' &&
+      !th.isThemeOverridden('daylight'),
+  )
+  const overrideSaved = dr.saveDraft()
+  await th.flushThemePersistence()
+  check(
+    'saveDraft on builtin stores published override under same id (builtin/overridden)',
+    overrideSaved.id === 'daylight' &&
+      overrideSaved.updated === true &&
+      overrideSaved.theme.status === 'published' &&
+      overrideSaved.theme.builtin === true &&
+      overrideSaved.theme.overridden === true &&
+      overrideSaved.theme.colors.accent === '#0055FF' &&
+      overrideSaved.theme.shapes?.radiusCard === 20 &&
+      overrideSaved.theme.fonts?.body === 'lora' &&
+      overrideSaved.theme.wallpaper?.kind === 'preset' &&
+      overrideSaved.theme.wallpaper.preset === 'paper' &&
+      overrideSaved.theme.icons?.pack === 'ionicons' &&
+      overrideSaved.theme.version === (daylightResolved.definition.version ?? 1) + 1 &&
+      th.isThemeOverridden('daylight') &&
+      th.themeId.get() === 'daylight' &&
+      th.C.accent === '#0055FF' &&
+      th.listPublishedThemes().filter((t) => t.id === 'daylight').length === 1 &&
+      th.listPublishedThemes().find((t) => t.id === 'daylight')?.colors.accent === '#0055FF' &&
+      th.getThemeById('daylight')?.definition.colors.accent === '#0055FF' &&
+      th.userThemesAtom.get().filter((t) => t.id === 'daylight').length === 1 &&
+      th.userThemesAtom.get().find((t) => t.id === 'daylight')?.builtin === true,
+  )
+  th.userThemesAtom.set([])
+  await th.loadUserThemes()
+  const reloadedOverride = th.userThemesAtom.get().find((t) => t.id === 'daylight')
+  check(
+    'loadUserThemes allows stored builtin overrides and preserves flags',
+    !!reloadedOverride &&
+      reloadedOverride.builtin === true &&
+      reloadedOverride.overridden === true &&
+      reloadedOverride.id === 'daylight' &&
+      reloadedOverride.colors.accent === '#0055FF' &&
+      th.isThemeOverridden('daylight'),
+  )
+  const resetResult = th.resetTheme('daylight')
+  await th.flushThemePersistence()
+  check(
+    'resetTheme removes override and restores shipped daylight live (palette/shapes/extras)',
+    resetResult.id === 'daylight' &&
+      resetResult.restored.id === 'daylight' &&
+      resetResult.restored.builtin === true &&
+      resetResult.restored.colors.accent === daylightResolved.colors.accent &&
+      resetResult.restored.shapes?.radiusCard === daylightResolved.shapes.radiusCard &&
+      resetResult.restored.fonts?.body === 'inter' &&
+      resetResult.restored.wallpaper?.kind === 'none' &&
+      resetResult.restored.icons?.pack === 'lucide' &&
+      !th.isThemeOverridden('daylight') &&
+      !th.userThemesAtom.get().some((t) => t.id === 'daylight') &&
+      !JSON.parse(store.map.get(th.themeStorageKeys.library) ?? '[]').some(
+        (t: ThemeDefinition) => t.id === 'daylight',
+      ) &&
+      th.listPublishedThemes().filter((t) => t.id === 'daylight').length === 1 &&
+      th.listPublishedThemes().find((t) => t.id === 'daylight')?.colors.accent === daylightResolved.colors.accent &&
+      th.getThemeById('daylight')?.definition.colors.accent === daylightResolved.colors.accent &&
+      th.themeId.get() === 'daylight' &&
+      th.C.accent === daylightResolved.colors.accent &&
+      th.S.radiusCard === daylightResolved.shapes.radiusCard &&
+      th.T.fonts.body === 'inter' &&
+      th.T.wallpaper.kind === 'none' &&
+      th.T.icons.pack === 'lucide' &&
+      th.S.mochiIcons === true &&
+      th.FF.regular === 'Inter_400Regular' &&
+      store.map.get(th.themeStorageKeys.active) === 'daylight',
+  )
+  dr.beginDraft()
+  dr.patchDraft({ base_rev: 1, colors: { accent: '#003366' } })
+  const overrideTwo = dr.saveDraft()
+  check(
+    'precondition: builtin override saved again',
+    overrideTwo.id === 'daylight' && th.isThemeOverridden('daylight'),
+  )
+  dr.deleteUserTheme('daylight')
+  await th.flushThemePersistence()
+  check(
+    'deleteUserTheme on builtin override behaves like resetTheme (stays active daylight)',
+    !th.isThemeOverridden('daylight') &&
+      th.listPublishedThemes().find((t) => t.id === 'daylight')?.colors.accent === daylightResolved.colors.accent &&
+      th.themeId.get() === 'daylight' &&
+      th.C.accent === daylightResolved.colors.accent &&
+      th.T.wallpaper.kind === 'none' &&
+      !th.userThemesAtom.get().some((t) => t.id === 'daylight'),
+  )
+  const builtinCopy = dr.beginDraft({ base: 'daylight', as_new: true })
+  check(
+    'as_new copy of builtin creates new id/Remix and leaves builtin un-overridden',
+    builtinCopy.editingId === undefined &&
+      builtinCopy.id !== 'daylight' &&
+      builtinCopy.name === 'Daylight Remix' &&
+      builtinCopy.basedOn === 'daylight' &&
+      builtinCopy.fonts.body === 'inter' &&
+      builtinCopy.wallpaper.kind === 'none' &&
+      !th.isThemeOverridden('daylight'),
+  )
+  dr.cancelDraft()
+  expectThrow(() => th.resetTheme('custom-nope'), /only builtin theme ids/)
+  store = await reset()
+  await th.setTheme('daylight')
+  dr.beginDraft()
+  dr.patchDraft({
+    base_rev: 1,
+    colors: { accent: '#004488' },
+    wallpaper: { kind: 'preset', preset: 'forest' },
+  })
+  await th.setTheme('relay')
+  await th.flushThemePersistence()
+  const stashedOverride = th.userThemesAtom.get().find((t) => t.id === 'daylight')
+  check(
+    'setTheme stashes an in-place builtin edit as a published override',
+    th.themeId.get() === 'relay' &&
+      !!stashedOverride &&
+      stashedOverride.builtin === true &&
+      stashedOverride.overridden === true &&
+      stashedOverride.status === 'published' &&
+      stashedOverride.colors.accent === '#004488' &&
+      stashedOverride.wallpaper?.kind === 'preset' &&
+      stashedOverride.wallpaper.preset === 'forest' &&
+      th.isThemeOverridden('daylight') &&
+      th.listPublishedThemes().filter((t) => t.id === 'daylight').length === 1,
+  )
+
+  // ── RPC expanded extras + theme_reset ────────────────────────────────────
+  await reset()
+  const rpcExtrasBegin = parseOk(
+    rpc('theme_begin', { name: 'Extras RPC', as_new: true }),
+    'rpc extras begin',
+  )
+  const rpcExtrasPatch = parseOk(
+    rpc('theme_patch', {
+      base_rev: 1,
+      fonts: { body: 'lora', mono: 'fira-code', scale: 1.1 },
+      wallpaper: { kind: 'preset', preset: 'aurora' },
+      icons: { pack: 'ionicons' },
+    }),
+    'rpc extras patch',
+  )
+  check(
+    'rpc theme_patch applies fonts/wallpaper/icons live + reports state/diff',
+    rpcExtrasBegin.state.draft.fonts.body === 'inter' &&
+      rpcExtrasPatch.revision === 2 &&
+      rpcExtrasPatch.state.draft.fonts.body === 'lora' &&
+      rpcExtrasPatch.state.draft.fonts.mono === 'fira-code' &&
+      rpcExtrasPatch.state.draft.fonts.scale === 1.1 &&
+      rpcExtrasPatch.state.draft.wallpaper.kind === 'preset' &&
+      rpcExtrasPatch.state.draft.wallpaper.preset === 'aurora' &&
+      rpcExtrasPatch.state.draft.wallpaper.shade === 0.35 &&
+      rpcExtrasPatch.state.draft.wallpaper.opacity === 1 &&
+      rpcExtrasPatch.state.draft.icons.pack === 'ionicons' &&
+      rpcExtrasPatch.state.extras.fonts.body === 'lora' &&
+      rpcExtrasPatch.state.active.fonts.body === 'inter' &&
+      rpcExtrasPatch.changed.fonts?.body?.to === 'lora' &&
+      rpcExtrasPatch.changed.wallpaper?.to?.preset === 'aurora' &&
+      rpcExtrasPatch.changed.icons?.pack?.to === 'ionicons' &&
+      th.T.fonts.body === 'lora' &&
+      th.T.wallpaper.kind === 'preset' &&
+      th.T.wallpaper.preset === 'aurora' &&
+      th.T.icons.pack === 'ionicons' &&
+      th.S.mochiIcons === false &&
+      th.FF.regular === 'Lora_400Regular',
+  )
+  const badFontRpc = rpc('theme_patch', { base_rev: 2, fonts: { body: 'comic-sans' } })
+  check(
+    'theme_patch invalid font returns descriptive error',
+    badFontRpc.is_error === true && badFontRpc.text.includes('Invalid font family for "body"'),
+  )
+  const badWallpaperRpc = rpc('theme_patch', {
+    base_rev: 2,
+    wallpaper: { kind: 'preset', preset: 'nope' },
+  })
+  check(
+    'theme_patch invalid wallpaper returns descriptive error',
+    badWallpaperRpc.is_error === true && badWallpaperRpc.text.includes('Invalid wallpaper preset'),
+  )
+  const badIconsRpc = rpc('theme_patch', {
+    base_rev: 2,
+    icons: { pack: 'custom:icons/../evil' },
+  })
+  check(
+    'theme_patch invalid icon pack returns descriptive error',
+    badIconsRpc.is_error === true && badIconsRpc.text.includes('Invalid icon pack'),
+  )
+  check(
+    'invalid extras patches leave live tokens + revision untouched',
+    th.T.fonts.body === 'lora' &&
+      th.T.wallpaper.kind === 'preset' &&
+      th.T.wallpaper.preset === 'aurora' &&
+      th.T.icons.pack === 'ionicons' &&
+      th.draftSessionAtom.get()?.revision === 2,
+  )
+  const validateExtras = parseOk(
+    rpc('theme_validate', {
+      fonts: { body: 'space-grotesk' },
+      wallpaper: { kind: 'image', source: 'custom:images/bg.jpg', shade: 0.5, opacity: 0.8 },
+      icons: { pack: 'custom:icons/Alpha' },
+    }),
+    'rpc theme_validate extras',
+  )
+  check(
+    'theme_validate candidate accepts fonts/wallpaper/icons without applying',
+    validateExtras.valid === true &&
+      validateExtras.fonts.body === 'space-grotesk' &&
+      validateExtras.wallpaper.kind === 'image' &&
+      validateExtras.wallpaper.source === 'custom:images/bg.jpg' &&
+      validateExtras.wallpaper.shade === 0.5 &&
+      validateExtras.wallpaper.opacity === 0.8 &&
+      validateExtras.icons.pack === 'custom:icons/Alpha' &&
+      th.T.fonts.body === 'lora' &&
+      th.T.wallpaper.kind === 'preset' &&
+      th.T.wallpaper.preset === 'aurora' &&
+      th.T.icons.pack === 'ionicons',
+  )
+  parseOk(rpc('theme_cancel'), 'rpc extras cancel')
+
+  await reset()
+  await th.setTheme('daylight')
+  await th.flushThemePersistence()
+  const rpcOverrideBegin = parseOk(rpc('theme_begin', { base: 'daylight' }), 'rpc override begin')
+  const rpcOverridePatch = parseOk(
+    rpc('theme_patch', {
+      base_rev: 1,
+      colors: { accent: '#0055FF' },
+      fonts: { body: 'lora' },
+      wallpaper: { kind: 'preset', preset: 'paper' },
+    }),
+    'rpc override patch',
+  )
+  const rpcOverrideSave = parseOk(rpc('theme_save', {}), 'rpc override save')
+  check(
+    'rpc theme_save on builtin edit returns updated=true override + overridden state',
+    rpcOverrideBegin.editing?.id === 'daylight' &&
+      rpcOverrideBegin.editing?.in_place === true &&
+      rpcOverridePatch.state.draft.wallpaper.preset === 'paper' &&
+      rpcOverrideSave.id === 'daylight' &&
+      rpcOverrideSave.updated === true &&
+      rpcOverrideSave.theme.status === 'published' &&
+      rpcOverrideSave.theme.builtin === true &&
+      rpcOverrideSave.theme.overridden === true &&
+      rpcOverrideSave.state.active.id === 'daylight' &&
+      rpcOverrideSave.state.active.builtin === true &&
+      rpcOverrideSave.state.active.overridden === true &&
+      rpcOverrideSave.state.active.fonts.body === 'lora' &&
+      rpcOverrideSave.state.active.wallpaper.preset === 'paper' &&
+      rpcOverrideSave.state.themes.published.filter((t: any) => t.id === 'daylight').length === 1 &&
+      rpcOverrideSave.state.themes.published.find((t: any) => t.id === 'daylight')?.overridden === true &&
+      rpcOverrideSave.state.themes.published.find((t: any) => t.id === 'daylight')?.hasWallpaper === true &&
+      rpcOverrideSave.state.draft === null &&
+      th.isThemeOverridden('daylight') &&
+      th.themeId.get() === 'daylight',
+  )
+  const rpcListOverride = parseOk(rpc('theme_list'), 'rpc list override')
+  check(
+    'theme_list marks builtin override overridden + hasWallpaper',
+    rpcListOverride.published.filter((t: any) => t.id === 'daylight').length === 1 &&
+      rpcListOverride.published.find((t: any) => t.id === 'daylight')?.overridden === true &&
+      rpcListOverride.published.find((t: any) => t.id === 'daylight')?.hasWallpaper === true,
+  )
+  const rpcReset = parseOk(rpc('theme_reset', { id: 'daylight' }), 'rpc theme_reset')
+  await th.flushThemePersistence()
+  check(
+    'rpc theme_reset restores shipped builtin, removes override, state/list updated',
+    rpcReset.id === 'daylight' &&
+      rpcReset.restored.id === 'daylight' &&
+      rpcReset.restored.colors.accent === daylightResolved.colors.accent &&
+      rpcReset.restored.fonts?.body === 'inter' &&
+      rpcReset.restored.wallpaper?.kind === 'none' &&
+      rpcReset.state.active.id === 'daylight' &&
+      rpcReset.state.active.overridden === false &&
+      rpcReset.state.active.fonts.body === 'inter' &&
+      rpcReset.state.active.wallpaper.kind === 'none' &&
+      rpcReset.state.active.icons.pack === 'lucide' &&
+      rpcReset.state.extras.fonts.body === 'inter' &&
+      rpcReset.state.themes.published.filter((t: any) => t.id === 'daylight').length === 1 &&
+      rpcReset.state.themes.published.find((t: any) => t.id === 'daylight')?.overridden === false &&
+      !th.isThemeOverridden('daylight') &&
+      th.themeId.get() === 'daylight' &&
+      th.C.accent === daylightResolved.colors.accent &&
+      th.T.fonts.body === 'inter' &&
+      th.T.wallpaper.kind === 'none' &&
+      th.FF.regular === 'Inter_400Regular',
+  )
+  const resetMissing = rpc('theme_reset', {})
+  check(
+    'theme_reset missing id returns error',
+    resetMissing.is_error === true && resetMissing.text.includes('"id"'),
+  )
+  const resetUnknown = rpc('theme_reset', { id: 'does-not-exist' })
+  check(
+    'theme_reset non-builtin id returns helpful error',
+    resetUnknown.is_error === true && resetUnknown.text.includes('only builtin theme ids'),
+  )
 
   // Native bridge listener + fake emitter/module.
   await reset()
@@ -1348,7 +2163,7 @@ async function main() {
   fakeEmitter.emit('mochThemeRpc', { id: 'r1', payload: JSON.stringify({ tool: 'theme_get_state', args: {} }) })
   check('listener replies through ThemeBridge.reply with success envelope', fakeBridge.replies.length === 1 && fakeBridge.replies[0].id === 'r1')
   const replyEnv = JSON.parse(fakeBridge.replies[0].responseJson)
-  check('reply envelope is {text, is_error:false} with JSON state text', replyEnv.is_error === false && JSON.parse(replyEnv.text).state.guide.colors.length === 36)
+  check('reply envelope is {text, is_error:false} with JSON state text', replyEnv.is_error === false && JSON.parse(replyEnv.text).state.guide.colors.length === 46)
 
   fakeEmitter.emit('mochThemeRpc', { id: 'r2', payload: '{bad json' })
   const errorEnv = JSON.parse(fakeBridge.replies[1].responseJson)
@@ -1363,6 +2178,42 @@ async function main() {
     threw = true
   }
   check('listener never throws on bad events and replies errors', !threw && fakeBridge.replies.length === 3 && JSON.parse(fakeBridge.replies[2].responseJson).is_error === true)
+
+  // ── Raw color literal sweep ──────────────────────────────────────────────
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  const walkFiles = (dir: string, out: string[] = []): string[] => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name.startsWith('.') || entry.name === 'dist') continue
+      const p = path.join(dir, entry.name)
+      if (entry.isDirectory()) walkFiles(p, out)
+      else if (/\.(ts|tsx)$/.test(entry.name)) out.push(p)
+    }
+    return out
+  }
+  const excludedFiles = new Set([
+    path.join(root, 'src/lib/theme.ts'),
+    path.join(root, 'src/components/mochi/mochiStates.gen.ts'),
+  ])
+  const scanned = [...walkFiles(path.join(root, 'app')), ...walkFiles(path.join(root, 'src'))].filter(
+    (file) =>
+      !excludedFiles.has(file) &&
+      !file.includes(`${path.sep}src${path.sep}lib${path.sep}i18n${path.sep}`),
+  )
+  const rawHits: string[] = []
+  const rawColorRe = /['"](?:#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\))['"]/g
+  for (const file of scanned) {
+    const text = fs
+      .readFileSync(file, 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '')
+    const rel = path.relative(root, file)
+    for (const match of text.matchAll(rawColorRe)) rawHits.push(`${rel}: ${match[0]}`)
+  }
+  check(
+    'no raw color literals remain outside theme.ts / generated / i18n',
+    rawHits.length === 0,
+    rawHits.slice(0, 6).join(' | '),
+  )
 
   console.log(`\n${pass} passed, ${fail} failed`)
   if (fail > 0) process.exit(1)

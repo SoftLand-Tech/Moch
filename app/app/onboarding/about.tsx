@@ -193,7 +193,7 @@ const makeS = () => StyleSheet.create({
   permRow: { alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   noteCard: {
     backgroundColor: C.amberSoft,
-    borderColor: 'rgba(245,165,36,0.3)',
+    borderColor: C.amberBorder,
     paddingVertical: 9,
     paddingHorizontal: 11,
   },

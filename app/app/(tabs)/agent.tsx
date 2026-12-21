@@ -633,7 +633,7 @@ const makeS = () => StyleSheet.create({
 
   offlineCard: {
     backgroundColor: C.amberSoft,
-    borderColor: 'rgba(245,165,36,0.35)',
+    borderColor: C.amberBorder,
     marginBottom: 4,
   },
   offlineRow: { alignItems: 'center', justifyContent: 'space-between', gap: 10 },

@@ -2,7 +2,7 @@ import React from 'react'
 import { Image, StyleProp, ImageStyle, TextStyle } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 
-import { useShape } from '../lib/theme'
+import { useThemeExtras, getCustomIcons } from '../lib/theme'
 /**
  * Theme-aware icon. Every UI glyph is a Lucide line icon (1.75 stroke,
  * rasterised to tintable white alpha PNGs in assets/lucide/) so one set
@@ -155,11 +155,16 @@ const ALIASES: Record<string, IconName> = {
   'chevron-back': 'chevron-left',
 }
 
+/** Resolve a caller's name to a Lucide glyph name, or undefined for the fallback. */
+function lucideNameFor(name: string): IconName | undefined {
+  if (name in GLYPHS) return name as IconName
+  return ALIASES[name]
+}
+
 /** Resolve a caller's name to a Lucide glyph, or undefined for the fallback. */
 function glyphFor(name: string): number | undefined {
-  if (name in GLYPHS) return GLYPHS[name as IconName]
-  const alias = ALIASES[name]
-  return alias ? GLYPHS[alias] : undefined
+  const resolved = lucideNameFor(name)
+  return resolved ? GLYPHS[resolved] : undefined
 }
 
 export function Icon({
@@ -173,10 +178,27 @@ export function Icon({
   color?: string
   style?: StyleProp<ImageStyle>
 }) {
-  // `mochiIcons` selects the glyph set: on → resolve a Lucide glyph from the
-  // committed PNGs; off → fall back to Ionicons.
-  const S = useShape()
-  const glyph = S.mochiIcons ? glyphFor(name) : undefined
+  // Theme icon pack: 'lucide' → committed Lucide PNGs; 'ionicons' → Ionicons;
+  // 'custom:icons/<folder>' → workspace PNG map with Lucide/Ionicons fallback.
+  const extras = useThemeExtras()
+  const pack = extras.icons.pack
+  if (pack.startsWith('custom:icons/')) {
+    const custom = getCustomIcons()
+    if (custom.pack === pack) {
+      const resolvedName = lucideNameFor(name)
+      const uri =
+        custom.icons[name] ?? (resolvedName ? custom.icons[resolvedName] : undefined)
+      if (uri) {
+        return (
+          <Image
+            source={{ uri }}
+            style={[{ width: size, height: size, tintColor: color }, style]}
+          />
+        )
+      }
+    }
+  }
+  const glyph = pack === 'ionicons' ? undefined : glyphFor(name)
   if (glyph) {
     return <Image source={glyph} style={[{ width: size, height: size, tintColor: color }, style]} />
   }

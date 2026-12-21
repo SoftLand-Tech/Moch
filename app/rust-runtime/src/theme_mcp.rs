@@ -1,7 +1,7 @@
 //! `moch-theme` — host-side MCP server for conversational UI theming.
 //!
 //! The React Native app owns the live draft theme session; this server is the
-//! thinker-facing half. It exposes 12 tools over the same token-gated loopback
+//! thinker-facing half. It exposes 13 tools over the same token-gated loopback
 //! MCP wire as `moch-browser` (`mcp_server::serve`) and forwards each call to
 //! the app through JNI (`state::jni_theme_rpc` → Kotlin `ThemeBridge` →
 //! `mochThemeRpc` → `src/lib/themeAgent.ts`). The app answers synchronously
@@ -25,7 +25,7 @@ const MCP_SERVER_VERSION: &str = "1.0.0";
 const PREFERRED_PORT: u16 = 9338;
 const STATE_FILE: &str = "mcp.json";
 
-pub const THEME_TOOL_NAMES: [&str; 12] = [
+pub const THEME_TOOL_NAMES: [&str; 13] = [
     "theme_get_state",
     "theme_begin",
     "theme_patch",
@@ -38,6 +38,7 @@ pub const THEME_TOOL_NAMES: [&str; 12] = [
     "theme_cancel",
     "theme_resume",
     "theme_list",
+    "theme_reset",
 ];
 
 const BRIDGE_UNAVAILABLE_PREFIX: &str = "The Moch theme bridge is unavailable";
@@ -266,6 +267,37 @@ fn tool_defs() -> Vec<Value> {
         "enum": ["dark", "light"],
         "description": "Theme appearance (drives status bar icons and light/dark base selection)"
     });
+    let fonts = json!({
+        "type": "object",
+        "description": "Typography overrides: {\"body\": \"lora\", \"mono\": \"fira-code\", \"scale\": 1.08}. Bundled ids: inter, lora, space-grotesk, jetbrains-mono, fira-code. Custom refs: custom:fonts/<file>.ttf|.otf, with the file at /workspace/moch-theme/fonts/. scale clamps to 0.85..1.25.",
+        "properties": {
+            "body": {"type": "string", "description": "Bundled body font id or custom:fonts/<file>.ttf|.otf"},
+            "mono": {"type": "string", "description": "Bundled mono font id or custom:fonts/<file>.ttf|.otf"},
+            "scale": {"type": "number", "description": "Global type scale 0.85..1.25 (default 1)"}
+        },
+        "additionalProperties": false
+    });
+    let wallpaper = json!({
+        "type": "object",
+        "description": "Wallpaper overrides: {\"kind\":\"none\"} clears it. Preset: {\"kind\":\"preset\",\"preset\":\"aurora\",\"shade\":0.35,\"opacity\":1} — presets aurora, sunrise, forest, dusk, ocean, paper. Custom image: {\"kind\":\"image\",\"source\":\"custom:images/<file>.png|.jpg|.jpeg|.webp\",\"shade\":0.35,\"opacity\":1}; files live in /workspace/moch-theme/images/. shade 0..0.9, opacity 0..1.",
+        "properties": {
+            "kind": {"type": "string", "enum": ["none", "preset", "image"], "description": "Wallpaper kind"},
+            "preset": {"type": "string", "enum": ["aurora", "sunrise", "forest", "dusk", "ocean", "paper"], "description": "Preset id when kind=preset"},
+            "source": {"type": "string", "description": "custom:images/<filename>.png|.jpg|.jpeg|.webp when kind=image"},
+            "shade": {"type": "number", "description": "Dark shade behind content, 0..0.9 (default 0.35)"},
+            "opacity": {"type": "number", "description": "Wallpaper opacity, 0..1 (default 1)"}
+        },
+        "required": ["kind"],
+        "additionalProperties": false
+    });
+    let icons = json!({
+        "type": "object",
+        "description": "Icon pack override: {\"pack\":\"lucide\"|\"ionicons\"|\"custom:icons/<folderName>\"}. Custom PNG icons live in /workspace/moch-theme/icons/<folderName>/; missing icons fall back to Lucide then Ionicons.",
+        "properties": {
+            "pack": {"type": "string", "description": "lucide, ionicons, or custom:icons/<folderName>"}
+        },
+        "additionalProperties": false
+    });
     let tags = json!({
         "type": "array",
         "items": {"type": "string"},
@@ -285,20 +317,20 @@ fn tool_defs() -> Vec<Value> {
         Value::Object(map)
     };
 
-    let workflow_hint = "Workflow: call theme_get_state first; iterate with theme_patch (pass base_rev from the latest response); check contrast warnings; only save/publish/cancel when the user asks or confirms; one draft at a time.";
+    let workflow_hint = "Workflow: call theme_get_state first; iterate with theme_patch (pass base_rev from the latest response); check contrast warnings; only save/publish/cancel when the user asks or confirms; one draft at a time. Builtins are edited in place as user overrides — use theme_reset(id) to restore a shipped builtin.";
 
     vec![
         json!({
             "name": "theme_get_state",
-            "description": format!("Read the current theme state: active theme, open draft (if any) with resolved colors/shapes, contrast report + warnings, published/saved/draft theme lists, and the token vocabulary/limits/workflow guide. Call this FIRST before editing. {workflow_hint}"),
+            "description": format!("Read the current theme state: active theme and open draft (if any) with resolved colors/shapes/fonts/wallpaper/icons, contrast report + warnings, assetWarnings, published/saved/draft theme lists with builtin/overridden flags, and the token vocabulary/limits/bundled fonts/wallpaper presets/workspace paths/workflow guide. Call this FIRST before editing. {workflow_hint}"),
             "inputSchema": object(json!({}), &[])
         }),
         json!({
             "name": "theme_begin",
-            "description": format!("Start editing a theme draft. If base is an existing saved/published/draft user theme (or active is a user theme when base omitted), edits that theme IN PLACE (same id/status); if base is a builtin or as_new=true, creates a new copy. Optionally pass name, description, author, or appearance. The draft applies immediately to the user's live UI; pass as_new=true only when the user asks for a new/copy/remix/new theme. {workflow_hint}"),
+            "description": format!("Start editing a theme draft. Any existing theme — saved/published/draft user theme OR builtin (or the active theme when base is omitted) — is edited IN PLACE by default (same id/name/status); editing a builtin saves a user override with the same id. Pass as_new=true to create a separate copy draft instead. Optionally pass name, description, author, or appearance. The draft applies immediately to the user's live UI; pass as_new=true only when the user asks for a new/copy/remix/new theme. {workflow_hint}"),
             "inputSchema": object(json!({
                 "base": str_prop("Optional base theme id (see theme_list); defaults to the active theme"),
-                "as_new": {"type": "boolean", "description": "Force a new draft copy instead of editing an existing user theme in place; only when the user asks for a copy/remix/new theme"},
+                "as_new": {"type": "boolean", "description": "Force a new copy draft instead of editing the existing theme in place; only when the user asks for a copy/remix/new theme"},
                 "name": str_prop("Optional draft name (defaults to the existing theme name when editing in place, or '<base name> Remix' for a new copy)"),
                 "description": str_prop("Optional description"),
                 "author": str_prop("Optional author"),
@@ -307,11 +339,14 @@ fn tool_defs() -> Vec<Value> {
         }),
         json!({
             "name": "theme_patch",
-            "description": format!("Apply a partial change to the open draft and preview it live. Pass colors and/or shapes and/or appearance (plus optional name/description/author/tags). Pass base_rev from the latest response to detect conflicts; a stale base_rev is rejected without applying anything. Returns the changed token diff, contrast warnings, updated revision, and full resolved draft state. Derived tokens (accentSoft/onAccent/borders/status tints) recompute when their seed changes unless explicitly included. {workflow_hint}"),
+            "description": format!("Apply a partial change to the open draft and preview it live. Pass colors and/or shapes and/or appearance and/or fonts and/or wallpaper and/or icons (plus optional name/description/author/tags). Pass base_rev from the latest response to detect conflicts; a stale base_rev is rejected without applying anything. Returns the changed token diff, contrast warnings, updated revision, and full resolved draft state. Derived tokens (accentSoft/onAccent/borders/status tints/terminal) recompute when their seed changes unless explicitly included. {workflow_hint}"),
             "inputSchema": object(json!({
                 "base_rev": {"type": "integer", "description": "Revision from the latest state/patch response; stale values return a revision conflict"},
                 "colors": colors,
                 "shapes": shapes,
+                "fonts": fonts.clone(),
+                "wallpaper": wallpaper.clone(),
+                "icons": icons.clone(),
                 "appearance": appearance,
                 "name": str_prop("Optional new draft name"),
                 "description": str_prop("Optional description"),
@@ -321,7 +356,7 @@ fn tool_defs() -> Vec<Value> {
         }),
         json!({
             "name": "theme_undo",
-            "description": format!("Step back one snapshot in the open draft's undo history; the previous draft snapshot is applied live. Errors if there is no draft or nothing to undo. {workflow_hint}"),
+            "description": format!("Step back one snapshot in the open draft's undo history; the previous draft snapshot is applied live (including fonts/wallpaper/icons and colors/shapes). Errors if there is no draft or nothing to undo. {workflow_hint}"),
             "inputSchema": object(json!({}), &[])
         }),
         json!({
@@ -331,28 +366,31 @@ fn tool_defs() -> Vec<Value> {
         }),
         json!({
             "name": "theme_validate",
-            "description": format!("Compute the full contrast report and warnings (for the open draft, or the active theme when no draft is open). Optionally pass colors/shapes/appearance to validate a candidate patch WITHOUT applying it. Low contrast is reported in warnings, never as a tool error; invalid token names/values are errors. {workflow_hint}"),
+            "description": format!("Compute the full contrast report and warnings (for the open draft, or the active theme when no draft is open). Optionally pass colors/shapes/appearance/fonts/wallpaper/icons to validate a candidate patch WITHOUT applying it. Low contrast is reported in warnings, never as a tool error; invalid token names/values are errors. {workflow_hint}"),
             "inputSchema": object(json!({
                 "colors": colors,
                 "shapes": shapes,
+                "fonts": fonts.clone(),
+                "wallpaper": wallpaper.clone(),
+                "icons": icons.clone(),
                 "appearance": appearance
             }), &[])
         }),
         json!({
             "name": "theme_save",
-            "description": format!("Save the open draft as a saved user theme (status 'saved'), make it the active persisted theme, keep it applied live, and close the draft. For an in-place draft (editing an existing user theme) it updates that same theme id instead of creating a new theme — published stays published, saved stays saved, draft becomes saved. Optional metadata overrides. Only call after the user asks or confirms. {workflow_hint}"),
+            "description": format!("Save the open draft as a saved user theme (status 'saved'), make it the active persisted theme, keep it applied live, and close the draft. For an in-place draft it updates that same theme id instead of creating a new theme — published stays published, saved stays saved, draft becomes saved; editing a builtin stores a user override with the same builtin id/status (theme_reset restores the shipped builtin). Optional metadata overrides. Only call after the user asks or confirms. {workflow_hint}"),
             "inputSchema": object(meta_props(true), &[])
         }),
         json!({
             "name": "theme_save_draft",
-            "description": format!("Save the open draft into the user library, restore the previously active theme live, and close the draft. For an in-place draft (editing an existing user theme) it updates the same theme id preserving its status (published stays published, saved stays saved, draft stays draft) instead of creating a new theme; a new draft is stored with status 'draft' (editable later via theme_resume). Optional name override. Only call after the user asks or confirms. {workflow_hint}"),
+            "description": format!("Save the open draft into the user library, restore the previously active theme live, and close the draft. For an in-place draft it updates the same theme id preserving its status (published stays published, saved stays saved, draft stays draft) instead of creating a new theme; editing a builtin stores a user override with the same id. A new draft is stored with status 'draft' (editable later via theme_resume). Optional name override. Only call after the user asks or confirms. {workflow_hint}"),
             "inputSchema": object(json!({
                 "name": str_prop("Optional name override")
             }), &[])
         }),
         json!({
             "name": "theme_publish",
-            "description": format!("Publish the open draft locally into the published theme gallery (status 'published', visible in theme_list and the Themes UI), make it active, close the draft, and return a shareable export definition. For an in-place draft (editing an existing user theme) it updates the same theme id instead of creating a duplicate published entry. No network call is performed. Only call when the user asks or confirms. {workflow_hint}"),
+            "description": format!("Publish the open draft locally into the published theme gallery (status 'published', visible in theme_list and the Themes UI), make it active, close the draft, and return a shareable export definition. For an in-place draft it updates the same theme id instead of creating a duplicate published entry; editing a builtin publishes the user override under the same id. No network call is performed. Only call when the user asks or confirms. {workflow_hint}"),
             "inputSchema": object(meta_props(true), &[])
         }),
         json!({
@@ -362,16 +400,23 @@ fn tool_defs() -> Vec<Value> {
         }),
         json!({
             "name": "theme_resume",
-            "description": format!("Resume editing a theme. A saved/published/draft user theme is edited IN PLACE (same id/name/status, library entry kept); pass as_new=true to create a copy draft instead. A builtin theme starts a new copy draft named '<name> Remix' because builtins cannot be edited in place. If a draft is already open, that draft is returned unchanged. {workflow_hint}"),
+            "description": format!("Resume editing a theme. Any existing theme — saved/published/draft user theme OR builtin — is edited IN PLACE (same id/name/status); editing a builtin saves as a user override. Pass as_new=true to create a separate copy draft instead. If a draft is already open, that draft is returned unchanged. {workflow_hint}"),
             "inputSchema": object(json!({
                 "id": str_prop("Theme id from theme_list (published, saved, or drafts)"),
-                "as_new": {"type": "boolean", "description": "Force a new copy draft instead of editing an existing user theme in place; only when the user asks for a copy/remix/new theme"}
+                "as_new": {"type": "boolean", "description": "Force a new copy draft instead of editing the existing theme in place; only when the user asks for a copy/remix/new theme"}
             }), &["id"])
         }),
         json!({
             "name": "theme_list",
-            "description": format!("List available themes as summaries grouped into published (builtins + published user themes), saved user themes, and drafts. Use ids with theme_begin(base=...) or theme_resume(id=...). {workflow_hint}"),
+            "description": format!("List available themes as compact summaries grouped into published (builtins with overrides applied + published user themes), saved user themes, and drafts. Each summary includes id, name, appearance, builtin, overridden, and hasWallpaper. Use ids with theme_begin(base=...) or theme_resume(id=...). {workflow_hint}"),
             "inputSchema": object(json!({}), &[])
+        }),
+        json!({
+            "name": "theme_reset",
+            "description": format!("Remove a user override for a builtin theme and restore the shipped builtin definition (palette, shapes, fonts, wallpaper, icons). If the builtin is active it is re-applied live. Use this to undo in-place edits to a builtin; for user-created themes use the Themes UI delete action instead. {workflow_hint}"),
+            "inputSchema": object(json!({
+                "id": str_prop("Builtin theme id whose user override should be removed (e.g. daylight)")
+            }), &["id"])
         }),
     ]
 }
@@ -383,13 +428,13 @@ mod tests {
     use std::net::TcpStream;
 
     #[test]
-    fn tool_table_has_all_twelve_tools() {
+    fn tool_table_has_all_thirteen_tools() {
         let tools = tool_defs();
         let names: Vec<String> = tools
             .iter()
             .map(|t| t["name"].as_str().unwrap_or("").to_string())
             .collect();
-        assert_eq!(names.len(), 12, "{names:?}");
+        assert_eq!(names.len(), 13, "{names:?}");
         for expected in THEME_TOOL_NAMES {
             assert!(names.iter().any(|n| n == expected), "missing {expected} in {names:?}");
         }
