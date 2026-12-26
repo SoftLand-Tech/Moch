@@ -17,7 +17,9 @@ import { MediaSegmentView } from './media/MediaSegmentView'
 import { useReduceMotion } from './useReduceMotion'
 import { CommandCard } from './CommandOutput'
 import { openInAppBrowserTab } from '../lib/openInBrowser'
-import { useDir, useT, type Dir } from '../lib/strings'
+import { localeAtom, useDir, useT, type Dir } from '../lib/strings'
+import { speechLanguageFor } from '../lib/bragCard'
+import { BragCardModal } from './BragCardModal'
 
 // BUG-135 interop: the package's dist DOES re-export the raw MarkdownIt
 // constructor (dist/index.js `exports.MarkdownIt = markdown_it_1.default`),
@@ -202,6 +204,7 @@ export const MessageBubble = React.memo(function MessageBubble({
   const isUser = m.role === 'user'
   const [copied, setCopied] = useState(false)
   const [speakState, setSpeakState] = useState<'idle' | 'loading' | 'playing'>('idle')
+  const [shareOpen, setShareOpen] = useState(false)
 
   const copy = async () => {
     await Clipboard.setStringAsync(m.text)
@@ -226,7 +229,9 @@ export const MessageBubble = React.memo(function MessageBubble({
     } catch {
       // Fallback: on-device TTS so Listen always does something
       try {
-        Speech.speak(m.text.slice(0, 2000), {
+        const sample = m.text.slice(0, 2000)
+        Speech.speak(sample, {
+          language: speechLanguageFor(sample, localeAtom.get()),
           onDone: () => setSpeakState('idle'),
           onStopped: () => setSpeakState('idle'),
           onError: () => setSpeakState('idle'),
@@ -327,7 +332,19 @@ export const MessageBubble = React.memo(function MessageBubble({
                 <Icon name={speakState === 'playing' ? 'stop' : 'volume-medium-outline'} size={16} color={speakState === 'playing' ? C.text : C.textFaint} />
               )}
             </Pressable>
+            <Pressable
+              onPress={() => setShareOpen(true)}
+              hitSlop={10}
+              style={({ pressed }) => [s.iconBtn, pressed && s.iconPressed]}
+              accessibilityRole="button"
+              accessibilityLabel={t('brag.actionA11y')}
+            >
+              <Icon name="share-outline" size={15} color={C.textFaint} />
+            </Pressable>
           </View>
+        ) : null}
+        {shareOpen ? (
+          <BragCardModal visible message={m} onClose={() => setShareOpen(false)} />
         ) : null}
         </View>
       </View>
