@@ -221,6 +221,50 @@ function main() {
     JSON.stringify(recRepeated.map((m) => [m.role, m.text])),
   )
 
+  // ── 13b. OpenCode forced hydration keeps local failed error rows ────────
+  const ocFailedLocal: MergeMessage[] = [
+    msg('user', 'Hey', { ts: 1_000 }),
+    msg('assistant', '', { ts: 1_100, status: 'failed', error: 'OpenCode free limit A' }),
+    msg('user', 'Hi', { ts: 1_200 }),
+    msg('assistant', '', { ts: 1_300, status: 'failed', error: 'OpenCode free limit B' }),
+    msg('user', 'Hi', { ts: 1_400 }),
+    msg('assistant', '', { ts: 1_500, status: 'failed', error: 'OpenCode free limit C' }),
+  ]
+  const ocFailedServer: MergeMessage[] = [
+    msg('user', 'Hey', { ts: 1_000 }),
+    msg('user', 'Hi', { ts: 1_200 }),
+    msg('user', 'Hi', { ts: 1_400 }),
+  ]
+  const recOcFailed = reconcileHistoryMessages(ocFailedServer, ocFailedLocal, {
+    makeId,
+    preserveLocalFailures: true,
+  })
+  const recOcFailedErrors = recOcFailed.filter((m) => m.status === 'failed').map((m) => m.error)
+  check(
+    'OpenCode hydration preserves every local failed assistant row',
+    recOcFailed.length === 6 &&
+      recOcFailedErrors.length === 3 &&
+      recOcFailedErrors[0] === 'OpenCode free limit A' &&
+      recOcFailedErrors[1] === 'OpenCode free limit B' &&
+      recOcFailedErrors[2] === 'OpenCode free limit C',
+    JSON.stringify(recOcFailed.map((m) => [m.role, m.status ?? '', m.error ?? m.text])),
+  )
+  const recOcFailedServerAnswer = reconcileHistoryMessages(
+    [msg('user', 'Hi', { ts: 1_200 }), msg('assistant', 'partial error text', { ts: 1_300 })],
+    [
+      msg('user', 'Hi', { ts: 1_200 }),
+      msg('assistant', '', { ts: 1_300, status: 'failed', error: 'OpenCode free limit B' }),
+    ],
+    { makeId, preserveLocalFailures: true },
+  )
+  check(
+    'OpenCode hydration re-applies failed state over a persisted assistant step',
+    recOcFailedServerAnswer.length === 2 &&
+      recOcFailedServerAnswer[1].status === 'failed' &&
+      recOcFailedServerAnswer[1].error === 'OpenCode free limit B',
+    JSON.stringify(recOcFailedServerAnswer),
+  )
+
   // ── 13. Empty-caption attachment rows survive forced hydration ───────────
   const emptyAttached = msg('user', '', {
     segments: [{ kind: 'media', text: '', mediaType: 'file', path: '/cache/a.pdf', name: 'a.pdf' }],

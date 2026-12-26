@@ -168,7 +168,7 @@ pub fn redact_status(mut status: Value) -> Value {
 /// Preserves every existing key (including `mcp.moch-browser`) and refuses to
 /// overwrite a file that is not valid JSON.
 pub fn merge_mcp_config(existing_text: Option<&str>, url: &str) -> Result<String, String> {
-    crate::browser_mcp::merge_mcp_entry(existing_text, MCP_SERVER_NAME, url)
+    crate::mcp_hub::merge_opencode_server(existing_text, MCP_SERVER_NAME, url)
 }
 
 /// Write the OpenCode guest's config with this server's URL. Requires the
@@ -483,24 +483,24 @@ mod tests {
 
     #[test]
     fn opencode_config_merge_preserves_browser_and_users_settings() {
-        let existing = r#"{"theme":"dark","mcp":{"moch-browser":{"type":"remote","url":"http://127.0.0.1:9336/abc","enabled":true}}}"#;
+        let existing = r#"{"theme":"dark","mcp":{"servers":{"moch-browser":{"type":"remote","url":"http://127.0.0.1:9336/abc","enabled":true}}}}"#;
         let out = merge_mcp_config(Some(existing), "http://127.0.0.1:9338/def").unwrap();
         let val: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(val["theme"], "dark");
-        assert_eq!(val["mcp"]["moch-browser"]["url"], "http://127.0.0.1:9336/abc");
-        assert_eq!(val["mcp"]["moch-theme"]["url"], "http://127.0.0.1:9338/def");
-        assert_eq!(val["mcp"]["moch-theme"]["type"], "remote");
-        assert_eq!(val["mcp"]["moch-theme"]["enabled"], true);
+        assert_eq!(val["mcp"]["servers"]["moch-browser"]["url"], "http://127.0.0.1:9336/abc");
+        assert_eq!(val["mcp"]["servers"]["moch-theme"]["url"], "http://127.0.0.1:9338/def");
+        assert_eq!(val["mcp"]["servers"]["moch-theme"]["type"], "remote");
+        assert_eq!(val["mcp"]["servers"]["moch-theme"]["enabled"], true);
         // A second theme seed only replaces the theme entry.
         let again = merge_mcp_config(Some(&out), "http://127.0.0.1:9339/ghi").unwrap();
         let val: Value = serde_json::from_str(&again).unwrap();
-        assert_eq!(val["mcp"]["moch-theme"]["url"], "http://127.0.0.1:9339/ghi");
-        assert_eq!(val["mcp"]["moch-browser"]["url"], "http://127.0.0.1:9336/abc");
+        assert_eq!(val["mcp"]["servers"]["moch-theme"]["url"], "http://127.0.0.1:9339/ghi");
+        assert_eq!(val["mcp"]["servers"]["moch-browser"]["url"], "http://127.0.0.1:9336/abc");
         // A browser seed after a theme seed keeps the theme entry too.
         let after_browser = crate::browser_mcp::merge_mcp_config(Some(&again), "http://127.0.0.1:9336/zzz").unwrap();
         let val: Value = serde_json::from_str(&after_browser).unwrap();
-        assert_eq!(val["mcp"]["moch-browser"]["url"], "http://127.0.0.1:9336/zzz");
-        assert_eq!(val["mcp"]["moch-theme"]["url"], "http://127.0.0.1:9339/ghi");
+        assert_eq!(val["mcp"]["servers"]["moch-browser"]["url"], "http://127.0.0.1:9336/zzz");
+        assert_eq!(val["mcp"]["servers"]["moch-theme"]["url"], "http://127.0.0.1:9339/ghi");
         assert!(merge_mcp_config(Some("{broken"), "http://127.0.0.1:9338/abc").is_err());
     }
 

@@ -157,7 +157,6 @@ function brandForProvider(provider: string): BrandId {
 const REC_OPTIONS: RecordingOptions = { ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true }
 
 export default function Chat() {
-  const shell = useScreenShell()
   const s = useStyles(makeS)
   const t = useT()
   const dir = useDir()
@@ -1313,44 +1312,7 @@ export default function Chat() {
           {/* Floating controls (SPEC-NEXT §5): a sidebar pill on the start side
               and a Browser + Terminal pill group on the end side. Two floating
               groups, not a bar — the highlighted icon is the state. */}
-          <View
-            style={[s.floats, { top: insets.top + 6, flexDirection: dir.row }]}
-            pointerEvents="box-none"
-          >
-            <View style={[s.pgroup, { flexDirection: dir.row }]}>
-              {/* SPEC-NEXT §5: this pill opens the workspace sidebar. The opener
-                  comes from the shell's context; the edge swipe still works. */}
-              <Pressable
-                onPress={() => shell?.openDrawer()}
-                hitSlop={4}
-                accessibilityRole="button"
-                accessibilityLabel={t('chat.float.sidebar')}
-                style={({ pressed }) => [s.pbtn, pressed && s.btnPressed]}
-              >
-                <Icon name="panel-left" size={19} color={C.text} />
-              </Pressable>
-            </View>
-            <View style={[s.pgroup, { flexDirection: dir.row }]}>
-              <Pressable
-                onPress={() => router.navigate('/(tabs)/browser')}
-                hitSlop={4}
-                accessibilityRole="button"
-                accessibilityLabel={t('chat.float.browser')}
-                style={({ pressed }) => [s.pbtn, pressed && s.btnPressed]}
-              >
-                <Icon name="globe" size={19} color={C.textDim} />
-              </Pressable>
-              <Pressable
-                onPress={() => router.navigate('/(tabs)/terminal')}
-                hitSlop={4}
-                accessibilityRole="button"
-                accessibilityLabel={t('chat.float.terminal')}
-                style={({ pressed }) => [s.pbtn, s.pbtnOn, pressed && s.btnPressed]}
-              >
-                <Icon name="square-terminal" size={19} color={C.text} />
-              </Pressable>
-            </View>
-          </View>
+          <ChatFloats />
           {/* Flat mode removed the bar's top inset; reserve the floats' height so
               the bot row, banners and transcript never sit underneath them. */}
           <View style={{ height: insets.top + 44 }} pointerEvents="none" />
@@ -2322,6 +2284,57 @@ export default function Chat() {
         </Animated.View>
       </ScreenShell>
     </SafeAreaView>
+  )
+}
+
+/** Floating controls inside ScreenShell — MUST be a child of the shell to
+ *  consume its drawer context (useScreenShell called in Chat itself would see
+ *  the parent context, which is null). */
+function ChatFloats() {
+  const shell = useScreenShell()
+  const s = useStyles(makeS)
+  const t = useT()
+  const dir = useDir()
+  const insets = useSafeAreaInsets()
+  return (
+    <View
+      style={[s.floats, { top: insets.top + 6, flexDirection: dir.row }]}
+      pointerEvents="box-none"
+    >
+      <View style={[s.pgroup, { flexDirection: dir.row }]}>
+        {/* SPEC-NEXT §5: this pill opens the workspace sidebar. The opener
+            comes from the shell's context; the edge swipe still works. */}
+        <Pressable
+          onPress={() => shell?.openDrawer()}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel={t('chat.float.sidebar')}
+          style={({ pressed }) => [s.pbtn, pressed && s.btnPressed]}
+        >
+          <Icon name="panel-left" size={19} color={C.text} />
+        </Pressable>
+      </View>
+      <View style={[s.pgroup, { flexDirection: dir.row }]}>
+        <Pressable
+          onPress={() => router.navigate('/(tabs)/browser')}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel={t('chat.float.browser')}
+          style={({ pressed }) => [s.pbtn, pressed && s.btnPressed]}
+        >
+          <Icon name="globe" size={19} color={C.textDim} />
+        </Pressable>
+        <Pressable
+          onPress={() => router.navigate('/(tabs)/terminal')}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel={t('chat.float.terminal')}
+          style={({ pressed }) => [s.pbtn, s.pbtnOn, pressed && s.btnPressed]}
+        >
+          <Icon name="square-terminal" size={19} color={C.text} />
+        </Pressable>
+      </View>
+    </View>
   )
 }
 

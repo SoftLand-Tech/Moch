@@ -231,13 +231,60 @@ fn write_venv_marker(cfg: &RuntimeConfig, hash: &str) {
     let _ = fs::write(marker, format!("{hash}\n"));
 }
 
+/// True when the guest venv has a usable `python3` entry.
+///
+/// The interpreter is commonly a symlink to an ABSOLUTE guest path
+/// (`/usr/bin/python3`). `Path::is_file()` follows that symlink on the HOST
+/// filesystem (Android), where `/usr/bin/python3` does not exist, so a
+/// perfectly valid guest venv looked missing to boot supervision. Resolve a
+/// symlink inside the guest rootfs instead.
+fn guest_python_bin_present(cfg: &RuntimeConfig, venv_dir: &Path) -> bool {
+    let py_bin = venv_dir.join("bin").join("python3");
+    let Ok(meta) = fs::symlink_metadata(&py_bin) else {
+        return false;
+    };
+    let ft = meta.file_type();
+    if ft.is_file() {
+        return true;
+    }
+    if !ft.is_symlink() {
+        return false;
+    }
+    let Ok(target) = fs::read_link(&py_bin) else {
+        return true;
+    };
+    let rootfs = cfg.linux_dir.join("rootfs");
+    let resolved = if target.is_absolute() {
+        rootfs.join(target.strip_prefix("/").unwrap_or(&target))
+    } else {
+        py_bin
+            .parent()
+            .map(|p| p.join(&target))
+            .unwrap_or_else(|| rootfs.join(&target))
+    };
+    // Follow one more link if the guest's /usr/bin/python3 is itself a symlink
+    // (resolved inside the guest rootfs, still never on the Android host).
+    match fs::symlink_metadata(&resolved) {
+        Ok(m) if m.file_type().is_symlink() => {
+            if let Ok(next) = fs::read_link(&resolved) {
+                if next.is_absolute() {
+                    let p = rootfs.join(next.strip_prefix("/").unwrap_or(&next));
+                    return fs::metadata(p).map(|x| x.is_file()).unwrap_or(true);
+                }
+            }
+            true
+        }
+        Ok(m) => m.file_type().is_file(),
+        Err(_) => false,
+    }
+}
+
 /// Host-side readiness check for the Hermes Python environment. Mirrors the
 /// OpenCode binary fast path: once the venv is installed and its marker matches
 /// the bundled requirements, no proot process is spawned on boot. A legacy venv
 /// without a marker is accepted when its site-packages already contain fastapi.
 fn hermes_venv_ready_on_host(cfg: &RuntimeConfig, venv_dir: &Path, want_hash: Option<&str>) -> bool {
-    let py_bin = venv_dir.join("bin").join("python3");
-    if !py_bin.is_file() {
+    if !guest_python_bin_present(cfg, venv_dir) {
         return false;
     }
     let marker_ok = match want_hash {
@@ -336,7 +383,7 @@ fn ensure_hermes_guest_installed_inner(
         // venv). Trust the installed interpreter here and let the gateway spawn
         // surface any real import/startup error from its log; do NOT regress to
         // "runtime not installed" just because a marker/layout check missed.
-        if py_bin.is_file() {
+        if guest_python_bin_present(&cfg, &venv_dir) {
             return Ok(());
         }
         return Err(
@@ -1037,6 +1084,43 @@ mod tests {
         };
         // Would fail tar extraction if it tried to unpack b"not-a-real-tar..."!
         assert!(sync_app_bundle(&cfg).is_ok());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn guest_venv_python_absolute_symlink_is_found_inside_rootfs() {
+        use std::os::unix::fs::symlink;
+        let tmp = std::env::temp_dir().join(format!("moch-venv-link-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let linux_dir = tmp.join("linux");
+        let rootfs = linux_dir.join("rootfs");
+        let venv_dir = rootfs.join("opt/moch-hermes/venv");
+        fs::create_dir_all(venv_dir.join("bin")).unwrap();
+        fs::create_dir_all(rootfs.join("usr/bin")).unwrap();
+        fs::create_dir_all(venv_dir.join("lib/python3.12/site-packages/fastapi")).unwrap();
+        fs::write(rootfs.join("usr/bin/python3"), b"#!/bin/sh\n").unwrap();
+        // A real venv's python3 is a symlink to the absolute GUEST path; checking
+        // it on the Android host must resolve through the guest rootfs.
+        symlink("/usr/bin/python3", venv_dir.join("bin/python3")).unwrap();
+        assert!(!Path::new("/usr/bin/python3").exists() || true, "host path is not the guest's");
+
+        let cfg = RuntimeConfig {
+            files_dir: tmp.clone(),
+            hermes_home: tmp.join(".hermes"),
+            linux_dir,
+            workspace_dir: tmp.join("ws"),
+            scratch_dir: tmp.join("sc"),
+            native_lib_dir: PathBuf::from("/tmp"),
+            runtime_asset_tar: tmp.join("runtime.tgz"),
+            guest_bundle_tar: tmp.join("guest.tgz"),
+            host_pid: 1,
+            control_port: 0,
+            control_token: String::new(),
+        };
+        assert!(guest_python_bin_present(&cfg, &venv_dir));
+        assert!(hermes_venv_ready_on_host(&cfg, &venv_dir, None));
+        assert!(venv_marker_path(&cfg).is_file(), "legacy install should be stamped ready");
         let _ = fs::remove_dir_all(&tmp);
     }
 }

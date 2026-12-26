@@ -270,6 +270,10 @@ export function refreshProjects(opts?: { force?: boolean }): Promise<void> {
   // never fire a projects.tree RPC that can only fail "Not connected".
   if (thinkerAtom.get() === 'opencode' && !isConnected.get()) {
     projectsLoadingAtom.set(false)
+    // Clear any stale error left by an offline/boot-time fetch before the
+    // thinker atom resolved to OpenCode — the local snapshot is not a failed
+    // Hermes tree load and must never paint the red retry banner.
+    projectsErrorAtom.set(null)
     return Promise.resolve()
   }
   if (inflight && !opts?.force) return inflight

@@ -254,8 +254,9 @@ function SettingsInner() {
   const msgCount = useStore(useMemo(() => computed(messages, (m) => m.length), []))
   const notifOn = useStore(notificationsEnabled)
   const thinker = useStore(thinkerAtom)
-  // OpenCode mode hides the Hermes-only rows (Skills, Connectors, Fleet,
-  // Crew) exactly as the shell hides their screens — SPEC-NEXT rule 8.
+  // OpenCode mode hides the Hermes-only rows (Skills, Fleet, Crew) exactly as
+  // the shell hides their screens — SPEC-NEXT rule 8. Connectors is shared:
+  // it manages the MCP hub and opens a private gateway channel if needed.
   const ocMode = thinker === 'opencode'
   const activeTheme = useStore(themeId)
   const [aboutBusy, setAboutBusy] = React.useState(false)
@@ -705,15 +706,13 @@ function SettingsInner() {
             chevron
             onPress={() => router.push('/(tabs)/skills')}
           />
-          {!ocMode ? (
-            <Row
-              style={s.rowTall}
-              lead={<IconTile name="plug" size="md" />}
-              title={t('settings.row.connectors')}
-              chevron
-              onPress={() => router.push('/(tabs)/connectors')}
-            />
-          ) : null}
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="plug" size="md" />}
+            title={t('settings.row.connectors')}
+            chevron
+            onPress={() => router.push('/(tabs)/connectors')}
+          />
           <Row
             style={s.rowTall}
             lead={<IconTile name="hard-drive" size="md" />}

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Moch",
     "slug": "hermes-mobile",
-    "version": "1.0.53-beta.13",
+    "version": "1.0.53-beta.19",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",

@@ -41,6 +41,11 @@ for pkg in "${PKGS[@]}"; do
   rsync -a "${RSYNC_FILTERS[@]}" "$SRC/$pkg" "$DST/"
 done
 
+# MCP Browse catalog (manifest.yaml data files, no code): hermes_boot seeds
+# these into the app's $HERMES_HOME/optional-mcps dir at boot.
+[[ -d "$SRC/optional-mcps" ]] || { echo "error: optional-mcps missing in $SRC" >&2; exit 1; }
+rsync -a "${RSYNC_FILTERS[@]}" "$SRC/optional-mcps" "$DST/"
+
 for mod in "${MODS[@]}"; do
   [[ -f "$SRC/$mod" ]] || { echo "error: module $mod missing in $SRC" >&2; exit 1; }
   rsync -a "${RSYNC_FILTERS[@]}" "$SRC/$mod" "$DST/"

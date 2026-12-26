@@ -1,0 +1,26 @@
+# Official HubSpot remote MCP server.
+manifest_version: 1
+
+name: hubspot
+description: >-
+  CRM records, companies, deals, tickets, and marketing content in HubSpot.
+source: https://developers.hubspot.com/docs/guides/ai/mcp/overview
+
+# Official vendor-hosted remote MCP (Streamable HTTP, OAuth 2.1 + PKCE).
+transport:
+  type: http
+  url: https://mcp.hubspot.com/
+
+auth:
+  type: oauth
+
+suggest:
+  keywords:
+    - hubspot
+    - crm
+  hosts:
+    - hubspot.com
+
+post_install: |
+  On first connection the app opens the in-app browser to authorize with
+  HubSpot. Approve access, then reload the agent so tools load.

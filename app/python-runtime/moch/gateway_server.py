@@ -305,6 +305,28 @@ def _run_server(port: int) -> None:
             _rpc_about.install(_tg_server)
             from moch import opencode_server as _oc
             _oc.install(_tg_server)
+            # Shared MCP hub: mirror custom connectors to every thinker. The
+            # wrappers run after Hermes' own handlers; the catalog seam also
+            # records REST catalog installs. Boot re-projects the registry to
+            # non-Hermes harnesses (Hermes config already holds them).
+            from moch import rpc_mcp_hub as _rpc_mcp_hub
+            _rpc_mcp_hub.install(_tg_server)
+            _rpc_mcp_hub.patch_catalog_install()
+            import threading as _mcp_sync_thread
+            from moch import mcp_hub as _mcp_hub
+
+            def _moch_mcp_hub_sync_boot() -> None:
+                try:
+                    _rpc_mcp_hub.sync_hermes_servers_to_hub()
+                except Exception:
+                    traceback.print_exc()
+                _mcp_hub.sync_all(skip_adapters={"hermes"})
+
+            _mcp_sync_thread.Thread(
+                target=_moch_mcp_hub_sync_boot,
+                name="moch-mcp-hub-sync",
+                daemon=True,
+            ).start()
         except Exception:
             traceback.print_exc()
 

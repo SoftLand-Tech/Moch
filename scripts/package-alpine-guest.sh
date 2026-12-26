@@ -29,9 +29,9 @@ set -euo pipefail
 #   • proot 5.1.107.105 — GPL-2.0-or-later (STMicroelectronics / Termux).
 #     License: embedded/licenses/proot-COPYING.
 #     Source: https://github.com/termux/proot/tree/v5.1.107.105
-#   • libtalloc 2.5.0 — LGPL-3.0-or-later (Samba team).
+#   • libtalloc 2.6.0 — LGPL-3.0-or-later (Samba team).
 #     License: embedded/licenses/LGPL-3.0.txt.
-#     Source: https://www.samba.org/ftp/talloc/talloc-2.5.0.tar.gz
+#     Source: https://www.samba.org/ftp/talloc/talloc-2.6.0.tar.gz
 #   • libandroid-shmem 0.7 — BSD-3-Clause (Termux).
 #     License: embedded/licenses/libandroid-shmem-LICENSE.
 #     Source: https://github.com/termux/libandroid-shmem/tree/v0.7
@@ -54,8 +54,8 @@ ALPINE_SHA256="36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4"
 # together; the hash comes from Termux's own Packages index.
 PROOT_URL="https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.105_aarch64.deb"
 PROOT_SHA256="da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439"
-LIBTALLOC_URL="https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb"
-LIBTALLOC_SHA256="556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7"
+LIBTALLOC_URL="https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/libtalloc_2.6.0_aarch64.deb"
+LIBTALLOC_SHA256="9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d"
 SHMEM_URL="https://packages.termux.dev/apt/termux-main/pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb"
 SHMEM_SHA256="0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6"
 
@@ -90,7 +90,7 @@ fetch_pinned() { # url sha256 dest
 }
 
 # Extract the one file whose basename matches $2 out of the .deb at $1 into $3.
-# Termux debs carry soname symlinks (libtalloc.so.2 -> libtalloc.so.2.5.0), so
+# Termux debs carry soname symlinks (libtalloc.so.2 -> libtalloc.so.2.6.0), so
 # match symlinks too and dereference on copy — the same shape the on-device
 # Rust deb_extract_file produces via fs::copy.
 deb_extract_file() { # deb basename dest

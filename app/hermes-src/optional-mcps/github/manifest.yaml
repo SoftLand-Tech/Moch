@@ -1,0 +1,40 @@
+# Official GitHub MCP server — hosted remote endpoint.
+manifest_version: 1
+
+name: github
+description: >-
+  GitHub repositories, issues, pull requests, and code context from the
+  official GitHub MCP server.
+source: https://github.com/github/github-mcp-server
+
+# GitHub's hosted remote server works with OAuth in clients it has
+# registered, or with a personal access token as a Bearer credential.
+# The app's one-tap API-token path uses a PAT, so it works everywhere without
+# a per-host OAuth client registration.
+transport:
+  type: http
+  url: https://api.githubcopilot.com/mcp/
+
+auth:
+  type: api_key
+  # required: false lets install finish first; the app immediately opens its
+  # key sheet after install and saves the token into .env via set_api_key.
+  env:
+    - name: MCP_GITHUB_API_KEY
+      prompt: "GitHub personal access token (classic or fine-grained)"
+      required: false
+      secret: true
+
+suggest:
+  keywords:
+    - github
+    - pull request
+    - issue
+  hosts:
+    - github.com
+    - githubusercontent.com
+
+post_install: |
+  Paste a GitHub personal access token (classic with repo/read:org, or a
+  fine-grained token) in the app's API-key sheet. It is stored in .env and
+  sent as Authorization: Bearer <token>.

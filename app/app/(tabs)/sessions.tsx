@@ -23,6 +23,7 @@ import {
   sessionsById,
   isSessionNotFound,
   pendingStoredIds,
+  openOcChat,
 } from '../../src/lib/chat'
 import { forgetChatMarks } from '../../src/lib/chatListState'
 import { C, useStyles } from '../../src/lib/theme'
@@ -50,9 +51,21 @@ import {
   searchHitToRow, sourceLabel, messageCountText, isDeleteRefusalBusy, isBotSessionRow,
 } from '../../src/lib/sessionRowMeta'
 import { apiFetch } from '../../src/lib/http'
+import { thinkerAtom } from '../../src/lib/thinker'
+import {
+  ocEnsureServer,
+  ocListSessions,
+  ocSessionDir,
+  describeOcError,
+  type OcSession,
+} from '../../src/lib/opencodeClient'
+import { ocSessionsCached, ocSessionsStore } from '../../src/lib/ocSessionsCache'
+import { findStoredIdForOcSession, rememberOcSessionDirs } from '../../src/lib/opencodeChat'
+import { projectIdForOcSession } from '../../src/lib/projectScope'
 import {
   activeProjectIdAtom,
   buildSessionOwnerIndex,
+  detachedSessionIdsAtom,
   projectIdForSession,
   projectSessionIdsAtom,
   projectsAtom,
@@ -111,10 +124,32 @@ function SessionsInner() {
   // so matches render above the keys instead of behind them.
   const kb = useReanimatedKeyboardAnimation()
   const kbPad = useAnimatedStyle(() => ({ paddingBottom: -kb.height.value }))
+  const thinker = useStore(thinkerAtom)
+  const ocMode = thinker === 'opencode'
+  const gatewayOnline = useStore(isConnectedAtom)
+  // OpenCode is a local thinker with its own server: this screen must never
+  // paint the Hermes "Offline" chrome in that mode (it is reached from the
+  // Projects cards even though the Hermes tab is hidden).
+  const online = gatewayOnline || ocMode
   const allRows = useStore(sessionRows)
+  // OpenCode's own session list is independent of Hermes `sessionRows`.
+  const [ocSessions, setOcSessions] = useState<OcSession[]>([])
+  const [ocLoading, setOcLoading] = useState(false)
+  const [ocError, setOcError] = useState('')
+  const [ocStoredIds, setOcStoredIds] = useState<Record<string, string | null>>({})
   // Bots are profiles (UI-1 identity split); their chats/task sessions belong
   // to the Bots surface, never this launch-profile conversation list.
-  const list = useMemo(() => allRows.filter((r) => !isBotRow(r)), [allRows])
+  const list = useMemo(() => {
+    if (ocMode) {
+      return ocSessions.map((c): SessionRow => ({
+        id: c.id,
+        title: c.title,
+        started_at: c.time?.updated ?? c.time?.created,
+        cwd: ocSessionDir(c),
+      }))
+    }
+    return allRows.filter((r) => !isBotRow(r))
+  }, [allRows, ocMode, ocSessions])
   const [query, setQuery] = useState('')
   // BUG-114 (client half): the box above used to filter the loaded titles only.
   // The server can now search message CONTENT (its LIKE fallback runs when the
@@ -125,9 +160,10 @@ function SessionsInner() {
   // merely clear the query); submit blurs instead of doing nothing.
   const searchRef = useRef<TextInput>(null)
   const [refreshing, setRefreshing] = useState(false)
-  const loading = useStore(sessionListLoading)
-  const error = useStore(sessionListError)
-  const online = useStore(isConnectedAtom)
+  const gatewayLoading = useStore(sessionListLoading)
+  const gatewayError = useStore(sessionListError)
+  const loading = ocMode ? ocLoading : gatewayLoading
+  const error = ocMode ? ocError || null : gatewayError
   const currentStored = useStore(activeStoredId)
   // Flush-stable busy set (string key — see lib/chat summary keys): this list
   // re-renders at turn edges, not per 33ms stream flush.
@@ -151,6 +187,7 @@ function SessionsInner() {
   const activeProjectId = useStore(activeProjectIdAtom)
   const projects = useStore(projectsAtom)
   const projectSessionIds = useStore(projectSessionIdsAtom)
+  const detachedSessionIds = useStore(detachedSessionIdsAtom)
   const selectedProject = useMemo(
     () => (activeProjectId == null ? null : projects.find((p) => p.id === activeProjectId) ?? null),
     [activeProjectId, projects],
@@ -159,11 +196,21 @@ function SessionsInner() {
   const inActiveProject = useCallback(
     (r: { id?: string; cwd?: string; project_id?: string }) => {
       if (!selectedProject) return true
+      if (ocMode) {
+        const projRows = projects.map((p) => ({ id: p.id, path: p.primaryPath, isNoProject: p.isNoProject }))
+        const pid = projectIdForOcSession(
+          r.id ? ocStoredIds[r.id] : null,
+          projRows,
+          r.cwd,
+          detachedSessionIds,
+        )
+        return pid === selectedProject.id
+      }
       const owner = projectIdForSession(r, ownerIndex)
       if (owner === undefined) return true
       return owner === selectedProject.id
     },
-    [selectedProject, ownerIndex],
+    [selectedProject, ownerIndex, ocMode, projects, ocStoredIds, detachedSessionIds],
   )
   const clearProjectFilter = useCallback(() => {
     void setActiveProject(null)
@@ -172,24 +219,72 @@ function SessionsInner() {
   // The store is shared with the drawer, so both show the same list in the
   // same order. `search` is not a valid RPC param (extra="forbid"), so the
   // filter is applied locally on title + preview.
+  const loadOc = useCallback(async (force = false) => {
+    if (!force) {
+      const cached = ocSessionsCached()
+      if (cached) {
+        setOcSessions(cached)
+        setOcError('')
+        return
+      }
+    }
+    setOcLoading(true)
+    setOcError('')
+    try {
+      await ocEnsureServer().catch(() => null)
+      const rows = await ocListSessions()
+      const sorted = [...(rows ?? [])].sort((a, b) => (b.time?.updated ?? 0) - (a.time?.updated ?? 0))
+      rememberOcSessionDirs(sorted)
+      ocSessionsStore(sorted)
+      setOcSessions(sorted)
+    } catch (e) {
+      setOcError(describeOcError(e) || tr('chrome.drawer.ocError'))
+    } finally {
+      setOcLoading(false)
+    }
+  }, [])
+
   const load = useCallback(
     async (force = false) => {
-      if (!online) return
+      if (ocMode) {
+        await loadOc(force)
+        return
+      }
+      if (!gatewayOnline) return
       await loadSessions({ force })
       // BUG-131 (client half): the running overlay rides every list refresh —
       // after the rows land, so the active_list join has something to match.
       void refreshRunningSessions()
     },
-    [online],
+    [ocMode, gatewayOnline, loadOc],
   )
 
   useEffect(() => {
     void load()
   }, [load])
 
+  // Resolve each OpenCode session's local Hermes handle for detach markers —
+  // mirrors the drawer's open list so the project filter agrees on both.
+  useEffect(() => {
+    if (!ocMode) return
+    let alive = true
+    void (async () => {
+      const next: Record<string, string | null> = {}
+      await Promise.all(
+        ocSessions.map(async (c) => {
+          next[c.id] = await findStoredIdForOcSession(c.id).catch(() => null)
+        }),
+      )
+      if (alive) setOcStoredIds(next)
+    })()
+    return () => {
+      alive = false
+    }
+  }, [ocSessions, ocMode])
+
   useEffect(() => {
     const q = query.trim()
-    if (q.length < 2) {
+    if (ocMode || q.length < 2) {
       setHits([])
       return
     }
@@ -224,7 +319,7 @@ function SessionsInner() {
       alive = false
       clearTimeout(timer)
     }
-  }, [query])
+  }, [query, ocMode])
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -272,11 +367,17 @@ function SessionsInner() {
       // with the resume RPC backgrounded. On failure the user is already on
       // the chat tab, where its retry banner surfaces the error.
       router.navigate('/(tabs)/chat')
+      if (ocMode) {
+        void openOcChat(item.id, item.title).catch(() => {
+          // Same: the chat screen's fallback owns the failure.
+        })
+        return
+      }
       void switchToSession(item.id).catch(() => {
         // The chat screen's banner owns the failure.
       })
     },
-    [],
+    [ocMode],
   )
 
   const startNew = useCallback(() => {
@@ -491,7 +592,7 @@ function SessionsInner() {
               return (
                 <Card
                   onPress={() => openSession(item)}
-                  onLongPress={() => void removeSession(item)}
+                  onLongPress={ocMode ? undefined : () => void removeSession(item)}
                   accessibilityLabel={t('sessions.openRow', { title: label })}
                   style={[s.rowCard, index === shown.length - 1 && s.rowCardLast]}
                 >

@@ -10,12 +10,14 @@ import { thinkerAtom } from '../../src/lib/thinker'
  * kept because the drawer routes to these screens.
  *
  * When the thinker is OpenCode (OPENCODE-MODE contract), the hermes-only
- * surfaces (crew, fleet, agent, sessions, automations, skills, connectors,
- * inbox) drop out of the tab registry with `href: null` — still routed for
- * deep links, but not part of this app's surface. Chat, Terminal, Settings
- * stay — and so does the Browser (issue 15): OpenCode drives it through the
- * host's moch-browser MCP server (the same one Hermes uses, over the CDP
- * relay), so the screen is the tool's live target, not a hermes-only surface.
+ * surfaces (crew, fleet, agent, sessions, automations, skills, inbox) drop
+ * out of the tab registry with `href: null` — still routed for deep links,
+ * but not part of this app's surface. Chat, Terminal, Settings and Connectors
+ * stay — Connectors manages the shared MCP hub (it opens a private gateway
+ * channel when needed), and the Browser stays (issue 15): OpenCode drives it
+ * through the host's moch-browser MCP server (the same one Hermes uses, over
+ * the CDP relay), so the screen is the tool's live target, not a hermes-only
+ * surface.
  */
 export default function TabsLayout() {
   // Subscribe so a theme switch re-reads C.bg for the scene backgrounds —
@@ -43,7 +45,8 @@ export default function TabsLayout() {
       <Tabs.Screen name="terminal" />
       <Tabs.Screen name="automations" options={ocHidden} />
       <Tabs.Screen name="skills" options={ocHidden} />
-      <Tabs.Screen name="connectors" options={ocHidden} />
+      {/* Connectors manage the shared MCP hub and now work in every thinker. */}
+      <Tabs.Screen name="connectors" />
       <Tabs.Screen name="inbox" options={ocHidden} />
       <Tabs.Screen name="settings" />
     </Tabs>

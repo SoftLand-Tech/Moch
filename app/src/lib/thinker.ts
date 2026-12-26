@@ -474,7 +474,17 @@ export async function provisionMochRuntime(): Promise<GuestRunResult> {
   if (prep && !prep.ok) {
     return { ok: false, code: 1, stdout: '', stderr: prep.error || 'Could not prepare the Moch runtime bundle.' }
   }
-  const r = await guestRun(MOCH_RUNTIME_SETUP_SH, 1_800_000)
+  // Fast path: an existing venv that can import fastapi is already provisioned.
+  // Without this, every explicit re-provision re-ran pip against the network
+  // even when the runtime was intact (slow Connectors startup in OpenCode mode).
+  const probe = await guestRun(
+    `if [ -x /opt/moch-hermes/venv/bin/python3 ] && /opt/moch-hermes/venv/bin/python3 -c 'import fastapi' >/dev/null 2>&1; then echo MOCH_HERMES_READY; fi`,
+    90_000,
+  )
+  const alreadyReady = probe.ok && probe.stdout.includes('MOCH_HERMES_READY')
+  const r: GuestRunResult = alreadyReady
+    ? { ok: true, code: 0, stdout: probe.stdout, stderr: '' }
+    : await guestRun(MOCH_RUNTIME_SETUP_SH, 1_800_000)
   if (!r.ok) {
     const detail = (r.stderr || r.stdout || '').trim().slice(-1500)
     return { ...r, stderr: detail || r.stderr || 'Installing the Moch runtime failed.' }

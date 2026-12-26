@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -39,15 +40,25 @@ def _boot_timing(stage: str) -> None:
         print(f"[moch-boot-timing] py +{dt_ms:7.1f}ms {stage}", file=sys.stderr, flush=True)
 
 
-def _vendor_stamp() -> dict:
-    """VENDOR.json lives at the root of the vendored hermes tree."""
+def _vendored_root() -> Path | None:
+    """The vendored hermes tree root: the sys.path entry holding VENDOR.json."""
     for entry in sys.path:
         try:
-            stamp = Path(entry) / "VENDOR.json"
-            if stamp.is_file():
-                return json.loads(stamp.read_text(encoding="utf-8"))
+            if (Path(entry) / "VENDOR.json").is_file():
+                return Path(entry)
         except Exception:  # noqa: BLE001 — stamp is diagnostic only
             continue
+    return None
+
+
+def _vendor_stamp() -> dict:
+    """VENDOR.json lives at the root of the vendored hermes tree."""
+    root = _vendored_root()
+    if root is not None:
+        try:
+            return json.loads((root / "VENDOR.json").read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 — stamp is diagnostic only
+            pass
     return {}
 
 
@@ -102,6 +113,12 @@ def _prepare_home(home: Path) -> None:
     # by hand) without touching the vendored resolver.
     optional_mcps = home / "optional-mcps"
     optional_mcps.mkdir(parents=True, exist_ok=True)
+    # The catalog ships IN the vendored tree (app/hermes-src/optional-mcps),
+    # but mcp_catalog._catalog_root reads exactly ONE root (the env var wins
+    # in hermes_constants._packaged_dir). Seed the bundled entries into the
+    # home dir (never overwriting a hand-dropped entry) and keep the override
+    # there, so bundled + hand-dropped entries coexist.
+    _seed_bundled_mcps(optional_mcps)
     os.environ.setdefault("HERMES_OPTIONAL_MCPS", str(optional_mcps))
 
     # BUG-132: every not-yet-bundled lazy feature would otherwise spawn a
@@ -149,6 +166,38 @@ def _prepare_home(home: Path) -> None:
     # The same applies to the host's `moch-theme` server via MOCH_THEME_MCP_URL
     # (moch.theme_gate.arm_from_env).
     tempfile.tempdir = None
+
+
+def _seed_bundled_mcps(optional_mcps: Path) -> None:
+    """Seed the vendored catalog (app/hermes-src/optional-mcps/<name>/) into the
+    home optional-mcps dir, one <name>/ at a time. An existing target with a
+    manifest is never touched — a hand-dropped entry or a previous boot's seed
+    wins — so a steady-state boot scans the vendored dir and copies nothing. A
+    target WITHOUT a manifest is an interrupted seed: list_catalog skips those
+    directories, so leaving it would hide that bundled entry on every later
+    boot. Re-seed it instead. Copy, never symlink: the vendored paths live
+    inside the APK's assets and are not stable on Android.
+    """
+    vendored = _vendored_root()
+    if vendored is None:
+        return
+    bundled = vendored / "optional-mcps"
+    if not bundled.is_dir():
+        return
+    for entry in bundled.iterdir():
+        try:
+            if not entry.is_dir() or not (entry / "manifest.yaml").is_file():
+                continue
+            target = optional_mcps / entry.name
+            if target.exists():
+                if (target / "manifest.yaml").is_file():
+                    continue
+                # Partial seed from an interrupted copy: list_catalog skips
+                # manifest-less dirs, so it would never appear in Browse.
+                shutil.rmtree(target)
+            shutil.copytree(entry, target)
+        except Exception:  # noqa: BLE001 — a failed seed must never break boot
+            continue
 
 
 def _import_agent_tree(report: dict) -> None:

@@ -31,6 +31,7 @@ import { ocDefaultPickModelRef, parseOcDefaultPick, type OcDefaultPick } from '.
 import { extractOcEventSessionId, parseOcForm, type OcFormInfo } from './ocForm'
 import { findOcTurnAssistant, mapOcHistory, type OcHistoryRow } from './ocHistory'
 import { loadOcCommands } from './ocCommands'
+import { describeOcTurnError } from './ocTurnError'
 import {
   OC_ACTIVITY_CAP_MS,
   OC_IDLE_SILENCE_MS,
@@ -733,15 +734,10 @@ export async function runOpencodeTurn(opts: OcTurnOptions): Promise<void> {
       case 'session.execution.failed':
         turnDone = true
         failed = true
-        errorMsg =
-          typeof d.error === 'string'
-            ? d.error
-            : d.error !== null && d.error !== undefined
-              ? JSON.stringify(d.error).slice(-160)
-              : 'The turn failed'
+        errorMsg = describeOcTurnError(d.error)
         break
       case 'session.error':
-        errorMsg = typeof d.error === 'string' ? d.error : errorMsg
+        if (d.error !== undefined && d.error !== null) errorMsg = describeOcTurnError(d.error)
         break
       case 'session.idle':
         if (hasActivity && !turnDone) {

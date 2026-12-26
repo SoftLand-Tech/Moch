@@ -215,47 +215,25 @@ fn make_server() -> McpServer {
 
 // ── Thinker config seeding ─────────────────────────────────────────────────
 
-/// OpenCode's `opencode.json`, with `mcp.<server_name>` pointing at `url`.
-/// Everything already in the file is kept; a file that is not valid JSON is
-/// refused rather than replaced (it may hold the user's own servers).
-pub fn merge_mcp_entry(
-    existing_text: Option<&str>,
-    server_name: &str,
-    url: &str,
-) -> Result<String, String> {
-    let mut cfg: serde_json::Map<String, Value> = serde_json::Map::new();
-    if let Some(txt) = existing_text {
-        if !txt.trim().is_empty() {
-            let parsed: Value = serde_json::from_str(txt)
-                .map_err(|_| "existing opencode.json is not valid JSON — refusing to overwrite".to_string())?;
-            if let Some(obj) = parsed.as_object() {
-                cfg = obj.clone();
-            }
-        }
-    }
-    let mut mcp_obj = cfg.get("mcp").and_then(|v| v.as_object()).cloned().unwrap_or_default();
-    mcp_obj.insert(
-        server_name.to_string(),
-        json!({"type": "remote", "url": url, "enabled": true}),
-    );
-    cfg.insert("mcp".to_string(), Value::Object(mcp_obj));
-    serde_json::to_string_pretty(&Value::Object(cfg))
-        .map(|s| s + "\n")
-        .map_err(|e| e.to_string())
-}
-
-/// OpenCode's `opencode.json`, with `mcp.moch-browser` pointing at `url`.
+/// OpenCode's `opencode.json`, with `mcp.servers.moch-browser` pointing at
+/// `url`. Everything already in the file is kept; a file that is not valid
+/// JSON is refused rather than replaced (it may hold the user's own servers).
+///
+/// Kept for callers/tests that only care about the browser entry; the seed
+/// path also folds in the shared MCP registry (see `seed_opencode_config_with`).
 pub fn merge_mcp_config(existing_text: Option<&str>, url: &str) -> Result<String, String> {
-    merge_mcp_entry(existing_text, MCP_SERVER_NAME, url)
+    crate::mcp_hub::merge_opencode_config(existing_text, Some(url), &serde_json::Map::new())
 }
 
-/// Write the OpenCode guest's config with this server's URL. Requires the
-/// runtime config (the guest tree lives under it).
-pub fn seed_opencode_config(url: &str) -> Value {
+/// Write the OpenCode guest's config with the browser URL (when running) and
+/// every server from `<HERMES_HOME>/mcp-hub.json`. Requires the runtime config
+/// (the guest tree lives under it). `url=None` still projects custom servers.
+pub fn seed_opencode_config_with(url: Option<&str>) -> Value {
     let cfg = match get_config() {
         Ok(c) => c,
         Err(e) => return json!({"ok": false, "error": e}),
     };
+    let registry = crate::mcp_hub::read_registry_servers(&cfg.hermes_home);
     let oc_dir = cfg.linux_dir.join("rootfs").join("root").join(".config").join("opencode");
     if let Err(e) = fs::create_dir_all(&oc_dir) {
         return json!({"ok": false, "error": format!("mkdir failed: {e}")});
@@ -263,14 +241,25 @@ pub fn seed_opencode_config(url: &str) -> Value {
     let cfg_path = oc_dir.join("opencode.json");
     let existing = fs::read_to_string(&cfg_path).ok();
     let had_existing = existing.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
-    let merged = match merge_mcp_config(existing.as_deref(), url) {
+    let merged = match crate::mcp_hub::merge_opencode_config(existing.as_deref(), url, &registry) {
         Ok(m) => m,
         Err(e) => return json!({"ok": false, "error": e}),
     };
     if let Err(e) = fs::write(&cfg_path, merged) {
         return json!({"ok": false, "error": format!("config write failed: {e}")});
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&cfg_path, fs::Permissions::from_mode(0o600));
+    }
     json!({"ok": true, "path": "/root/.config/opencode/opencode.json", "merged": had_existing})
+}
+
+/// Compatibility wrapper for the browser-only seed path.
+#[allow(dead_code)]
+pub fn seed_opencode_config(url: &str) -> Value {
+    seed_opencode_config_with(Some(url))
 }
 
 // ── Relay HTTP ─────────────────────────────────────────────────────────────
@@ -1722,13 +1711,13 @@ mod tests {
         let out = merge_mcp_config(Some("{\"theme\":\"dark\"}"), "http://127.0.0.1:9336/abc").unwrap();
         let val: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(val["theme"], "dark");
-        assert_eq!(val["mcp"]["moch-browser"]["url"], "http://127.0.0.1:9336/abc");
-        assert_eq!(val["mcp"]["moch-browser"]["type"], "remote");
-        assert_eq!(val["mcp"]["moch-browser"]["enabled"], true);
+        assert_eq!(val["mcp"]["servers"]["moch-browser"]["url"], "http://127.0.0.1:9336/abc");
+        assert_eq!(val["mcp"]["servers"]["moch-browser"]["type"], "remote");
+        assert_eq!(val["mcp"]["servers"]["moch-browser"]["oauth"], false);
         // A second seed replaces only our entry.
         let again = merge_mcp_config(Some(&out), "http://127.0.0.1:9337/def").unwrap();
         let val: Value = serde_json::from_str(&again).unwrap();
-        assert_eq!(val["mcp"]["moch-browser"]["url"], "http://127.0.0.1:9337/def");
+        assert_eq!(val["mcp"]["servers"]["moch-browser"]["url"], "http://127.0.0.1:9337/def");
         assert!(merge_mcp_config(Some("{broken"), "http://127.0.0.1:9336/abc").is_err());
     }
 

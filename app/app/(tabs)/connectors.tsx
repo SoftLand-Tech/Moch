@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useFocusEffect } from 'expo-router'
+import { useFocusEffect, router } from 'expo-router'
 import { View, FlatList, StyleSheet, Pressable, Modal, ScrollView, Linking, Image } from 'react-native'
 import { KeyboardAvoidingView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
@@ -8,6 +8,7 @@ import { useStore } from '@nanostores/react'
 import { ScreenShell } from '../../src/components/ScreenShell'
 import { MochiMark } from '../../src/components/MochiMark'
 import { showAlert } from '../../src/components/AlertDialog'
+import { log } from '../../src/lib/log'
 import { Icon } from '../../src/components/Icon'
 import { C, useStyles } from '../../src/lib/theme'
 import { tr, useDir, useT } from '../../src/lib/strings'
@@ -35,9 +36,13 @@ import {
   Txt,
   type DotKind,
 } from '../../src/components/ui'
-import { connConfig, isConnected as isConnectedAtom } from '../../src/lib/gateway'
+import { connConfig } from '../../src/lib/gateway'
+import { thinkerAtom } from '../../src/lib/thinker'
+import { disarmTabWatch, openInAppBrowserTab } from '../../src/lib/openInBrowser'
+import { switchTab } from '../../src/lib/browserRelay'
 import {
   mcpServers, mcpRuntime, mcpCatalog, mcpUnsupported, mcpLoading, catalogLoading, mcpListError,
+  connectorsOnline, connectConnectorsBackend, initMcpCache,
   loadMcpServers, loadMcpCatalog, refreshMcpRuntime, installCatalogServer, addCustomServer,
   removeMcpServer, testMcpServer, saveMcpApiKey, reloadAgentMcp,
   startMcpOauth, pollMcpOauth, cancelMcpOauth,
@@ -111,6 +116,10 @@ function isCommandServer(srv: McpServer): boolean {
   return srv.transport === 'stdio' || !!srv.command
 }
 
+/** The gateway's loopback OAuth callback — the sign-in return trip. */
+const OAUTH_CALLBACK_RE =
+  /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+\/callback(?:[/?#]|$)/
+
 // ── Server lead: bundled brand mark, else the mockup's letter tile ─────────
 
 function ServerLead({ name, size }: { name: string; size: number }) {
@@ -138,7 +147,9 @@ export default function Connectors() {
   // top-anchored while the results viewport ends at the keyboard's top edge.
   const kb = useReanimatedKeyboardAnimation()
   const kbPad = useAnimatedStyle(() => ({ paddingBottom: -kb.height.value }))
-  const online = useStore(isConnectedAtom)
+  const thinker = useStore(thinkerAtom)
+  const online = useStore(connectorsOnline)
+  const [connectorError, setConnectorError] = useState<string | null>(null)
   const unsupported = useStore(mcpUnsupported)
   const servers = useStore(mcpServers)
   const runtime = useStore(mcpRuntime)
@@ -156,7 +167,10 @@ export default function Connectors() {
   const [adding, setAdding] = useState(false)
   /** Post-install key prompt: the server name awaiting an API key. */
   const [keyFor, setKeyFor] = useState<string | null>(null)
+  /** Post-install OAuth sign-in: the freshly installed server to open + sign in. */
+  const [autoOAuthName, setAutoOAuthName] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null) // installing catalog entry name
+  const ocMcpSyncedRef = useRef(false)
 
   // BUG-118: mcpState has no fetch dedup, so collapse concurrent refresh()
   // callers (mount effect, focus effect, pull-to-refresh, error Retry) into
@@ -176,7 +190,35 @@ export default function Connectors() {
 
   // Refresh on mount and whenever the gateway (re)connects — `online`
   // flips true on reconnect, so the effect below re-runs `refresh`.
-  useEffect(() => { refresh() }, [refresh])
+  useEffect(() => {
+    void initMcpCache()
+    refresh()
+  }, [refresh])
+
+  // OpenCode reads opencode.json only at server start. Once the dedicated
+  // connector backend is online, sync Hermes' existing servers into the
+  // shared registry + project them, then restart OpenCode once so it sees
+  // servers that existed before the hub did (e.g. an earlier Vercel login).
+  useEffect(() => {
+    if (thinker !== 'opencode' || !online || ocMcpSyncedRef.current) return
+    ocMcpSyncedRef.current = true
+    void reloadAgentMcp().catch((err) => {
+      log('warn', 'mcp', `OpenCode MCP sync/restart failed: ${err instanceof Error ? err.message : String(err)}`)
+    })
+  }, [thinker, online])
+
+  // OpenCode mode keeps its chat transport off the Hermes gateway, but the
+  // Connectors screen owns a dedicated gateway channel for the shared MCP hub
+  // + catalog. Start/provision it while this screen is focused; Moch mode
+  // already uses the normal connection.
+  useFocusEffect(
+    useCallback(() => {
+      if (thinker !== 'opencode' || online || connectorError) return
+      void connectConnectorsBackend().catch((err) => {
+        setConnectorError(err instanceof Error ? err.message : String(err))
+      })
+    }, [thinker, online, connectorError]),
+  )
 
   // Live statuses: `mcp.servers.status` is cached-only, so poll it lightly
   // (one RPC) while the tab is VISIBLE — useFocusEffect, not useEffect:
@@ -227,13 +269,50 @@ export default function Connectors() {
     }
   }, [])
 
+  // Keep the selected server snapshot fresh across refreshes (e.g. OAuth
+  // approval flips oauth_tokens_present so the sheet shows signed-in).
+  useEffect(() => {
+    if (!open) return
+    const fresh = servers.find((x) => x.name === open.name)
+    if (!fresh) return
+    if (
+      fresh.oauth_tokens_present !== open.oauth_tokens_present ||
+      fresh.enabled !== open.enabled ||
+      fresh.auth !== open.auth ||
+      fresh.url !== open.url ||
+      fresh.command !== open.command
+    ) {
+      setOpen(fresh)
+    }
+  }, [servers, open])
+
+  const clearAutoOAuth = useCallback(() => setAutoOAuthName(null), [])
+
+  // OAuth approval changes the projected headers/presence; in OpenCode mode
+  // push that into opencode.json and restart OpenCode right away.
+  const onAuthChanged = useCallback(() => {
+    void loadMcpServers()
+    void loadMcpCatalog()
+    if (thinker === 'opencode') {
+      void reloadAgentMcp().catch((err) => {
+        log('warn', 'mcp', `OpenCode MCP reload after auth failed: ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }
+  }, [thinker])
+
   const install = useCallback(async (name: string, requires: string[]) => {
     setBusy(name)
     try {
       await installCatalogServer(name)
       await loadMcpServers()
       void loadMcpCatalog()
-      if (requires.length > 0) {
+      const installed = mcpServers.get().find((x) => x.name === name)
+      if (installed && installed.auth === 'oauth' && installed.oauth_tokens_present === false) {
+        // OAuth catalog entry: open the sheet and start the in-app-browser
+        // sign-in by default; the loopback callback completes the token flow.
+        setOpen(installed)
+        setAutoOAuthName(name)
+      } else if (requires.length > 0) {
         void showAlert(
           tr('connectors.alert.installed', { name }),
           tr('connectors.alert.installedNeedsKey', { keys: requires.join(', ') }),
@@ -272,9 +351,13 @@ export default function Connectors() {
     )
   }
 
+  const contentOnline = online || thinker === 'opencode'
+  // Never block the screen behind backend startup: cached servers / the
+  // bundled catalog paint immediately, and the live refresh replaces them
+  // when the dedicated connector gateway answers.
   const emptyYours = loading || listError
     ? null
-    : online
+    : contentOnline
       ? query
         ? <Txt size={12.5} color={C.textFaint} center style={s.emptyText}>{t('connectors.empty.noMatches')}</Txt>
         : (
@@ -285,9 +368,9 @@ export default function Connectors() {
         )
       : <Txt size={12.5} color={C.textFaint} center style={s.emptyText}>{t('common.offline')}</Txt>
 
-  const emptyBrowse = catLoading
+  const emptyBrowse = (catLoading && !catalogList.length)
     ? null
-    : online
+    : contentOnline
       ? query
         ? <Txt size={12.5} color={C.textFaint} center style={s.emptyText}>{t('connectors.empty.noMatches')}</Txt>
         : <Txt size={12.5} color={C.textFaint} center style={s.emptyText}>{t('connectors.empty.browse')}</Txt>
@@ -325,6 +408,28 @@ export default function Connectors() {
           onChange={setTab}
           style={s.segmented}
         />
+
+        {connectorError ? (
+          <Elev style={[s.errBanner, { flexDirection: dir.row }]}>
+            <Icon name="triangle-alert" size={14} color={C.amber} />
+            <Txt size={11.5} color={C.textDim} numberOfLines={2} style={s.errBannerText}>
+              {t('connectors.error.load', { why: connectorError })}
+            </Txt>
+            <Pressable
+              onPress={() => {
+                setConnectorError(null)
+                void connectConnectorsBackend().catch((err) => {
+                  setConnectorError(err instanceof Error ? err.message : String(err))
+                })
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={t('connectors.error.retryA11y')}
+            >
+              <Txt size={12.5} weight="700" color={C.accent}>{t('common.retry')}</Txt>
+            </Pressable>
+          </Elev>
+        ) : null}
 
         {listError ? (
           <Elev style={[s.errBanner, { flexDirection: dir.row }]}>
@@ -441,8 +546,10 @@ export default function Connectors() {
         server={open}
         runtime={open ? runtime[open.name] : undefined}
         desktopOnly={loopbackHost && !!open && isCommandServer(open)}
+        autoSignIn={!!open && autoOAuthName === open.name}
+        onAutoSignInHandled={clearAutoOAuth}
         onClose={() => setOpen(null)}
-        onChanged={() => { void loadMcpServers(); void loadMcpCatalog() }}
+        onChanged={onAuthChanged}
         onRemoved={onRemoved}
         onNeedKey={(name) => setKeyFor(name)}
       />
@@ -474,12 +581,15 @@ export default function Connectors() {
 // ── Server detail sheet ─────────────────────────────────────────────────────
 
 function ServerSheet({
-  server, runtime, desktopOnly, onClose, onChanged, onRemoved, onNeedKey,
+  server, runtime, desktopOnly, autoSignIn, onAutoSignInHandled, onClose, onChanged, onRemoved, onNeedKey,
 }: {
   server: McpServer | null
   runtime?: McpRuntime
   /** Loopback pairing + command transport — can't run on the phone. */
   desktopOnly?: boolean
+  /** Start OAuth sign-in as soon as this sheet opens (post-catalog-install). */
+  autoSignIn?: boolean
+  onAutoSignInHandled?: () => void
   onClose: () => void
   onChanged: () => void
   onRemoved: (name: string) => void
@@ -492,7 +602,18 @@ function ServerSheet({
   const [result, setResult] = useState<McpTestResult | null>(null)
   const [removing, setRemoving] = useState(false)
   /** In-app OAuth sign-in: waiting on the browser, failed, or timed out. */
-  const [oauthFlow, setOauthFlow] = useState<{ phase: 'waiting' | 'error' | 'timeout'; message?: string } | null>(null)
+  const [oauthFlow, setOauthFlow] = useState<{
+    phase: 'waiting' | 'error' | 'timeout'
+    message?: string
+    authUrl?: string
+    tabId?: string
+  } | null>(null)
+  /**
+   * Sign-in is running in the built-in Browser tab: the sheet's Modal hides
+   * while it is up (a Modal floats above every tab, so the browser would be
+   * unreachable behind it) and the poll keeps going here.
+   */
+  const [inBrowser, setInBrowser] = useState(false)
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null)
   const activeSession = useRef<string | null>(null)
   /**
@@ -503,8 +624,17 @@ function ServerSheet({
    * knows the name.
    */
   const activeName = useRef<string | null>(null)
+  /** Bumped on every stop so a start RPC resolving after a cancel is ignored. */
+  const flowGen = useRef(0)
+  /** Stable bridge so the post-install auto-sign-in effect can call startSignIn. */
+  const startSignInRef = useRef<(() => void) | null>(null)
+  const autoStartedFor = useRef<string | null>(null)
 
   const stopOauthPolling = useCallback(() => {
+    flowGen.current++
+    // The flow is over (or being superseded): a loopback callback that
+    // arrives later must not close a tab or yank the user back here.
+    disarmTabWatch()
     if (pollTimer.current) { clearInterval(pollTimer.current); pollTimer.current = null }
     activeSession.current = null
     activeName.current = null
@@ -519,9 +649,28 @@ function ServerSheet({
     if (session && name) void cancelMcpOauth(name, session).catch(() => {})
     stopOauthPolling()
     setOauthFlow(null)
+    setInBrowser(false)
     setResult(null)
+    autoStartedFor.current = null
     return undefined
   }, [server?.name, stopOauthPolling])
+
+  // Post-install OAuth: start sign-in once the sheet owns a server that still
+  // needs a token. startSignInRef is assigned below, before effects flush.
+  useEffect(() => {
+    if (!server || !autoSignIn) return
+    if (server.auth !== 'oauth' || server.oauth_tokens_present !== false) return
+    if (autoStartedFor.current === server.name) return
+    autoStartedFor.current = server.name
+    onAutoSignInHandled?.()
+    startSignInRef.current?.()
+  }, [autoSignIn, server, onAutoSignInHandled])
+
+  // Coming back to this screen — via the callback watcher's navigate, or by
+  // hand after closing the browser tab early — restores the sheet with the
+  // still-running poll's Cancel + system-browser fallback. The in-app tab is
+  // still open, so the waiting row also offers "Back to sign-in tab".
+  useFocusEffect(useCallback(() => { setInBrowser(false) }, []))
 
   useEffect(
     () => () => {
@@ -543,22 +692,41 @@ function ServerSheet({
 
   const startSignIn = async () => {
     stopOauthPolling()
+    // Cancel or a sheet close while start_flow is in flight bumps the gen;
+    // its resolved session must then be cancelled, not armed into a flow.
+    const gen = flowGen.current
     setOauthFlow({ phase: 'waiting' })
     let session: string
     let authUrl: string
     try {
       const started = await startMcpOauth(server.name)
+      if (gen !== flowGen.current) {
+        void cancelMcpOauth(server.name, started.session_id).catch(() => {})
+        return
+      }
       session = started.session_id
       authUrl = started.auth_url
     } catch (err) {
+      if (gen !== flowGen.current) return
       setOauthFlow({ phase: 'error', message: err instanceof Error ? err.message : String(err) })
       return
     }
     activeSession.current = session
     activeName.current = server.name
-    // The embedded gateway's loopback callback is on the paired machine —
-    // reachable from the phone's own browser, so open the URL there.
-    void Linking.openURL(authUrl).catch(() => {})
+    // Sign-in runs in the built-in Browser tab by default (real cookies, no
+    // app switch). The sheet hides while the tab is up; when the provider
+    // redirects to the gateway's loopback callback the one-shot watcher
+    // closes that tab and returns here — the poll below completes the flow.
+    setInBrowser(true)
+    const tabId = openInAppBrowserTab(authUrl, {
+      match: OAUTH_CALLBACK_RE,
+      onMatch: () => {
+        setOauthFlow((f) => (f ? { ...f, tabId: undefined } : f))
+        setInBrowser(false)
+        router.navigate('/(tabs)/connectors')
+      },
+    })
+    setOauthFlow({ phase: 'waiting', authUrl, tabId: tabId ?? undefined })
     const startedAt = Date.now()
     pollTimer.current = setInterval(() => {
       if (activeSession.current !== session) { stopOauthPolling(); return }
@@ -567,6 +735,7 @@ function ServerSheet({
         stopOauthPolling()
         void cancelMcpOauth(name, session).catch(() => {})
         setOauthFlow({ phase: 'timeout' })
+        setInBrowser(false) // the flow ended — the sheet owes the user a "Try again"
         return
       }
       void pollMcpOauth(server.name, session)
@@ -575,11 +744,13 @@ function ServerSheet({
           if (status.status === 'approved') {
             stopOauthPolling()
             setOauthFlow(null)
+            setInBrowser(false)
             void loadMcpServers()
             onChanged()
           } else if (status.status === 'error') {
             stopOauthPolling()
-            setOauthFlow({ phase: 'error', message: status.error })
+            setOauthFlow({ phase: 'error', message: status.error ?? status.error_message })
+            setInBrowser(false)
           }
         })
         .catch(() => { /* transient RPC hiccup — keep polling */ })
@@ -592,7 +763,12 @@ function ServerSheet({
     stopOauthPolling()
     if (session) void cancelMcpOauth(name, session).catch(() => {})
     setOauthFlow(null)
+    setInBrowser(false)
   }
+
+  // Assigned every render so the effect above always calls the current flow
+  // implementation (with this server's name and state setters).
+  startSignInRef.current = () => { void startSignIn() }
 
   const runTest = async () => {
     setTesting(true)
@@ -630,6 +806,8 @@ function ServerSheet({
   }
 
   const oauthMissing = server.auth === 'oauth' && server.oauth_tokens_present === false
+  // The in-app OAuth tab is still open when the sheet is restored on focus.
+  const resumeTabId = oauthFlow?.tabId
   let testLine = ''
   if (result?.ok) {
     testLine = t('connectors.detail.testOk', { n: result.tools.length })
@@ -638,7 +816,7 @@ function ServerSheet({
   }
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={!inBrowser} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView style={s.sheetRoot} behavior="padding">
         <SheetBackdrop onPress={onClose} />
         <SheetCard style={s.sheetCard}>
@@ -709,17 +887,47 @@ function ServerSheet({
             {oauthMissing ? (
               oauthFlow ? (
                 oauthFlow.phase === 'waiting' ? (
-                  <View style={[s.oauthRow, { flexDirection: dir.row }]}>
-                    <Spinner size="small" color={C.textDim} />
-                    <Txt size={11.5} color={C.textDim} style={s.oauthMsg}>{t('connectors.oauth.waiting')}</Txt>
+                  <View style={s.oauthWaiting}>
+                    <View style={[s.oauthRow, { flexDirection: dir.row }]}>
+                      <Spinner size="small" color={C.textDim} />
+                      <Txt size={11.5} color={C.textDim} style={s.oauthMsg}>{t('connectors.oauth.waiting')}</Txt>
+                      <Pressable
+                        onPress={cancelSignIn}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('connectors.oauth.cancelA11y')}
+                      >
+                        <Txt size={12} weight="700" color={C.accent}>{t('common.cancel')}</Txt>
+                      </Pressable>
+                    </View>
+                    {/* Some providers refuse app-internal browsers — the
+                        system-browser path stays one tap away; the poll
+                        completes the flow either way. */}
                     <Pressable
-                      onPress={cancelSignIn}
+                      onPress={() => {
+                        const url = oauthFlow.authUrl
+                        if (url) void Linking.openURL(url).catch(() => {})
+                      }}
                       hitSlop={8}
                       accessibilityRole="button"
-                      accessibilityLabel={t('connectors.oauth.cancelA11y')}
+                      accessibilityLabel={t('connectors.oauth.systemBrowserA11y')}
                     >
-                      <Txt size={12} weight="700" color={C.accent}>{t('common.cancel')}</Txt>
+                      <Txt size={11.5} color={C.textDim}>{t('connectors.oauth.systemBrowser')}</Txt>
                     </Pressable>
+                    {resumeTabId ? (
+                      <Pressable
+                        onPress={() => {
+                          switchTab(resumeTabId)
+                          setInBrowser(true)
+                          router.navigate('/(tabs)/browser')
+                        }}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('connectors.oauth.resumeInBrowser')}
+                      >
+                        <Txt size={11.5} color={C.textDim}>{t('connectors.oauth.resumeInBrowser')}</Txt>
+                      </Pressable>
+                    ) : null}
                   </View>
                 ) : (
                   <View style={[s.oauthRow, { flexDirection: dir.row }]}>
@@ -903,6 +1111,7 @@ function AddSheet({
           />
 
           <ScrollView contentContainerStyle={s.formBody} keyboardShouldPersistTaps="handled">
+            <Txt size={11.5} color={C.textFaint} style={s.hint}>{t('connectors.add.syncHint')}</Txt>
             <Field
               value={name}
               onChangeText={setName}
@@ -1114,6 +1323,7 @@ const makeS = () => StyleSheet.create({
   infoText: { alignItems: 'center', gap: 10, flex: 1 },
   hint: { lineHeight: 17 },
   oauthRow: { alignItems: 'center', gap: 8 },
+  oauthWaiting: { gap: 4 },
   oauthMsg: { flex: 1 },
   testResult: { gap: 8, paddingTop: 2 },
   statusLine: { alignItems: 'center', gap: 8 },
