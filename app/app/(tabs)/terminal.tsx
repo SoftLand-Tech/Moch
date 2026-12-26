@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router'
 import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { WebView } from 'react-native-webview'
+import * as Clipboard from 'expo-clipboard'
 import { useStore } from '@nanostores/react'
 import { ScreenShell, useScreenShell } from '../../src/components/ScreenShell'
 import { showAlert } from '../../src/components/AlertDialog'
@@ -28,17 +29,28 @@ import {
   TERM_DRAIN_FAST_MS,
   TERM_KEYS,
   TERM_CTRL_KEYS,
+  TERM_SERVER_SCAN_B64_CAP,
   TerminalController,
   applyFieldChange,
+  buildAskMochPathPrompt,
+  buildAskMochTerminalPrompt,
   createSessionTermNative,
+  decodeB64Tail,
+  extractTerminalTail,
+  findLatestLocalServer,
+  formatTerminalPathRef,
   newTermSessionId,
   type FieldState,
+  type LocalServerUrl,
   type TermSessionTransport,
   type TermState,
+  type TerminalPathRef,
 } from '../../src/lib/terminal'
 import { activeProjectIdAtom, projectsAtom } from '../../src/lib/workspace'
 import { pickProjectCwd } from '../../src/lib/projectScope'
 import { openInAppBrowserTab } from '../../src/lib/openInBrowser'
+import { activeStoredId } from '../../src/lib/chat'
+import { draftFor, setDraft } from '../../src/lib/drafts'
 
 type Gate = 'checking' | 'noprobe' | 'noguest' | 'nopty' | 'ready' | 'failed'
 
@@ -50,6 +62,10 @@ type Gate = 'checking' | 'noprobe' | 'noguest' | 'nopty' | 'ready' | 'failed'
  */
 const REFOCUS_DELAY_MS = 140
 
+/** Draft character cap mirrored from drafts.ts so error tails are never truncated mid-trace. */
+const CHAT_DRAFT_CAP = 8000
+/** Trailing debounce for scanning live PTY output for local server URLs. */
+const SERVER_SCAN_DEBOUNCE_MS = 250
 /** xterm font bounds — 13 is the renderer's default, 9/20 keep it legible. */
 const FONT_MIN = 9
 const FONT_MAX = 20
@@ -218,6 +234,8 @@ function TerminalInner() {
   const [fontSize, setFontSize] = useState(13)
   /** Fitted xterm grid — display-only mirror of the `fit` message. */
   const [termGrid, setTermGrid] = useState({ cols: 80, rows: 24 })
+  /** Most recent local server URL seen in the active tab's PTY output. */
+  const [localServer, setLocalServer] = useState<LocalServerUrl | null>(null)
   // BUG-093 lift: same driver as the chat screen (chat.tsx BUG-037 fix) —
   // the reanimated keyboard height as a negative bottom pad. The
   // KeyboardAvoidingView computed its pad from parent-relative coords and
@@ -278,11 +296,43 @@ function TerminalInner() {
 
   // Active-tab routing: only the tab the UI currently shows may paint.
   const activeIdRef = useRef('')
+  const tabsRef = useRef<TerminalTab[]>([])
+  const serverScanTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const scanServerNow = useCallback((tab: TerminalTab | null) => {
+    if (!tab || activeIdRef.current !== tab.id) return
+    const next = findLatestLocalServer(decodeB64Tail(tab.ctl.rawBank, TERM_SERVER_SCAN_B64_CAP))
+    setLocalServer((prev) =>
+      prev?.url === next?.url && prev?.port === next?.port ? prev : next,
+    )
+  }, [])
+  const scheduleServerScan = useCallback(
+    (tabId: string) => {
+      if (activeIdRef.current !== tabId) return
+      if (serverScanTimer.current != null) clearTimeout(serverScanTimer.current)
+      serverScanTimer.current = setTimeout(() => {
+        serverScanTimer.current = null
+        const tab = tabsRef.current.find((x) => x.id === tabId) ?? null
+        scanServerNow(tab)
+      }, SERVER_SCAN_DEBOUNCE_MS)
+    },
+    [scanServerNow],
+  )
+  useEffect(() => {
+    return () => {
+      if (serverScanTimer.current != null) {
+        clearTimeout(serverScanTimer.current)
+        serverScanTimer.current = null
+      }
+    }
+  }, [])
   const pushChunkFor = useCallback(
     (tabId: string, b64: string) => {
-      if (activeIdRef.current === tabId) pushChunk(b64)
+      if (activeIdRef.current === tabId) {
+        pushChunk(b64)
+        scheduleServerScan(tabId)
+      }
     },
-    [pushChunk],
+    [pushChunk, scheduleServerScan],
   )
 
   const tabSeqRef = useRef(0)
@@ -337,7 +387,6 @@ function TerminalInner() {
   // `ready` before that event is delivered (fast WebView cache), and a
   // dropped ready would leave a blank xterm.
   webTabRef.current = activeTab?.id ?? ''
-  const tabsRef = useRef<TerminalTab[]>(tabs)
   tabsRef.current = tabs
   /** Reattach snapshot in flight for a tab switch — ready waits for it. */
   const pendingReattachRef = useRef<Promise<string> | null>(null)
@@ -375,16 +424,53 @@ function TerminalInner() {
       out.current.bytes = 0
       inject(`window.__tsize(${fontSizeRef.current});void 0;`)
       inject('window.__fit();void 0;')
+      scanServerNow(tab)
       tab.ctl.resume()
     },
-    [inject],
+    [inject, scanServerNow],
   )
+
+  const openAskMochWithPrompt = useCallback(
+    (prompt: string) => {
+      cancelPendingRefocus()
+      const sid = activeStoredId.get()
+      const existing = draftFor(sid)
+      const merged =
+        existing && existing.length + 2 + prompt.length <= CHAT_DRAFT_CAP
+          ? `${existing}\n\n${prompt}`
+          : prompt.slice(0, CHAT_DRAFT_CAP)
+      if (sid) setDraft(sid, merged)
+      router.navigate({ pathname: '/(tabs)/chat', params: { draft: merged } } as never)
+    },
+    [cancelPendingRefocus, router],
+  )
+
+  const handleAskMoch = useCallback(() => {
+    const tab = activeTabRef.current
+    const tail = tab
+      ? extractTerminalTail(decodeB64Tail(tab.ctl.rawBank, TERM_SERVER_SCAN_B64_CAP))
+      : ''
+    const prompt = tail
+      ? buildAskMochTerminalPrompt(tail, tab?.cwd ?? null)
+      : tr('terminal.askMoch.empty')
+    openAskMochWithPrompt(prompt)
+  }, [openAskMochWithPrompt])
 
   const handleWebMsg = useCallback(
     (e: { nativeEvent: { data: string } }) => {
       const tab = activeTabRef.current
       if (!tab || webTabRef.current !== tab.id) return
-      let msg: { type?: string; cols?: number; rows?: number; data?: string; url?: string }
+      let msg: {
+        type?: string
+        cols?: number
+        rows?: number
+        data?: string
+        url?: string
+        path?: string
+        line?: number
+        col?: number
+        raw?: string
+      }
       try {
         msg = JSON.parse(e.nativeEvent.data)
       } catch {
@@ -420,9 +506,45 @@ function TerminalInner() {
         // Browser instead of raising the keyboard.
         cancelPendingRefocus()
         openInAppBrowserTab(msg.url)
+      } else if (
+        msg.type === 'path' &&
+        typeof msg.path === 'string' &&
+        msg.path &&
+        typeof msg.line === 'number' &&
+        Number.isFinite(msg.line) &&
+        msg.line >= 1
+      ) {
+        cancelPendingRefocus()
+        const line = Math.floor(msg.line)
+        const ref: TerminalPathRef = {
+          path: msg.path,
+          line,
+          ...(typeof msg.col === 'number' && Number.isFinite(msg.col) && msg.col >= 0
+            ? { col: Math.floor(msg.col) }
+            : {}),
+          raw: typeof msg.raw === 'string' && msg.raw ? msg.raw : `${msg.path}:${line}`,
+        }
+        const formatted = formatTerminalPathRef(ref)
+        showAlert(formatted, tr('terminal.path.body'), [
+          { text: tr('common.cancel'), style: 'cancel' },
+          {
+            text: tr('terminal.path.copy'),
+            onPress: () => {
+              void Clipboard.setStringAsync(formatted)
+            },
+          },
+          {
+            text: tr('terminal.path.askFix'),
+            style: 'default',
+            onPress: () => {
+              const tail = extractTerminalTail(decodeB64Tail(tab.ctl.rawBank, TERM_SERVER_SCAN_B64_CAP))
+              openAskMochWithPrompt(buildAskMochPathPrompt(ref, tail, tab.cwd))
+            },
+          },
+        ])
       }
     },
-    [cancelPendingRefocus, paintReady, send],
+    [cancelPendingRefocus, openAskMochWithPrompt, paintReady, send],
   )
 
   // Refit on layout changes (keyboard lift, font bump) — trailing throttle
@@ -482,6 +604,7 @@ function TerminalInner() {
     setHidden('')
     armedRef.current = null
     setArmed(null)
+    setLocalServer(null)
     setSnap(tab ? { state: tab.ctl.state, alive: tab.ctl.alive } : { state: 'idle', alive: false })
     cancelPendingRefocus()
     for (const other of tabsRef.current) {
@@ -744,6 +867,7 @@ function TerminalInner() {
     // Wipe the xterm viewport, this tab's raw bank AND python's replay bank
     // — otherwise switching away and back repaints the cleared scrollback.
     void ctl.clear()
+    setLocalServer(null)
     inject('window.__reset();void 0;')
   }, [inject])
 
@@ -929,6 +1053,41 @@ function TerminalInner() {
               />
             </View>
           ) : null}
+        </View>
+
+        {/* Quick-seam pill row: live local server preview (only when detected)
+            and zero-copy Ask Moch error/output handoff to Chat. */}
+        <View style={[s.seamBar, { flexDirection: dir.row }]}>
+          {localServer ? (
+            <Pressable
+              onPress={() => {
+                cancelPendingRefocus()
+                openInAppBrowserTab(localServer.url)
+              }}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={t('terminal.preview.a11y', { url: localServer.url })}
+              style={({ pressed }) => [s.seamPill, s.previewPill, { flexDirection: dir.row }, pressed && s.pressed]}
+            >
+              <Icon name="globe" size={12} color={C.greenSoft} />
+              <Txt mono size={10.5} weight="600" color={C.greenSoft} numberOfLines={1}>
+                {t('terminal.preview', { port: localServer.port })}
+              </Txt>
+            </Pressable>
+          ) : null}
+          <View style={s.fontSpacer} />
+          <Pressable
+            onPress={handleAskMoch}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={t('terminal.askMoch.a11y')}
+            style={({ pressed }) => [s.seamPill, s.askPill, { flexDirection: dir.row }, pressed && s.pressed]}
+          >
+            <Icon name="sparkles" size={12} color={C.accentText} />
+            <Txt size={10.5} weight="600" color={C.accentText} numberOfLines={1}>
+              {t('terminal.askMoch')}
+            </Txt>
+          </Pressable>
         </View>
 
         {/* Tray bar — mono xterm.js grid label, clear/kill actions and the
@@ -1178,6 +1337,29 @@ const makeS = () => StyleSheet.create({
   deadWrap: { position: 'absolute', top: 14, left: 0, right: 0, alignItems: 'center' },
   deadLine: { marginTop: 8 },
   deadRetry: { marginTop: 8 },
+  seamBar: {
+    alignItems: 'center',
+    gap: 6,
+    paddingTop: 6,
+    paddingBottom: 6,
+  },
+  seamPill: {
+    alignItems: 'center',
+    gap: 5,
+    height: 26,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderRadius: 999,
+    flexShrink: 0,
+  },
+  previewPill: {
+    backgroundColor: C.greenTint,
+    borderColor: 'rgba(127,199,154,0.42)',
+  },
+  askPill: {
+    backgroundColor: C.accentSoft,
+    borderColor: C.accentLine,
+  },
   fontBar: {
     alignItems: 'center',
     gap: 4,

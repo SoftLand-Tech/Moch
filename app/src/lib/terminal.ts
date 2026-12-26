@@ -151,18 +151,212 @@ export function b64encodeText(s: string): string {
   return out
 }
 
-// ── URL hit-test for the link seam (BUG-135) ────────────────────────────────
+const B64_REV: Record<string, number> = (() => {
+  const map: Record<string, number> = {}
+  for (let i = 0; i < B64.length; i++) map[B64[i] ?? ''] = i
+  return map
+})()
+
+function utf8BytesToString(bytes: number[]): string {
+  if (typeof TextDecoder !== 'undefined') {
+    return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bytes))
+  }
+  let out = ''
+  let i = 0
+  while (i < bytes.length) {
+    const b0 = bytes[i] ?? 0
+    if (b0 < 0x80) {
+      out += String.fromCharCode(b0)
+      i += 1
+    } else if ((b0 & 0xe0) === 0xc0 && i + 1 < bytes.length) {
+      const b1 = bytes[i + 1] ?? 0
+      if ((b1 & 0xc0) === 0x80) {
+        out += String.fromCharCode(((b0 & 0x1f) << 6) | (b1 & 0x3f))
+        i += 2
+      } else {
+        i += 1
+      }
+    } else if ((b0 & 0xf0) === 0xe0 && i + 2 < bytes.length) {
+      const b1 = bytes[i + 1] ?? 0
+      const b2 = bytes[i + 2] ?? 0
+      if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80) {
+        out += String.fromCharCode(((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f))
+        i += 3
+      } else {
+        i += 1
+      }
+    } else if ((b0 & 0xf8) === 0xf0 && i + 3 < bytes.length) {
+      const b1 = bytes[i + 1] ?? 0
+      const b2 = bytes[i + 2] ?? 0
+      const b3 = bytes[i + 3] ?? 0
+      if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80 && (b3 & 0xc0) === 0x80) {
+        const cp = (((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f)) - 0x10000
+        out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff))
+        i += 4
+      } else {
+        i += 1
+      }
+    } else {
+      i += 1
+    }
+  }
+  return out
+}
 
 /**
- * Matches one bare URL inside a line of terminal text: http(s):// or www.
- * prefixed, running until whitespace or a wrapping/quote delimiter.
- *
- * NOTE: an INLINE COPY of this regex (+ normalizeTerminalUrl) lives in the
- * xterm asset (android/app/src/main/assets/term/index.html, window.__linkAt)
- * — that asset is deliberately self-contained, no imports. Keep the two in
- * sync; these unit tests cover only the TS copy.
+ * Dependency-free base64 → UTF-8 decoder (Hermes + plain Node safe).
+ * Decodes chunk-friendly concatenated padded blocks as well as single blocks.
  */
-export const TERM_URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"'`]+/i
+export function b64decodeText(b64: string): string {
+  if (!b64) return ''
+  const bytes: number[] = []
+  let buf = 0
+  let bits = 0
+  for (let i = 0; i < b64.length; i++) {
+    const ch = b64[i] ?? ''
+    if (ch === '=') {
+      // Bank entries concatenate independently padded base64 chunks; drop
+      // leftover partial padding bits cleanly before the next chunk starts.
+      bits = 0
+      buf = 0
+      continue
+    }
+    const v = B64_REV[ch]
+    if (v === undefined) continue
+    buf = (buf << 6) | v
+    bits += 6
+    if (bits >= 8) {
+      bits -= 8
+      bytes.push((buf >> bits) & 0xff)
+    }
+  }
+  return utf8BytesToString(bytes)
+}
+
+/**
+ * Slice up to `maxB64Chars` from the END of a base64 bank on a 4-char boundary
+ * and decode it to UTF-8 text.
+ */
+export function decodeB64Tail(b64: string, maxB64Chars: number): string {
+  if (!b64 || maxB64Chars <= 0) return ''
+  if (b64.length <= maxB64Chars) return b64decodeText(b64)
+  let cut = b64.length - maxB64Chars
+  cut += (4 - (cut % 4)) % 4
+  return b64decodeText(b64.slice(cut))
+}
+
+// ── ANSI stripping & tail extraction ("Ask Moch" seam) ───────────────────────
+
+export const TERM_TAIL_MAX_LINES = 40
+export const TERM_TAIL_MAX_CHARS = 4000
+/** Cap of base64 chars inspected when scanning live output for local servers (~24KB raw). */
+export const TERM_SERVER_SCAN_B64_CAP = 32_768
+
+/**
+ * Strip ANSI escape sequences (CSI, OSC, DCS/PM/APC, 2-byte ESC), collapse
+ * carriage-return progress overwrites and backspaces, and drop leftover C0
+ * control bytes while keeping `\n` and `\t`.
+ */
+export function stripAnsi(raw: string): string {
+  if (!raw) return ''
+  const cleaned = raw
+    // OSC (BEL or ST terminated), including OSC-8 hyperlinks and window titles
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|\x9c)?/g, '')
+    // DCS / SOS / PM / APC strings
+    .replace(/\x1b[PX^_][\s\S]*?(?:\x1b\\|\x9c)/g, '')
+    // CSI sequences (colors, cursor moves, bracketed paste markers, etc.)
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    // Two-byte ESC sequences
+    .replace(/\x1b[@-Z\\-_]/g, '')
+    .replace(/\r\n/g, '\n')
+
+  const lines = cleaned.split('\n').map((line) => {
+    let cur = line
+    if (cur.includes('\r')) {
+      const segs = cur.split('\r')
+      cur = ''
+      for (let i = segs.length - 1; i >= 0; i--) {
+        if ((segs[i] ?? '') !== '') {
+          cur = segs[i] ?? ''
+          break
+        }
+      }
+    }
+    if (cur.includes('\x08')) {
+      const chars: string[] = []
+      for (let i = 0; i < cur.length; i++) {
+        const ch = cur[i] ?? ''
+        if (ch === '\x08') chars.pop()
+        else chars.push(ch)
+      }
+      cur = chars.join('')
+    }
+    return cur.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
+  })
+
+  return lines.join('\n')
+}
+
+/**
+ * Extract a clean, capped plain-text tail from raw PTY output: strips ANSI
+ * codes, trims trailing blank lines, keeps the last `maxLines` (default 40),
+ * and caps the result to the final `maxChars` (default 4000).
+ */
+export function extractTerminalTail(
+  raw: string,
+  opts: { maxLines?: number; maxChars?: number } = {},
+): string {
+  const maxLines = Math.max(1, opts.maxLines ?? TERM_TAIL_MAX_LINES)
+  const maxChars = Math.max(1, opts.maxChars ?? TERM_TAIL_MAX_CHARS)
+  const lines = stripAnsi(raw).split('\n')
+  while (lines.length > 0 && (lines[lines.length - 1] ?? '').trim() === '') lines.pop()
+  let start = 0
+  while (start < lines.length && (lines[start] ?? '').trim() === '') start++
+  const kept = lines.slice(Math.max(start, lines.length - maxLines))
+  let out = kept.join('\n').trimEnd()
+  if (out.length > maxChars) out = out.slice(out.length - maxChars)
+  return out.replace(/^\n+/, '')
+}
+
+/** Model-facing prompt seeded into the Chat composer by the "Ask Moch" pill. */
+export function buildAskMochTerminalPrompt(tail: string, cwd?: string | null): string {
+  const scope = cwd ? ` (in ${cwd})` : ''
+  return `Help me inspect and fix any issue in this terminal output${scope}:\n\n\`\`\`\n${tail}\n\`\`\``
+}
+
+/** Model-facing prompt seeded into the Chat composer when tapping a path/traceback. */
+export function buildAskMochPathPrompt(ref: TerminalPathRef, tail: string, cwd?: string | null): string {
+  const loc = formatTerminalPathRef(ref)
+  const scope = cwd ? ` (in ${cwd})` : ''
+  const head = `Help me fix the issue at ${loc}${scope}.`
+  if (!tail) return head
+  return `${head}\n\nRecent terminal output:\n\`\`\`\n${tail}\n\`\`\``
+}
+
+// ── URL & error-path hit-test for the link seam (BUG-135 + S3) ───────────────
+
+/**
+ * Matches one URL inside a line of terminal text: http(s)://, www., or bare
+ * localhost / 127.0.0.1 / 0.0.0.0 with an explicit :PORT and optional path.
+ *
+ * NOTE: an INLINE COPY of this regex (+ normalizeTerminalUrl + path/traceback
+ * matchers) lives in the xterm asset (android/app/src/main/assets/term/index.html,
+ * window.__linkAt) — that asset is deliberately self-contained, no imports.
+ * Keep the two in sync; these unit tests cover only the TS copy.
+ */
+export const TERM_URL_RE =
+  /\b(?:https?:\/\/[^\s<>"'`]+|www\.[^\s<>"'`]+|(?:localhost|127\.0\.0\.1|0\.0\.0\.0):\d{1,5}(?:[/?#][^\s<>"'`]*)?)/i
+
+/** Matches a local dev server URL (bare or http/https) inside ANSI-stripped output. */
+const TERM_LOCAL_SERVER_RE =
+  /(?:(https?:\/\/))?(localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{1,5})([/?#][^\s<>"'`]*)?/gi
+
+/** Python traceback file line, e.g. `File "app.py", line 12`. */
+export const TERM_TRACEBACK_RE = /File\s+["']([^"'\r\n]+)["'],\s+line\s+(\d+)/g
+
+/** Colon-delimited file location, e.g. `src/foo.ts:42:5` or `app.py:18`. */
+export const TERM_PATH_RE =
+  /(?:\.{0,2}\/)?[A-Za-z0-9_@.-]+(?:\/[A-Za-z0-9_@.-]+)*\.[A-Za-z][A-Za-z0-9]{0,10}:(\d+)(?::(\d+))?/g
 
 /** Trailing sentence punctuation that never belongs to a URL. */
 const URL_TRAIL_PUNCT = '.,;:!?'
@@ -173,12 +367,29 @@ function countChar(s: string, ch: string): number {
   return n
 }
 
+function isValidPort(raw: string): boolean {
+  const n = Number(raw)
+  return Number.isInteger(n) && n >= 1 && n <= 65535
+}
+
+/** Reject bare local matches inside larger hostnames (`foo.localhost:3000`) or non-http schemes (`ftp://localhost:3000`). */
+function isBareLocalPrefixOk(line: string, start: number): boolean {
+  if (start === 0) return true
+  const prev = line[start - 1] ?? ''
+  if (/[.\w]/.test(prev)) return false
+  if (line.slice(Math.max(0, start - 3), start) === '://') return false
+  return true
+}
+
 /**
  * Sanitize one raw URL match into something loadable: trim wrapping angle
  * brackets and trailing sentence punctuation (a trailing ")" only belongs
  * to the URL when a "(" inside it opened the paren), promote www. →
- * https://, and require an http(s) scheme (case-insensitive). Returns null
- * when the result is not a web URL — callers then treat the tap as a miss.
+ * https://, promote bare `localhost:PORT` / `127.0.0.1:PORT` / `0.0.0.0:PORT`
+ * → `http://127.0.0.1:PORT`, rewrite `http://localhost:PORT` and
+ * `http(s)://0.0.0.0:PORT` hosts to `127.0.0.1`, validate ports (1..65535),
+ * and require an http(s) scheme (case-insensitive). Returns null when the
+ * result is not a valid web URL — callers then treat the tap as a miss.
  */
 export function normalizeTerminalUrl(raw: string): string | null {
   let u = raw.trim()
@@ -186,13 +397,42 @@ export function normalizeTerminalUrl(raw: string): string | null {
   while (u !== '' && URL_TRAIL_PUNCT.includes(u[u.length - 1] ?? '')) u = u.slice(0, -1)
   while (u.endsWith(')') && countChar(u, '(') < countChar(u, ')')) u = u.slice(0, -1)
   if (/^www\./i.test(u)) u = `https://${u}`
+
+  const bareLocal = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{1,5})([/?#].*)?$/i.exec(u)
+  if (bareLocal) {
+    const port = bareLocal[1] ?? ''
+    if (!isValidPort(port)) return null
+    return `http://127.0.0.1:${port}${bareLocal[2] ?? ''}`
+  }
+
+  const schemeLocal = /^(https?:\/\/)(localhost|0\.0\.0\.0):(\d{1,5})([/?#].*)?$/i.exec(u)
+  if (schemeLocal) {
+    const scheme = (schemeLocal[1] ?? '').toLowerCase()
+    const host = (schemeLocal[2] ?? '').toLowerCase()
+    const port = schemeLocal[3] ?? ''
+    const rest = schemeLocal[4] ?? ''
+    if (!isValidPort(port)) return null
+    // Always map 0.0.0.0 → 127.0.0.1 (never directly routable on Android);
+    // map http://localhost → http://127.0.0.1 to avoid IPv6 ::1 mismatches.
+    if (host === '0.0.0.0' || scheme === 'http://') {
+      return `${scheme}127.0.0.1:${port}${rest}`
+    }
+    return `${scheme}${host}:${port}${rest}`
+  }
+
+  const schemeLoopback = /^(https?:\/\/)127\.0\.0\.1:(\d{1,5})([/?#].*)?$/i.exec(u)
+  if (schemeLoopback) {
+    const port = schemeLoopback[2] ?? ''
+    if (!isValidPort(port)) return null
+  }
+
   return /^https?:\/\//i.test(u) ? u : null
 }
 
 /**
  * Pure hit-test behind the Terminal screen's tap arbitration (BUG-135):
  * does string column `col` of `line` fall inside a URL match? Returns the
- * sanitized URL, or null for "no link here → re-focus the IME as before".
+ * sanitized URL, or null for "no link here → check paths / re-focus IME".
  * Columns are STRING indices (translateToString coordinates); a wide glyph
  * spans two cells but one index, so columns after the first wide glyph on
  * a line skew — URLs before it hit exactly.
@@ -204,10 +444,116 @@ export function findTerminalUrlAt(line: string, col: number): string | null {
     if (!m || m[0] === '') return null
     const start = off + m.index
     const end = start + m[0].length
+    const isBareLocal = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0):/i.test(m[0])
+    if (isBareLocal && !isBareLocalPrefixOk(line, start)) {
+      off = end
+      continue
+    }
     if (start > col) return null
     if (col < end) return normalizeTerminalUrl(m[0])
     off = end
   }
+  return null
+}
+
+export interface LocalServerUrl {
+  url: string
+  port: number
+}
+
+/**
+ * Scan terminal output (raw PTY or plain text) for local server URLs
+ * (`localhost:PORT`, `127.0.0.1:PORT`, `0.0.0.0:PORT`, bare or with http/https)
+ * and return the most recent valid normalized entry, or null when none exist.
+ * ANSI escapes are stripped first so Vite-style split bold ports still match.
+ */
+export function findLatestLocalServer(raw: string): LocalServerUrl | null {
+  if (!raw) return null
+  const text = stripAnsi(raw)
+  const re = new RegExp(TERM_LOCAL_SERVER_RE.source, 'gi')
+  let latest: LocalServerUrl | null = null
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text)) !== null) {
+    const full = m[0]
+    const hasScheme = !!m[1]
+    const portStr = m[3] ?? ''
+    if (!hasScheme && !isBareLocalPrefixOk(text, m.index)) continue
+    if (!isValidPort(portStr)) continue
+    const normalized = normalizeTerminalUrl(full)
+    if (!normalized) continue
+    latest = { url: normalized, port: Number(portStr) }
+  }
+  return latest
+}
+
+export interface TerminalPathRef {
+  path: string
+  line: number
+  col?: number
+  raw: string
+}
+
+export function formatTerminalPathRef(ref: TerminalPathRef): string {
+  return ref.col !== undefined ? `${ref.path}:${ref.line}:${ref.col}` : `${ref.path}:${ref.line}`
+}
+
+/**
+ * Hit-test string column `col` of `line` for a tappable traceback or file:line
+ * reference (e.g. `src/foo.ts:42:5`, `app.py:18`, `File "app.py", line 12`).
+ */
+export function findTerminalPathAt(line: string, col: number): TerminalPathRef | null {
+  if (!line || col < 0 || col >= line.length) return null
+
+  const tbRe = new RegExp(TERM_TRACEBACK_RE.source, 'g')
+  let m: RegExpExecArray | null
+  while ((m = tbRe.exec(line)) !== null) {
+    const start = m.index
+    const end = start + m[0].length
+    if (col >= start && col < end) {
+      const filePath = (m[1] ?? '').trim()
+      const lineNum = Number(m[2])
+      if (!filePath || !Number.isInteger(lineNum) || lineNum < 1) continue
+      return { path: filePath, line: lineNum, raw: m[0] }
+    }
+  }
+
+  const pathRe = new RegExp(TERM_PATH_RE.source, 'g')
+  while ((m = pathRe.exec(line)) !== null) {
+    const start = m.index
+    const end = start + m[0].length
+    if (col < start || col >= end) continue
+    if (start > 0 && /[A-Za-z0-9_/-]/.test(line[start - 1] ?? '')) continue
+    if (/[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s]*$/.test(line.slice(0, start))) continue
+    const lineNum = Number(m[1])
+    if (!Number.isInteger(lineNum) || lineNum < 1) continue
+    const colNum = m[2] !== undefined ? Number(m[2]) : undefined
+    const filePath = m[0].slice(0, m[0].indexOf(':'))
+    if (!filePath) continue
+    const extIdx = filePath.lastIndexOf('.')
+    const ext = extIdx >= 0 ? filePath.slice(extIdx + 1) : ''
+    if (/^(?:localhost|local|internal|invalid|arpa|com|net|org|edu|gov)$/i.test(ext)) continue
+    return colNum !== undefined && Number.isInteger(colNum) && colNum >= 0
+      ? { path: filePath, line: lineNum, col: colNum, raw: m[0] }
+      : { path: filePath, line: lineNum, raw: m[0] }
+  }
+
+  return null
+}
+
+export type TerminalEntity =
+  | { type: 'link'; url: string }
+  | { type: 'path'; ref: TerminalPathRef; lineText: string }
+
+/**
+ * Combined hit-test used by the terminal link seam: URLs (including bare
+ * `localhost:PORT`, `127.0.0.1:PORT`, and `0.0.0.0:PORT`) take precedence over
+ * file path / traceback matches on the same column.
+ */
+export function findTerminalEntityAt(line: string, col: number): TerminalEntity | null {
+  const url = findTerminalUrlAt(line, col)
+  if (url) return { type: 'link', url }
+  const ref = findTerminalPathAt(line, col)
+  if (ref) return { type: 'path', ref, lineText: line.trim() }
   return null
 }
 

@@ -358,16 +358,81 @@ html, body { margin: 0; padding: 0; background: #050807; height: 100%; overflow:
     for (var i = 0; i < s.length; i++) if (s.charAt(i) === ch) n++;
     return n;
   }
-  // INLINE COPY of normalizeTerminalUrl in app/src/lib/terminal.ts (this
-  // asset is self-contained by design — keep the two in sync; unit tests
-  // cover the TS copy).
+  // INLINE COPY of normalizeTerminalUrl + hit-test helpers in
+  // app/src/lib/terminal.ts (this asset is self-contained by design — keep
+  // the two in sync; unit tests cover the TS copy).
+  function __isValidPort(raw) {
+    var n = Number(raw);
+    return isFinite(n) && Math.floor(n) === n && n >= 1 && n <= 65535;
+  }
+  function __isBareLocalPrefixOk(line, start) {
+    if (start === 0) return true;
+    var prev = line.charAt(start - 1);
+    if (/[.\w]/.test(prev)) return false;
+    if (line.slice(Math.max(0, start - 3), start) === '://') return false;
+    return true;
+  }
   function __normUrl(raw) {
     var u = raw.replace(/^\s+/, '').replace(/\s+$/, '');
     if (u.charAt(0) === '<' && u.charAt(u.length - 1) === '>' && u.length > 1) u = u.slice(1, -1);
     while (u !== '' && '.,;:!?'.indexOf(u.charAt(u.length - 1)) !== -1) u = u.slice(0, -1);
     while (u.charAt(u.length - 1) === ')' && __countChar(u, '(') < __countChar(u, ')')) u = u.slice(0, -1);
     if (/^www\./i.test(u)) u = 'https://' + u;
+    var bareLocal = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{1,5})([/?#].*)?$/i.exec(u);
+    if (bareLocal) {
+      if (!__isValidPort(bareLocal[1])) return null;
+      return 'http://127.0.0.1:' + bareLocal[1] + (bareLocal[2] || '');
+    }
+    var schemeLocal = /^(https?:\/\/)(localhost|0\.0\.0\.0):(\d{1,5})([/?#].*)?$/i.exec(u);
+    if (schemeLocal) {
+      var scheme = schemeLocal[1].toLowerCase();
+      var host = schemeLocal[2].toLowerCase();
+      var port = schemeLocal[3];
+      var rest = schemeLocal[4] || '';
+      if (!__isValidPort(port)) return null;
+      if (host === '0.0.0.0' || scheme === 'http://') return scheme + '127.0.0.1:' + port + rest;
+      return scheme + host + ':' + port + rest;
+    }
+    var schemeLoopback = /^(https?:\/\/)127\.0\.0\.1:(\d{1,5})([/?#].*)?$/i.exec(u);
+    if (schemeLoopback && !__isValidPort(schemeLoopback[2])) return null;
     return /^https?:\/\//i.test(u) ? u : null;
+  }
+  // INLINE COPY of findTerminalPathAt in app/src/lib/terminal.ts.
+  function __findPathAt(text, col) {
+    if (!text || col < 0 || col >= text.length) return null;
+    var tbRe = /File\s+["']([^"'\r\n]+)["'],\s+line\s+(\d+)/g;
+    var m;
+    while ((m = tbRe.exec(text)) !== null) {
+      if (col >= m.index && col < m.index + m[0].length) {
+        var tbPath = (m[1] || '').replace(/^\s+/, '').replace(/\s+$/, '');
+        var tbLine = Number(m[2]);
+        if (!tbPath || !isFinite(tbLine) || Math.floor(tbLine) !== tbLine || tbLine < 1) continue;
+        return { path: tbPath, line: tbLine, raw: m[0] };
+      }
+    }
+    var pathRe = /(?:\.{0,2}\/)?[A-Za-z0-9_@.-]+(?:\/[A-Za-z0-9_@.-]+)*\.[A-Za-z][A-Za-z0-9]{0,10}:(\d+)(?::(\d+))?/g;
+    while ((m = pathRe.exec(text)) !== null) {
+      var start = m.index;
+      var end = start + m[0].length;
+      if (col < start || col >= end) continue;
+      if (start > 0 && /[A-Za-z0-9_/-]/.test(text.charAt(start - 1))) continue;
+      if (/[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s]*$/.test(text.slice(0, start))) continue;
+      var lineNum = Number(m[1]);
+      if (!isFinite(lineNum) || Math.floor(lineNum) !== lineNum || lineNum < 1) continue;
+      var colIdx = m[0].indexOf(':');
+      var filePath = colIdx > 0 ? m[0].slice(0, colIdx) : '';
+      if (!filePath) continue;
+      var extIdx = filePath.lastIndexOf('.');
+      var ext = extIdx >= 0 ? filePath.slice(extIdx + 1) : '';
+      if (/^(?:localhost|local|internal|invalid|arpa|com|net|org|edu|gov)$/i.test(ext)) continue;
+      var res = { path: filePath, line: lineNum, raw: m[0] };
+      if (m[2] !== undefined) {
+        var colNum = Number(m[2]);
+        if (isFinite(colNum) && Math.floor(colNum) === colNum && colNum >= 0) res.col = colNum;
+      }
+      return res;
+    }
+    return null;
   }
   window.__linkAt = function (x, y) {
     try {
@@ -383,14 +448,20 @@ html, body { margin: 0; padding: 0; background: #050807; height: 100%; overflow:
       var text = line.translateToString(true);
       // INLINE COPY of TERM_URL_RE in app/src/lib/terminal.ts (see the
       // sync note above).
-      var re = /\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi;
+      var re = /\b(?:https?:\/\/[^\s<>"'`]+|www\.[^\s<>"'`]+|(?:localhost|127\.0\.0\.1|0\.0\.0\.0):\d{1,5}(?:[/?#][^\s<>"'`]*)?)/gi;
       var m;
       while ((m = re.exec(text)) !== null) {
+        var isBareLocal = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0):/i.test(m[0]);
+        if (isBareLocal && !__isBareLocalPrefixOk(text, m.index)) continue;
         if (col >= m.index && col < m.index + m[0].length) {
           var u = __normUrl(m[0]);
           if (u) say({ type: 'link', url: u });
           return;
         }
+      }
+      var p = __findPathAt(text, col);
+      if (p) {
+        say({ type: 'path', path: p.path, line: p.line, col: p.col, raw: p.raw, lineText: text.replace(/^\s+/, '').replace(/\s+$/, '') });
       }
     } catch (e) {}
   };
