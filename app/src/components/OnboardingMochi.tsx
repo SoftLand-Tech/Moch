@@ -52,6 +52,8 @@ export function OnboardingMochi({
   const pattingRef = useRef(false)
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const releaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const warmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const fadeAnimRef = useRef<Animated.CompositeAnimation | null>(null)
   const onPatRef = useRef(onPatDiscovered)
   onPatRef.current = onPatDiscovered
 
@@ -64,26 +66,54 @@ export function OnboardingMochi({
       clearTimeout(releaseTimerRef.current)
       releaseTimerRef.current = null
     }
+    if (warmTimerRef.current) {
+      clearTimeout(warmTimerRef.current)
+      warmTimerRef.current = null
+    }
+    // Stop an in-flight warm-up fade so its completion callback cannot
+    // setState after unmount or after `reduce` flips mid-animation.
+    fadeAnimRef.current?.stop()
+    fadeAnimRef.current = null
   }, [])
 
   // Fade out the warm-up static mark once the WebView has had time to paint.
   // Reduced-motion users keep only MochiMark and never mount the WebView.
+  // Both the delay timer and the fade animation are tracked and torn down on
+  // cleanup / reduce change, so nothing fires after unmount or a state flip.
   useEffect(() => {
     if (reduce) {
+      if (warmTimerRef.current) {
+        clearTimeout(warmTimerRef.current)
+        warmTimerRef.current = null
+      }
+      fadeAnimRef.current?.stop()
+      fadeAnimRef.current = null
       setMarkHidden(false)
       markOpacity.setValue(1)
       return
     }
     const timer = setTimeout(() => {
-      Animated.timing(markOpacity, {
+      warmTimerRef.current = null
+      const anim = Animated.timing(markOpacity, {
         toValue: 0,
         duration: WARMUP_FADE_MS,
         useNativeDriver: true,
-      }).start(({ finished }) => {
+      })
+      fadeAnimRef.current = anim
+      anim.start(({ finished }) => {
+        if (fadeAnimRef.current === anim) fadeAnimRef.current = null
+        // `finished` is false when stop() interrupted the fade (cleanup or
+        // reduce flip); do not hide the mark in that case — it stays visible.
         if (finished) setMarkHidden(true)
       })
     }, WARMUP_DELAY_MS)
-    return () => clearTimeout(timer)
+    warmTimerRef.current = timer
+    return () => {
+      clearTimeout(timer)
+      if (warmTimerRef.current === timer) warmTimerRef.current = null
+      fadeAnimRef.current?.stop()
+      fadeAnimRef.current = null
+    }
   }, [reduce, markOpacity])
 
   const endPress = useCallback(() => {
@@ -144,9 +174,20 @@ export function OnboardingMochi({
     </View>
   )
 
+  // Patting is disabled by the caller (`patEnabled=false`) or by reduced
+  // motion, which also never mounts the animated WebView. In both cases the
+  // mascot is a static, non-interactive image: expose it to assistive tech as
+  // an image with its label rather than hiding it behind aria-hidden with no
+  // activation path. When patting IS enabled, the Pressable below owns the
+  // button role and activation.
   if (!patEnabled || reduce) {
     return (
-      <View style={[s.wrap, { width: size, height: size }]} pointerEvents="none" aria-hidden={true}>
+      <View
+        style={[s.wrap, { width: size, height: size }]}
+        pointerEvents="none"
+        accessibilityRole="image"
+        accessibilityLabel={accessibilityLabel}
+      >
         {content}
       </View>
     )

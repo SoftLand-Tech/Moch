@@ -24,6 +24,9 @@ export const projects: Catalog = {
     'projects.goal.thinker.moch': 'Moch',
     'projects.goal.thinker.opencode': 'OpenCode',
     'projects.goal.a11y': '{title}. {sub}. {thinkerNote}. Uses internet.',
+    'projects.goal.startFailed.title': "Couldn't start that goal",
+    'projects.goal.startFailed.body':
+      'The chat draft could not be opened. Please try again. ({why})',
     'projects.goal.planTrip.title': 'Plan a trip',
     'projects.goal.planTrip.sub': 'Flights, stays, and weekend trails',
     'projects.goal.planTrip.prompt':
@@ -63,6 +66,9 @@ export const projects: Catalog = {
     'projects.goal.thinker.moch': 'Moch',
     'projects.goal.thinker.opencode': 'OpenCode',
     'projects.goal.a11y': '{title}. {sub}. {thinkerNote}. يستخدم الإنترنت.',
+    'projects.goal.startFailed.title': 'تعذّر بدء هذا الهدف',
+    'projects.goal.startFailed.body':
+      'تعذّر فتح مسودة المحادثة. يُرجى المحاولة مرة أخرى. ({why})',
     'projects.goal.planTrip.title': 'خطّط لرحلة',
     'projects.goal.planTrip.sub': 'رحلات وفنادق ومسارات عطلة نهاية الأسبوع',
     'projects.goal.planTrip.prompt':
@@ -102,6 +108,8 @@ export const projects: Catalog = {
     'projects.goal.thinker.moch': 'Moch',
     'projects.goal.thinker.opencode': 'OpenCode',
     'projects.goal.a11y': '{title}。{sub}。{thinkerNote}。需要联网。',
+    'projects.goal.startFailed.title': '无法开始该目标',
+    'projects.goal.startFailed.body': '无法打开对话草稿，请重试。（{why}）',
     'projects.goal.planTrip.title': '规划旅行',
     'projects.goal.planTrip.sub': '航班、住宿与周末路线',
     'projects.goal.planTrip.prompt':
@@ -141,6 +149,9 @@ export const projects: Catalog = {
     'projects.goal.thinker.moch': 'Moch',
     'projects.goal.thinker.opencode': 'OpenCode',
     'projects.goal.a11y': '{title}. {sub}. {thinkerNote}. Utilise Internet.',
+    'projects.goal.startFailed.title': "Impossible de démarrer cet objectif",
+    'projects.goal.startFailed.body':
+      "Le brouillon de discussion n'a pas pu être ouvert. Veuillez réessayer. ({why})",
     'projects.goal.planTrip.title': 'Planifier un voyage',
     'projects.goal.planTrip.sub': 'Vols, séjours et balades',
     'projects.goal.planTrip.prompt':

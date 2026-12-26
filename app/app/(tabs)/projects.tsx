@@ -22,6 +22,7 @@ import {
 } from '../../src/components/ui'
 import { Icon } from '../../src/components/Icon'
 import { ProjectDialogs, type ProjectDialogRequest } from '../../src/components/ProjectList'
+import { showAlert } from '../../src/components/AlertDialog'
 import type { BrandId } from '../../src/components/BrandLogo'
 import { C, useStyles } from '../../src/lib/theme'
 import { useDir, useT, localeAtom } from '../../src/lib/strings'
@@ -215,13 +216,22 @@ export default function Projects() {
     if (startingGoal) return
     setStartingGoal(goal.id)
     void selectGoalStarter(goal.id, { locale, activeThinker: thinker })
-      .catch(() => {
-        // The chat screen's retry banner owns create failures.
+      .catch((err: unknown) => {
+        // The chat retry banner only owns first-message createSession
+        // failures; defaultDeps imports, draft writes, and navigation
+        // rejections land here. Log and tell the user instead of silently
+        // swallowing a goal start that never opened.
+        console.warn('[goalStarters] selectGoalStarter failed', goal.id, err)
+        const why = err instanceof Error ? err.message : String(err)
+        void showAlert(
+          t('projects.goal.startFailed.title'),
+          t('projects.goal.startFailed.body', { why }),
+        )
       })
       .finally(() => {
         setStartingGoal(null)
       })
-  }, [locale, startingGoal, thinker])
+  }, [locale, startingGoal, thinker, t])
 
   const handleNewProject = useCallback(() => {
     void refreshProjects()
@@ -388,6 +398,7 @@ export default function Projects() {
                       onPress={() => openGoal(goal)}
                       disabled={startingGoal !== null}
                       accessibilityRole="button"
+                      accessibilityState={{ busy: busyGoal, disabled: startingGoal !== null }}
                       accessibilityLabel={t('projects.goal.a11y', { title, sub, thinkerNote })}
                       style={({ pressed }) => [
                         s.goalCard,

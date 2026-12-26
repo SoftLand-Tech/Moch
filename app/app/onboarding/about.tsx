@@ -5,6 +5,7 @@ import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { router } from 'expo-router'
 import { Card, Field, Kicker, Pill, PrimaryBtn, Spinner, Txt } from '../../src/components/ui'
 import { OnboardingMochi } from '../../src/components/OnboardingMochi'
+import { useReduceMotion } from '../../src/components/useReduceMotion'
 import { C, useStyles } from '../../src/lib/theme'
 import { useDir, useT } from '../../src/lib/strings'
 import { readAbout, saveAbout, setOnboarded } from '../../src/lib/aboutMe'
@@ -30,6 +31,11 @@ export default function About() {
   const [battery, setBattery] = useState(false)
   const [patDiscovered, setPatDiscovered] = useState(false)
   const thinker = thinkerAtom.get()
+  // Reduced motion swaps OnboardingMochi to a static mark and disables the
+  // press-and-hold pat entirely; the discovery hint would point at an
+  // interaction that cannot happen, so hide it for those users.
+  const reduceMotion = useReduceMotion()
+  const patAvailable = !reduceMotion
 
   // Prefill from the real on-phone profile (USER.md via moch.profile.about):
   // re-entering onboarding must not make the user retype what Moch knows.
@@ -95,18 +101,20 @@ export default function About() {
           </Txt>
           <Txt size={19} weight="800">{t('setup.about.title')}</Txt>
           <Txt size={11.5} color={C.textDim} style={s.sub}>{t('setup.about.sub')}</Txt>
-          <Txt
-            size={10.5}
-            color={patDiscovered ? C.accentText : C.textFaint}
-            style={s.patHint}
-          >
-            {patDiscovered ? t('setup.mochi.patEnjoy') : t('setup.mochi.patHint')}
-          </Txt>
+          {patAvailable ? (
+            <Txt
+              size={10.5}
+              color={patDiscovered ? C.accentText : C.textFaint}
+              style={s.patHint}
+            >
+              {patDiscovered ? t('setup.mochi.patEnjoy') : t('setup.mochi.patHint')}
+            </Txt>
+          ) : null}
         </View>
         <OnboardingMochi
           state={mochiMood}
           size={70}
-          patEnabled
+          patEnabled={patAvailable}
           accessibilityLabel={t('setup.mochi.patA11y')}
           onPatDiscovered={() => setPatDiscovered(true)}
         />

@@ -102,6 +102,8 @@ async function main() {
       'projects.goal.thinker.moch',
       'projects.goal.thinker.opencode',
       'projects.goal.a11y',
+      'projects.goal.startFailed.title',
+      'projects.goal.startFailed.body',
       'setup.mochi.patHint',
       'setup.mochi.patEnjoy',
       'setup.mochi.patA11y',
@@ -109,6 +111,14 @@ async function main() {
       const val = bundle[key] ?? ''
       check(`${loc}: key "${key}" present and emoji-free`, val.trim().length > 0 && !EMOJI_RE.test(val))
     }
+
+    // The failure body interpolates {why}; every locale must keep the
+    // placeholder so the underlying error reason is not dropped.
+    const failBody = bundle['projects.goal.startFailed.body'] ?? ''
+    check(
+      `${loc}: startFailed.body keeps the {why} placeholder`,
+      failBody.includes('{why}'),
+    )
   }
 
   // ── 3) Thinker labeling & match helper ───────────────────────────────────
@@ -201,6 +211,57 @@ async function main() {
       activeThinker === 'opencode',
   )
 
+  // ── 4b) Failure propagation: a goal-start rejection must surface, not ────
+  // be swallowed inside selectGoalStarter. The screen layer owns the alert,
+  // but the helper must reject so the caller's catch can run.
+  const boom = new Error('import failed: chat')
+  let rejected: unknown = null
+  try {
+    await selectGoalStarter('plan-trip', {
+      locale: 'en',
+      deps: {
+        newChat: () => Promise.reject(boom),
+        getActiveStoredId: () => null,
+        setDraft: () => {},
+        push: () => {},
+        getActiveThinker: () => 'moch',
+      },
+    })
+  } catch (e) {
+    rejected = e
+  }
+  check(
+    'selectGoalStarter rejects when newChat fails (no silent success)',
+    rejected === boom,
+    rejected instanceof Error ? rejected.message : String(rejected),
+  )
+
+  // A synchronous throw from a dependency (e.g. dynamic import / draft write)
+  // must also become a rejection the UI catch can handle.
+  let syncRejected: unknown = null
+  const syncErr = new TypeError('draft write failed')
+  try {
+    await selectGoalStarter('plan-trip', {
+      locale: 'en',
+      deps: {
+        newChat: () => Promise.resolve('pending:x'),
+        getActiveStoredId: () => 'stored-1',
+        setDraft: () => {
+          throw syncErr
+        },
+        push: () => {},
+        getActiveThinker: () => 'moch',
+      },
+    })
+  } catch (e) {
+    syncRejected = e
+  }
+  check(
+    'selectGoalStarter propagates synchronous dependency throws',
+    syncRejected === syncErr,
+    syncRejected instanceof Error ? syncRejected.message : String(syncRejected),
+  )
+
   // ── 5) Static safety checks on goalStarters & OnboardingMochi ────────────
   const stripComments = (src: string) =>
     src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
@@ -214,6 +275,59 @@ async function main() {
     fs.readFileSync(path.join(ROOT, 'src/components/OnboardingMochi.tsx'), 'utf8'),
   )
   check('OnboardingMochi uses zero haptics', !/haptic/i.test(onboardingMochiCode))
+
+  // ── 5b) Reduced-motion honesty & timer/animation cleanup ─────────────────
+  // The static (pat-disabled / reduce) branch must NOT hide the mascot from
+  // assistive tech with aria-hidden and no activation path; it should expose
+  // an accessible role/label.
+  check(
+    'OnboardingMochi static branch is not aria-hidden without a role',
+    !/aria-hidden=\{true\}/.test(onboardingMochiCode) &&
+      /accessibilityRole="image"/.test(onboardingMochiCode),
+  )
+  // The warm-up fade must keep a handle to the animation and stop it on
+  // cleanup / reduce change so timers cannot fire after unmount.
+  check(
+    'OnboardingMochi tracks and stops the warm-up animation',
+    /fadeAnimRef/.test(onboardingMochiCode) &&
+      /\.stop\(\)/.test(onboardingMochiCode) &&
+      /warmTimerRef/.test(onboardingMochiCode),
+  )
+
+  // about.tsx gates the pat hint + patEnabled on reduced motion so the UI
+  // never advertises an interaction the static mascot cannot perform.
+  const aboutCode = stripComments(
+    fs.readFileSync(path.join(ROOT, 'app/onboarding/about.tsx'), 'utf8'),
+  )
+  check(
+    'about.tsx hides the pat hint when reduced motion disables patting',
+    /useReduceMotion/.test(aboutCode) &&
+      /patAvailable/.test(aboutCode) &&
+      /patEnabled=\{patAvailable\}/.test(aboutCode),
+  )
+
+  // projects.tsx goal-start: no blanket silent catch; failures are logged and
+  // surfaced via showAlert, and the busy card exposes accessibilityState.
+  const projectsCode = stripComments(
+    fs.readFileSync(path.join(ROOT, 'app/(tabs)/projects.tsx'), 'utf8'),
+  )
+  const openGoalBlock = projectsCode.slice(
+    projectsCode.indexOf('const openGoal'),
+    projectsCode.indexOf('const handleNewProject'),
+  )
+  check(
+    'openGoal does not use an empty blanket .catch',
+    !/\.catch\(\s*\(\)\s*=>\s*\{\s*\}\s*\)/.test(openGoalBlock) &&
+      /console\.warn/.test(openGoalBlock) &&
+      /showAlert/.test(openGoalBlock) &&
+      /startFailed\.title/.test(openGoalBlock),
+  )
+  check(
+    'busy goal card exposes accessibilityState busy/disabled',
+    /accessibilityState=\{\{ busy: busyGoal, disabled: startingGoal !== null \}\}/.test(
+      projectsCode,
+    ),
+  )
 
   const mochiStatesSrc = fs.readFileSync(
     path.join(ROOT, 'src/components/mochi/mochiStates.gen.ts'),
