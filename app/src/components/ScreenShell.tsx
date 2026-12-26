@@ -13,7 +13,6 @@ import {
 import type { GestureResponderEvent, PanResponderGestureState } from 'react-native'
 import { Icon } from './Icon'
 import { HeaderButton, SubBar, TopBar, Txt } from './ui'
-import { ThemeDraftBar } from './ThemeDraftBar'
 import { ThemeBackdrop } from './ThemeBackdrop'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -657,7 +656,6 @@ export function ScreenShell({
 
       <ScreenShellContext.Provider value={{ openDrawer, drawerOpen: open }}>
         <View style={s.body}>
-          <ThemeDraftBar />
           {children}
         </View>
       </ScreenShellContext.Provider>

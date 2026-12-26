@@ -23,6 +23,8 @@ export const themes: Catalog = {
     'themes.action.active': 'Active',
     'themes.action.resume': 'Resume',
     'themes.action.delete': 'Delete',
+    'themes.action.publish': 'Publish',
+    'themes.publishA11y': 'Publish {name} to the gallery',
 
     'themes.builtin': 'Built-in',
     'themes.byAuthor': 'by {author}',
@@ -138,6 +140,8 @@ export const themes: Catalog = {
     'themes.action.active': 'نشطة',
     'themes.action.resume': 'متابعة',
     'themes.action.delete': 'حذف',
+    'themes.action.publish': 'نشر',
+    'themes.publishA11y': 'نشر {name} في المعرض',
 
     'themes.builtin': 'مدمج',
     'themes.byAuthor': 'بواسطة {author}',
@@ -254,6 +258,8 @@ export const themes: Catalog = {
     'themes.action.active': '已启用',
     'themes.action.resume': '继续',
     'themes.action.delete': '删除',
+    'themes.action.publish': '发布',
+    'themes.publishA11y': '将 {name} 发布到图库',
 
     'themes.builtin': '内置',
     'themes.byAuthor': '作者：{author}',
@@ -368,6 +374,8 @@ export const themes: Catalog = {
     'themes.action.active': 'Actif',
     'themes.action.resume': 'Reprendre',
     'themes.action.delete': 'Supprimer',
+    'themes.action.publish': 'Publier',
+    'themes.publishA11y': 'Publier {name} dans la galerie',
 
     'themes.builtin': 'Intégré',
     'themes.byAuthor': 'par {author}',

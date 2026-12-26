@@ -940,6 +940,27 @@ export async function publishDraft(
   return { id, theme, exported, updated }
 }
 
+/** Mark an existing user theme (saved or draft) as published without editing it. */
+export async function publishTheme(id: string): Promise<{ id: string; theme: ThemeDefinition; updated: boolean }> {
+  const resolvedId = resolveThemeRef(id) ?? id
+  const open = draftSessionAtom.get()
+  if (open && (open.editingId === resolvedId || open.id === resolvedId)) {
+    throw new Error('Finish the current draft first (Keep changes or Discard), then publish.')
+  }
+  const existing = userThemesAtom.get().find((t) => t.id === resolvedId)
+  if (!existing) throw new Error(`Unknown user theme "${resolvedId}".`)
+  const theme: ThemeDefinition = {
+    ...existing,
+    status: 'published',
+    updatedAt: Date.now(),
+    version: (existing.version ?? 1) + 1,
+  }
+  upsertUserTheme(theme)
+  await saveUserThemes()
+  if (themeId.get() === resolvedId) applyResolvedTheme(resolveTheme(theme))
+  return { id: resolvedId, theme, updated: true }
+}
+
 export async function commitDraft(args: { as: 'draft' | 'active' | 'published'; name?: string; description?: string; author?: string; tags?: string[]; activate?: boolean }): Promise<any> {
   if (args.as === 'draft') return saveDraftAsDraft({ name: args.name })
   if (args.as === 'published') return publishDraft({ name: args.name, description: args.description, author: args.author, tags: args.tags })

@@ -2,7 +2,6 @@ import React from 'react'
 import { View, Pressable, StyleSheet } from 'react-native'
 import { useStore } from '@nanostores/react'
 import * as Haptics from 'expo-haptics'
-import { Icon } from './Icon'
 import { Txt } from './ui'
 import { showAlert } from './AlertDialog'
 import { C, S, assetWarningsAtom, useStyles } from '../lib/theme'
@@ -51,22 +50,7 @@ export function ThemeDraftBar() {
   }
 
   return (
-    <View style={s.wrap} accessibilityLabel={t('themes.draft.barA11y')}>
-      <View style={[s.head, { flexDirection: dir.row }]}>
-        <Icon name="sparkles" size={14} color={C.accentText} />
-        <Txt size={12} weight="600" color={C.text} numberOfLines={1} style={s.label}>
-          {modeLabel}
-        </Txt>
-        <View style={s.liveChip}>
-          <Txt size={9.5} weight="700" color={C.accentText}>
-            {t('themes.draft.live')}
-          </Txt>
-        </View>
-        <Txt size={9.5} mono color={C.textFaint}>
-          {t('themes.draft.revision', { rev: session.revision })}
-        </Txt>
-      </View>
-
+    <View style={s.wrap} accessibilityLabel={modeLabel} accessibilityRole="summary">
       <View style={[s.actions, { flexDirection: dir.row }]}>
         <DraftAction
           label={t('themes.draft.undo')}

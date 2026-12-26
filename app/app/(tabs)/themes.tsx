@@ -12,6 +12,7 @@ import { useStore } from '@nanostores/react'
 import * as Haptics from 'expo-haptics'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ScreenShell } from '../../src/components/ScreenShell'
+import { ThemeDraftBar } from '../../src/components/ThemeDraftBar'
 import { showAlert } from '../../src/components/AlertDialog'
 import { Icon } from '../../src/components/Icon'
 import {
@@ -59,7 +60,7 @@ import {
   type WallpaperPresetId,
   type ResolvedTheme,
 } from '../../src/lib/theme'
-import { applyThemeExtrasPatch, deleteUserTheme, resumeTheme } from '../../src/lib/themeDraft'
+import { applyThemeExtrasPatch, deleteUserTheme, publishTheme, resumeTheme } from '../../src/lib/themeDraft'
 import {
   listCustomIconPacks,
   listWorkspaceFonts,
@@ -205,6 +206,15 @@ export default function Themes() {
     }
   }
 
+  const publish = async (theme: ThemeDefinition) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+    try {
+      await publishTheme(theme.id)
+    } catch (e) {
+      void showAlert(t('themes.title'), e instanceof Error ? e.message : String(e))
+    }
+  }
+
   const confirmDelete = (theme: ThemeDefinition) => {
     void showAlert(t('themes.delete.title'), t('themes.delete.body', { name: theme.name }), [
       { text: t('common.cancel'), style: 'cancel' },
@@ -244,6 +254,7 @@ export default function Themes() {
   return (
     <ScreenShell title={t('themes.title')}>
       <ScreenScroll contentContainerStyle={s.content}>
+        <ThemeDraftBar />
         <PrimaryBtn
           onPress={openCustomize}
           accessibilityLabel={t('themes.customize.a11y')}
@@ -272,6 +283,7 @@ export default function Themes() {
                   overriddenBuiltin={overridden && Boolean(theme.builtin)}
                   onApply={isDraft ? undefined : () => applyTheme(theme.id)}
                   onResume={isDraft ? () => resume(theme.id) : undefined}
+                  onPublish={!theme.builtin && theme.status !== 'published' ? () => void publish(theme) : undefined}
                   onReset={overridden && theme.builtin ? () => confirmReset(theme) : undefined}
                   onDelete={!theme.builtin ? () => confirmDelete(theme) : undefined}
                 />
@@ -305,6 +317,7 @@ export default function Themes() {
                   active={liveActiveId === theme.id}
                   overriddenBuiltin={isThemeOverridden(theme.id) || Boolean(theme.overridden)}
                   onApply={() => applyTheme(theme.id)}
+                  onPublish={!theme.builtin ? () => void publish(theme) : undefined}
                   onDelete={() => confirmDelete(theme)}
                 />
               ))}
@@ -324,6 +337,7 @@ export default function Themes() {
                 active={false}
                 overriddenBuiltin={isThemeOverridden(theme.id) || Boolean(theme.overridden)}
                 onResume={() => resume(theme.id)}
+                onPublish={!theme.builtin ? () => void publish(theme) : undefined}
                 onDelete={() => confirmDelete(theme)}
               />
             ))}
@@ -750,6 +764,7 @@ function ThemeCard({
   overriddenBuiltin,
   onApply,
   onResume,
+  onPublish,
   onDelete,
   onReset,
 }: {
@@ -758,6 +773,7 @@ function ThemeCard({
   overriddenBuiltin?: boolean
   onApply?: () => void
   onResume?: () => void
+  onPublish?: () => void
   onDelete?: () => void
   onReset?: () => void
 }) {
@@ -851,6 +867,14 @@ function ThemeCard({
             accessibilityLabel={cardA11y}
           />
         )}
+        {onPublish ? (
+          <PrimaryBtn
+            small
+            label={t('themes.action.publish')}
+            onPress={onPublish}
+            accessibilityLabel={t('themes.publishA11y', { name: theme.name })}
+          />
+        ) : null}
         {onReset ? (
           <GhostBtn
             small

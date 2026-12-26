@@ -2317,6 +2317,21 @@ async function main() {
       th.themeId.get() === 'mocheme',
   )
 
+  // Publish button path for saved/draft user themes.
+  await reset()
+  await rpc('theme_create', { name: 'Publish Me' })
+  await rpc('theme_patch', { base_rev: 1, colors: { accent: '#123456' } })
+  const pubDraft = await rpc('theme_commit', { as: 'draft' })
+  const pubDraftOut = parseOk(pubDraft, 'publish seed draft')
+  const publishedUser = await dr.publishTheme(pubDraftOut.id)
+  check(
+    'publishTheme promotes a saved/draft user theme in place',
+    publishedUser.id === pubDraftOut.id &&
+      publishedUser.theme.status === 'published' &&
+      th.listPublishedThemes().some((t) => t.id === pubDraftOut.id) &&
+      !th.listDraftThemes().some((t) => t.id === pubDraftOut.id),
+  )
+
   // Native bridge listener + fake emitter/module.
   await reset()
   const fakeBridge = makeFakeBridge()
