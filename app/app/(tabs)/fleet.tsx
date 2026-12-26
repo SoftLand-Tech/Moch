@@ -55,6 +55,21 @@ import {
 } from '../../src/lib/fleet'
 import { isConnected } from '../../src/lib/gateway'
 import { openBotChat } from '../../src/lib/botChat'
+import {
+  EMPTY_WOLFPACK_STATE,
+  STARTER_SQUADS,
+  SquadSpec,
+  WOLFPACK_CHECKIN_TARGET,
+  WOLFPACK_ROAST_PROFILE,
+  WolfpackShieldState,
+  activateWolfpackShield,
+  clearExpiredWolfpackShield,
+  createSquadProfiles,
+  isWolfpackShieldActive,
+  recordWolfpackCheckIn,
+  remainingShieldHours,
+  squadMembership,
+} from '../../src/lib/fleetSquads'
 import { showAlert } from '../../src/components/AlertDialog'
 
 /** §2.7 starter templates: tappable job seeds — zero typing path. */
@@ -98,6 +113,19 @@ export default function Fleet() {
   const [skillsOpen, setSkillsOpen] = useState(false)
   const [createErr, setCreateErr] = useState('')
   const [partial, setPartial] = useState(false)
+  const [squadFeedback, setSquadFeedback] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null)
+  const [shield, setShield] = useState<WolfpackShieldState>(EMPTY_WOLFPACK_STATE)
+  const [shieldExpiredNote, setShieldExpiredNote] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    void clearExpiredWolfpackShield().then(({ state, expired }) => {
+      if (!active) return
+      setShield(state)
+      if (expired) setShieldExpiredNote(true)
+    })
+    return () => { active = false }
+  }, [])
 
   const refresh = useCallback(() => {
     if (!online) return
@@ -168,6 +196,89 @@ export default function Fleet() {
       setBusy(null)
     }
   }
+
+  const createSquad = async (squad: SquadSpec) => {
+    if (!online || busy) return
+    setBusy(`squad:${squad.id}`)
+    setSquadFeedback(null)
+    try {
+      const defaults = await loadCreateDefaults()
+      const res = await createSquadProfiles({
+        squad,
+        existingNames: profiles.map((p) => p.name),
+        checklist: defaults,
+        createOne: createProfile,
+        describeBot: (bot) => t(bot.descriptionKey),
+      })
+      const squadTitle = t(squad.titleKey)
+      let kind: 'ok' | 'warn' | 'err' = 'ok'
+      let text = ''
+      if (res.created.length > 0 && res.failed.length > 0) {
+        kind = 'warn'
+        text = t('fleet.squads.partial', {
+          created: res.created.length,
+          failed: res.failed.length,
+          why: res.failed.map((f) => `@${f.slug} (${f.error})`).join(', '),
+        })
+      } else if (res.failed.length > 0) {
+        kind = 'err'
+        text = t('fleet.squads.allFailed', {
+          squad: squadTitle,
+          why: res.failed.map((f) => `@${f.slug} (${f.error})`).join(', '),
+        })
+      } else if (res.created.length > 0 && res.skipped.length > 0) {
+        text = t('fleet.squads.createdWithSkipped', {
+          created: res.created.length,
+          skipped: res.skipped.length,
+        })
+      } else {
+        text = t('fleet.squads.created', {
+          created: res.created.length,
+          squad: squadTitle,
+        })
+      }
+      if (res.seedWarnings.length > 0) {
+        if (kind === 'ok') kind = 'warn'
+        text += ` ${t('fleet.squads.seedWarn', { names: res.seedWarnings.map((n) => `@${n}`).join(', ') })}`
+      }
+      setSquadFeedback({ kind, text })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const checkInWolfpack = async () => {
+    if (busy) return
+    setShieldExpiredNote(false)
+    const next = await recordWolfpackCheckIn()
+    setShield(next)
+  }
+
+  const activateShield = async () => {
+    if (!online || busy) return
+    if (!profiles.some((p) => p.name.toLowerCase() === WOLFPACK_ROAST_PROFILE)) {
+      showAlert(t('fleet.wolfpack.missingBot'))
+      return
+    }
+    setBusy('wolfpack-shield')
+    try {
+      const res = await activateWolfpackShield(freezeProfile)
+      setShield(res.state)
+      if (res.ok) {
+        setShieldExpiredNote(false)
+        setSquadFeedback({ kind: 'ok', text: t('fleet.wolfpack.activated') })
+      } else if (res.error !== 'shield_not_ready') {
+        showAlert(t('fleet.wolfpack.failed', { why: res.error ?? 'error' }))
+      }
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const shieldActive = isWolfpackShieldActive(shield)
+  const shieldHoursLeft = remainingShieldHours(shield)
+  const existingNames = profiles.map((p) => p.name)
+  const shieldProgressPct = `${Math.min(100, Math.round((shield.checkIns / WOLFPACK_CHECKIN_TARGET) * 100))}%` as const
 
   // Open a bot's ONE forever-chat (`Bot Chat`) — the exact same hand-off the
   // bot modal and the drawer roster use. Never mints a fresh session: that
@@ -380,6 +491,156 @@ export default function Fleet() {
                 </View>
               )
             })}
+
+            <View style={s.squadsSection}>
+              <SectionLabel icon="users" count={STARTER_SQUADS.length}>
+                {t('fleet.squads.section')}
+              </SectionLabel>
+
+              {squadFeedback ? (
+                <Txt
+                  size={11.5}
+                  color={
+                    squadFeedback.kind === 'err'
+                      ? C.red
+                      : squadFeedback.kind === 'warn'
+                        ? C.accent
+                        : C.greenSoft
+                  }
+                  style={s.squadFeedback}
+                >
+                  {squadFeedback.text}
+                </Txt>
+              ) : null}
+
+              {STARTER_SQUADS.map((squad) => {
+                const membership = squadMembership(squad, existingNames)
+                const isBusy = busy === `squad:${squad.id}`
+                return (
+                  <View key={squad.id} style={s.squadCardWrap}>
+                    <ProjectCard
+                      lead={<IconTile name={squad.icon} size="lg" />}
+                      title={t(squad.titleKey)}
+                      chips={squad.bots.map((bot) => (
+                        <DataChip key={bot.slug}>{`@${bot.slug}`}</DataChip>
+                      ))}
+                      subtitle={t(squad.subtitleKey)}
+                      foot={
+                        <>
+                          <Tag kind={membership.complete ? 'green' : 'gray'}>
+                            {membership.complete
+                              ? t('fleet.squads.ready')
+                              : `${membership.existing.length} / ${squad.bots.length}`}
+                          </Tag>
+                          <View style={s.spacer} />
+                          {membership.complete ? null : isBusy ? (
+                            <View style={s.busyPill}>
+                              <Spinner size="small" color={C.accentText} />
+                            </View>
+                          ) : (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={t(squad.titleKey)}
+                              disabled={!online || busy !== null}
+                              style={!online ? s.disabledAction : undefined}
+                              onPress={() => { void createSquad(squad) }}
+                            >
+                              <PillBtn
+                                label={
+                                  membership.existing.length > 0
+                                    ? t('fleet.squads.addMissing', { n: membership.missing.length })
+                                    : t('fleet.squads.create')
+                                }
+                                icon="plus"
+                              />
+                            </Pressable>
+                          )}
+                        </>
+                      }
+                    />
+                  </View>
+                )
+              })}
+
+              <View style={s.squadCardWrap}>
+                <ProjectCard
+                  lead={<IconTile name="shield-check" size="lg" />}
+                  title={t('fleet.wolfpack.title')}
+                  chips={
+                    <>
+                      <DataChip icon="check">
+                        {t('fleet.wolfpack.progress', {
+                          done: shield.checkIns,
+                          target: WOLFPACK_CHECKIN_TARGET,
+                        })}
+                      </DataChip>
+                      {shieldActive ? (
+                        <DataChip icon="clock">
+                          {t('fleet.wolfpack.active', { h: shieldHoursLeft })}
+                        </DataChip>
+                      ) : null}
+                    </>
+                  }
+                  subtitle={
+                    shieldActive
+                      ? t('fleet.wolfpack.activated')
+                      : shieldExpiredNote
+                        ? t('fleet.wolfpack.expired', { target: WOLFPACK_CHECKIN_TARGET })
+                        : t('fleet.wolfpack.hint', { target: WOLFPACK_CHECKIN_TARGET })
+                  }
+                  foot={
+                    <View style={s.shieldFoot}>
+                      <View style={s.progressTrack}>
+                        <View
+                          style={[
+                            s.progressFill,
+                            {
+                              width: shieldProgressPct,
+                              backgroundColor: shieldActive ? C.greenSoft : C.accent,
+                            },
+                          ]}
+                        />
+                      </View>
+                      <View style={[s.shieldFootRow, { flexDirection: dir.row }]}>
+                        <Tag kind={shieldActive ? 'green' : shield.shieldReady ? 'amber' : 'gray'}>
+                          {shieldActive
+                            ? t('fleet.wolfpack.active', { h: shieldHoursLeft })
+                            : shield.shieldReady
+                              ? t('fleet.wolfpack.ready')
+                              : `${shield.checkIns}/${WOLFPACK_CHECKIN_TARGET}`}
+                        </Tag>
+                        <View style={s.spacer} />
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={t('fleet.wolfpack.checkin')}
+                          disabled={busy !== null}
+                          onPress={() => { void checkInWolfpack() }}
+                        >
+                          <PillBtn label={t('fleet.wolfpack.checkin')} icon="check" />
+                        </Pressable>
+                        {shield.shieldReady && !shieldActive ? (
+                          busy === 'wolfpack-shield' ? (
+                            <View style={s.busyPill}>
+                              <Spinner size="small" color={C.accentText} />
+                            </View>
+                          ) : (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={t('fleet.wolfpack.activate')}
+                              disabled={!online || busy !== null}
+                              style={!online ? s.disabledAction : undefined}
+                              onPress={() => { void activateShield() }}
+                            >
+                              <PillBtn label={t('fleet.wolfpack.activate')} icon="shield-check" />
+                            </Pressable>
+                          )
+                        ) : null}
+                      </View>
+                    </View>
+                  }
+                />
+              </View>
+            </View>
           </ScreenScroll>
         )}
 
@@ -568,6 +829,19 @@ const makeS = () =>
       alignItems: 'center',
       justifyContent: 'center',
     },
+    squadsSection: { marginTop: 14 },
+    squadFeedback: { marginTop: 4, marginBottom: 6 },
+    squadCardWrap: { marginTop: 8 },
+    disabledAction: { opacity: 0.45 },
+    shieldFoot: { flex: 1, gap: 8 },
+    shieldFootRow: { alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+    progressTrack: {
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: C.border,
+      overflow: 'hidden',
+    },
+    progressFill: { height: 4, borderRadius: 2 },
     // Create sheet
     sheetRoot: { flex: 1, justifyContent: 'flex-end' },
     sheetCard: { flexShrink: 1, overflow: 'hidden' },
