@@ -35,7 +35,7 @@ import { initListCaches } from '../src/lib/listCaches'
 import { initMcpCache } from '../src/lib/mcpState'
 import { loadLocalOcProjects } from '../src/lib/workspace'
 import { pruneRelayMedia } from '../src/lib/mediaCache'
-import { C, loadTheme, useStyles } from '../src/lib/theme'
+import { C, loadTheme, useStyles, useStatusBarStyle } from '../src/lib/theme'
 import { loadActiveBot } from '../src/lib/fleet'
 import { loadThinker, thinkerAtom } from '../src/lib/thinker'
 import { hasNativeOpencodeEnsure } from '../src/lib/mochiRuntime'
@@ -69,6 +69,9 @@ export default function RootLayout() {
   const t = useT()
   const dir = useDir()
   const insets = useSafeAreaInsets()
+  // Cream is a light canvas: white status icons would be invisible, so derive
+  // the bar style from the active theme instead of hardcoding "light".
+  const statusBarStyle = useStatusBarStyle()
   const state = useStore(connectionState)
   const attempt = useStore(reconnectAttempt)
   const retryArmed = useStore(retryPending)
@@ -418,7 +421,7 @@ export default function RootLayout() {
     <AgentBrowserHost />
     <KeyboardProvider>
     <View style={{ flex: 1, backgroundColor: C.bg }}>
-      <StatusBar style="light" />
+      <StatusBar style={statusBarStyle} />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: C.bg },
@@ -509,9 +512,10 @@ export default function RootLayout() {
 export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
   const t = useT()
   const [copied, setCopied] = useState(false)
+  const statusBarStyle = useStatusBarStyle()
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', padding: 30 }}>
-      <StatusBar style="light" />
+      <StatusBar style={statusBarStyle} />
       <Text style={{ color: C.red, fontSize: 19, fontWeight: '800', marginBottom: 12 }}>{t('setup.error.title')}</Text>
       <Text style={{ color: C.textDim, fontSize: 13, textAlign: 'center', marginBottom: 24, lineHeight: 19 }}>
         {error?.message ?? t('setup.error.body')}

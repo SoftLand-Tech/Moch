@@ -408,15 +408,19 @@ const CREAM_PALETTE: Palette = {
   accentText: '#9E4706',
   accentLine: 'rgba(197,111,31,0.5)',
 
-  green: '#0B7A5E',
-  greenSoft: '#15803D',
-  red: '#C42B2B',
-  amber: '#B45309',
+  // Cream is a light theme: the status hues are darkened from the dark-theme
+  // values so they clear WCAG AA (>=4.5:1) both on the plain canvas and on
+  // their own 12% soft washes composited over the canvas. The soft rgba triplets
+  // below are hue-locked to these foregrounds.
+  green: '#086B52',
+  greenSoft: '#166534',
+  red: '#B91C1C',
+  amber: '#92400E',
 
   accentSoft: 'rgba(247,146,54,0.16)',
-  redSoft: 'rgba(196,43,43,0.12)',
-  amberSoft: 'rgba(180,83,9,0.12)',
-  greenTint: 'rgba(11,122,94,0.12)',
+  redSoft: 'rgba(185,28,28,0.12)',
+  amberSoft: 'rgba(146,64,14,0.12)',
+  greenTint: 'rgba(8,107,82,0.12)',
 
   border: 'rgba(43,40,59,0.12)',
   borderSoft: 'rgba(43,40,59,0.08)',
@@ -501,6 +505,41 @@ export const S = { ...MOHEME_SHAPE }
 /** Bumps on every switch; useStyles subscribes to it. */
 export const themeVersion = atom(0)
 export const themeId = atom<ThemeId>('mocheme')
+
+/** Relative luminance (WCAG) of a 6-digit hex color, 0 (black) … 1 (white). */
+export function hexLuminance(hex: string): number {
+  const clean = hex.replace('#', '')
+  const channels = [0, 2, 4].map((i) => {
+    const c = parseInt(clean.slice(i, i + 2), 16) / 255
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+}
+
+/**
+ * Whether a palette is a light surface (dark ink on a bright canvas). Derived
+ * from the background luminance rather than a hardcoded id list, so any future
+ * light flavor is handled automatically. Cream is the only light theme today.
+ */
+export function isLightPalette(p: Palette): boolean {
+  return hexLuminance(p.bg) > 0.5
+}
+
+/**
+ * expo-status-bar style for the active theme: light icons on dark canvases,
+ * dark icons on light canvases. The root layout and error boundary use this so
+ * Cream's #F8EFE5 canvas does not get near-invisible white status icons.
+ */
+export function statusBarStyleFor(id: ThemeId): 'light' | 'dark' {
+  return isLightPalette(PALETTES[id]) ? 'dark' : 'light'
+}
+
+/** Reactive status-bar style for the live theme; subscribes to switches. */
+export function useStatusBarStyle(): 'light' | 'dark' {
+  const id = useStore(themeId)
+  useStore(themeVersion)
+  return statusBarStyleFor(id)
+}
 
 /** Apply a theme to the live tokens. Screens restyle via useStyles. */
 export function applyTheme(id: ThemeId) {

@@ -6,11 +6,18 @@
  *      and `mochi-excited` registry presence.
  *   3. Zero-haptics regression guard on `Mascot.tsx` and `MochiTheaterModal.tsx`.
  *   4. WCAG AA contrast (>= 4.5:1) for ALL themes (`mocheme`, `relay`, `matcha`,
- *      `sakura`, `espresso`, `cream`) across `text`/`bg`, `text`/`bgCard`,
- *      `onAccent`/`accent`, `userText`/`userBubble`, `accentText`/`bg`, and
- *      `accentText`/`bgCard`, plus `applyTheme` live mutation check.
+ *      `sakura`, `espresso`, `cream`). The base matrix covers `text`/`bg`,
+ *      `text`/`bgCard`, `onAccent`/`accent`, `userText`/`userBubble`,
+ *      `accentText`/`bg`, and `accentText`/`bgCard`. A semantic-status matrix
+ *      covers the banner/status pairs that prompted the Cream P1: `amber` on
+ *      `amberSoft` composited over `bg`, `red` on `redSoft` over `bg`, `green`
+ *      on `greenTint` over `bg`, `greenSoft` on `greenTint` over `bg`, plus the
+ *      same status inks directly on `bg`. Translucent rgba washes are alpha-
+ *      composited over the theme canvas before measuring. Also verifies the
+ *      reactive status-bar style helper maps Cream (light canvas) to dark
+ *      icons and every dark theme to light icons, plus `applyTheme` mutation.
  *
- * Run: npx tsx scripts/test-mochi-delight.ts
+ * Run: npm run test:mochi-delight  (or npx tsx scripts/test-mochi-delight.ts)
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -25,6 +32,7 @@ import {
   THEME_IDS,
   THEME_OPTIONS,
   applyTheme,
+  statusBarStyleFor,
   themeId,
   themeVersion,
 } from '../src/lib/theme'
@@ -77,19 +85,70 @@ function loadUseMochiState() {
   }
 }
 
-function relativeLuminance(hex: string): number {
-  const clean = hex.replace('#', '')
-  assert.equal(clean.length, 6, `Expected 6-digit hex color, got ${hex}`)
-  const channels = [0, 2, 4].map((i) => {
-    const c = parseInt(clean.slice(i, i + 2), 16) / 255
+interface RGBA {
+  r: number
+  g: number
+  b: number
+  a: number
+}
+
+/** Parse a 6-digit `#rrggbb` hex or an `rgba(r,g,b,a)` / `rgb(...)` string. */
+function parseColor(color: string): RGBA {
+  const rgbaMatch = color.match(/rgba?\(\s*([^)]+)\)/)
+  if (rgbaMatch) {
+    const parts = rgbaMatch[1].split(',').map((x) => parseFloat(x.trim()))
+    const [r, g, b, a] = parts
+    return { r, g, b, a: a ?? 1 }
+  }
+  const clean = color.replace('#', '')
+  assert.equal(clean.length, 6, `Expected 6-digit hex or rgba() color, got ${color}`)
+  return {
+    r: parseInt(clean.slice(0, 2), 16),
+    g: parseInt(clean.slice(2, 4), 16),
+    b: parseInt(clean.slice(4, 6), 16),
+    a: 1,
+  }
+}
+
+/**
+ * Alpha-composite `top` over `bottom` (source-over). Used to flatten a
+ * translucent soft wash (e.g. `amberSoft` = 12% amber) onto the opaque canvas
+ * it is painted on, so contrast is measured against what the eye actually sees.
+ */
+function composite(top: string, bottom: string): string {
+  const f = parseColor(top)
+  const b = parseColor(bottom)
+  const a = f.a
+  const mix = (fc: number, bc: number) => Math.round(fc * a + bc * (1 - a))
+  const toHex = (v: number) => v.toString(16).padStart(2, '0')
+  return `#${[mix(f.r, b.r), mix(f.g, b.g), mix(f.b, b.b)].map(toHex).join('')}`
+}
+
+function relativeLuminance(color: string): number {
+  const { r, g, b } = parseColor(color)
+  const channels = [r, g, b].map((v) => {
+    const c = v / 255
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
   })
   return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
 }
 
-function contrastRatio(fg: string, bg: string): number {
-  const l1 = relativeLuminance(fg)
-  const l2 = relativeLuminance(bg)
+/**
+ * Contrast of `fg` text/ink against `bg`. If `bg` is translucent it is first
+ * composited over `backdrop` (defaults to the theme canvas `bg`); `fg` is
+ * composited over the resulting background if it is itself translucent.
+ */
+function contrastRatio(fg: string, bg: string, backdrop?: string): number {
+  let bgSolid = bg
+  if (parseColor(bg).a < 1) {
+    bgSolid = composite(bg, backdrop ?? '#FFFFFF')
+  }
+  let fgSolid = fg
+  if (parseColor(fg).a < 1) {
+    fgSolid = composite(fg, bgSolid)
+  }
+  const l1 = relativeLuminance(fgSolid)
+  const l2 = relativeLuminance(bgSolid)
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
 }
 
@@ -273,10 +332,9 @@ check('THEME_OPTIONS matches THEME_IDS with 4 hex swatches each', () => {
   }
 })
 
-console.log('\nWCAG contrast ratios (AA minimum 4.50:1):')
-for (const id of THEME_IDS) {
-  const p = PALETTES[id]
-  const pairs: [string, string, string][] = [
+// Base text/surface pairs: opaque backgrounds, measured directly.
+function basePairs(p: (typeof PALETTES)[ThemeId]): [string, string, string, string?][] {
+  return [
     ['text/bg', p.text, p.bg],
     ['text/bgCard', p.text, p.bgCard],
     ['onAccent/accent', p.onAccent, p.accent],
@@ -284,20 +342,54 @@ for (const id of THEME_IDS) {
     ['accentText/bg', p.accentText, p.bg],
     ['accentText/bgCard', p.accentText, p.bgCard],
   ]
-  const summary = pairs
-    .map(([label, fg, bg]) => `${label}=${contrastRatio(fg, bg).toFixed(2)}`)
+}
+
+// Semantic status/banner pairs that prompted the Cream P1. Soft washes are
+// translucent and are painted over the theme canvas, so the backdrop (p.bg) is
+// passed through and the wash is alpha-composited before measuring. `greenSoft`
+// is checked both on its own greenTint wash (automations status row) and on the
+// plain canvas (connectors/terminal status text).
+function semanticPairs(p: (typeof PALETTES)[ThemeId]): [string, string, string, string?][] {
+  return [
+    ['amber/amberSoft/bg', p.amber, p.amberSoft, p.bg],
+    ['red/redSoft/bg', p.red, p.redSoft, p.bg],
+    ['green/greenTint/bg', p.green, p.greenTint, p.bg],
+    ['greenSoft/greenTint/bg', p.greenSoft, p.greenTint, p.bg],
+    ['amber/bg', p.amber, p.bg],
+    ['red/bg', p.red, p.bg],
+    ['green/bg', p.green, p.bg],
+    ['greenSoft/bg', p.greenSoft, p.bg],
+  ]
+}
+
+type ThemeId = (typeof THEME_IDS)[number]
+
+console.log('\nWCAG contrast ratios (AA minimum 4.50:1; soft washes composited over bg):')
+for (const id of THEME_IDS) {
+  const p = PALETTES[id]
+  const allPairs = [...basePairs(p), ...semanticPairs(p)]
+  const summary = allPairs
+    .map(([label, fg, bg, backdrop]) => `${label}=${contrastRatio(fg, bg, backdrop).toFixed(2)}`)
     .join('  ')
   console.log(`  ${id.padEnd(9)} ${summary}`)
-  check(`WCAG >= 4.5:1 for theme "${id}"`, () => {
-    for (const [label, fg, bg] of pairs) {
-      const ratio = contrastRatio(fg, bg)
+  check(`WCAG >= 4.5:1 for theme "${id}" (${allPairs.length} pairs)`, () => {
+    for (const [label, fg, bg, backdrop] of allPairs) {
+      const ratio = contrastRatio(fg, bg, backdrop)
       assert.ok(
         ratio >= 4.5,
-        `Theme ${id} pair ${label} (${fg} on ${bg}) contrast ${ratio.toFixed(2)} < 4.5`,
+        `Theme ${id} pair ${label} (${fg} on ${bg}${backdrop ? ` over ${backdrop}` : ''}) contrast ${ratio.toFixed(2)} < 4.5`,
       )
     }
   })
 }
+
+check('statusBarStyleFor maps light Cream to dark icons and dark themes to light', () => {
+  assert.equal(statusBarStyleFor('cream'), 'dark', 'Cream has a light canvas and needs dark status icons')
+  for (const id of THEME_IDS) {
+    if (id === 'cream') continue
+    assert.equal(statusBarStyleFor(id), 'light', `Dark theme ${id} should use light status icons`)
+  }
+})
 
 check('applyTheme mutates live C tokens and bumps themeVersion', () => {
   const startVer = themeVersion.get()
