@@ -47,6 +47,7 @@ async function reset() {
   await th.flushThemePersistence()
   const store = makeStorage()
   th._useThemeStorageForTests(store.adapter)
+  th._clearCommitHistoryForTests()
   th.draftSessionAtom.set(null)
   th.userThemesAtom.set([])
   th.themeId.set('mocheme')
@@ -57,7 +58,7 @@ async function reset() {
   return store
 }
 
-function rpc(tool: string, args: Record<string, unknown> = {}) {
+async function rpc(tool: string, args: Record<string, unknown> = {}) {
   return ag.handleThemeRpcPayload(JSON.stringify({ tool, args }))
 }
 
@@ -501,7 +502,7 @@ async function main() {
   )
   check(
     'patchDraft recomputes derived accent tokens + returns contrast warnings',
-    patched.contrast.pairs.length === 8 &&
+    patched.contrast.pairs.length === 14 &&
       th.C.accentSoft === 'rgba(34,211,238,0.12)' &&
       th.C.onAccent === '#2E1A08' &&
       th.C.accentText !== began.colors.accentText &&
@@ -559,21 +560,21 @@ async function main() {
       th.themeAppearance.get() === 'light' &&
       th.C.bg === daylight.colors.bg,
   )
-  dr.cancelDraft()
+  await dr.cancelDraft()
   const copyFromBase = dr.beginDraft({ base: 'daylight', as_new: true })
   check(
     'beginDraft(base builtin, as_new:true) creates a Remix copy draft with no editingId',
     copyFromBase.basedOn === 'daylight' &&
       copyFromBase.appearance === 'light' &&
       copyFromBase.editingId === undefined &&
-      copyFromBase.id.startsWith('draft-') &&
+      copyFromBase.id.startsWith('custom-') &&
       copyFromBase.name === 'Daylight Remix' &&
       copyFromBase.fonts.body === 'inter' &&
       copyFromBase.wallpaper.kind === 'none' &&
       copyFromBase.icons.pack === 'lucide' &&
       th.C.bg === daylight.colors.bg,
   )
-  dr.cancelDraft()
+  await dr.cancelDraft()
 
   // save_draft restores previous active.
   store = await reset()
@@ -581,7 +582,7 @@ async function main() {
   await th.flushThemePersistence()
   dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#FF8800' } })
-  const savedDraft = dr.saveDraftAsDraft({ name: 'Saved Draft Theme' })
+  const savedDraft = await dr.saveDraftAsDraft({ name: 'Saved Draft Theme' })
   await th.flushThemePersistence()
   check(
     'saveDraftAsDraft stores full resolved draft + restores previous active live',
@@ -609,7 +610,7 @@ async function main() {
   let saveStore = await reset()
   dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { bg: '#0A1A2A' }, shapes: { radiusComposer: 24 } })
-  const saved = dr.saveDraft({ name: 'Ocean', author: 'Ada', tags: ['blue', 'calm'] })
+  const saved = await dr.saveDraft({ name: 'Ocean', author: 'Ada', tags: ['blue', 'calm'] })
   await th.flushThemePersistence()
   check(
     'saveDraft saves as saved, keeps applied live, persists active id',
@@ -631,7 +632,7 @@ async function main() {
   await reset()
   dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#FF3366' } })
-  const published = dr.publishDraft({ name: 'Rose' })
+  const published = await dr.publishDraft({ name: 'Rose' })
   await th.flushThemePersistence()
   check(
     'publishDraft appears in listPublishedThemes with shareable export',
@@ -646,15 +647,17 @@ async function main() {
       th.draftSessionAtom.get() === null,
   )
   check(
-    'publishDraft keeps builtin published list first',
-    th.listPublishedThemes().slice(0, th.PUBLISHED_BUILTIN_THEMES.length).every((t, i) => t.id === th.PUBLISHED_BUILTIN_THEMES[i].id),
+    'publishDraft lists the user-published theme first without duplicates',
+    th.listPublishedThemes()[0]?.id === published.id &&
+      th.listPublishedThemes().filter((t) => t.id === published.id).length === 1 &&
+      th.PUBLISHED_BUILTIN_THEMES.every((b) => th.listPublishedThemes().some((t) => t.id === b.id)),
   )
 
   // cancel restores exact previous active (custom user theme).
   store = await reset()
   dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { bg: '#111111' } })
-  const activeCustom = dr.saveDraft({ name: 'Custom Active' })
+  const activeCustom = await dr.saveDraft({ name: 'Custom Active' })
   await th.flushThemePersistence()
   dr.beginDraft()
   const activeEditing = dr.draftSessionAtom.get()!
@@ -666,7 +669,8 @@ async function main() {
   )
   dr.patchDraft({ base_rev: 1, colors: { bg: '#ABCDEF', text: '#000000' } })
   check('draft edit changed live tokens away from active', th.C.bg === '#ABCDEF')
-  const cancelled = dr.cancelDraft()
+  const cancelled = await dr.cancelDraft()
+  await th.flushThemePersistence()
   check(
     'cancelDraft restores exact previous active live + clears backup',
     cancelled.restoredId === activeCustom.id &&
@@ -682,7 +686,7 @@ async function main() {
   await th.setTheme('relay')
   dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#AABBCC' } })
-  const draftToResume = dr.saveDraftAsDraft({ name: 'Resumable' })
+  const draftToResume = await dr.saveDraftAsDraft({ name: 'Resumable' })
   const resumedDraft = dr.resumeTheme(draftToResume.id)
   check(
     'resumeTheme(draft) edits in place: same id/name, library entry stays, applies live',
@@ -695,7 +699,7 @@ async function main() {
       th.listDraftThemes().some((t) => t.id === draftToResume.id) &&
       th.listDraftThemes().length === 1,
   )
-  const savedAgain = dr.saveDraft({ name: 'Resumable 2' })
+  const savedAgain = await dr.saveDraft({ name: 'Resumable 2' })
   check(
     'saving a resumed draft promotes the same draft id to saved (no duplicate)',
     savedAgain.id === draftToResume.id &&
@@ -703,7 +707,7 @@ async function main() {
       savedAgain.theme.status === 'saved' &&
       th.listSavedThemes().some((t) => t.id === draftToResume.id) &&
       !th.listDraftThemes().some((t) => t.id === draftToResume.id) &&
-      th.themeId.get() === draftToResume.id,
+      th.themeId.get() === 'relay',
   )
   const resumedBuiltin = dr.resumeTheme('daylight')
   check(
@@ -716,8 +720,8 @@ async function main() {
       resumedBuiltin.appearance === 'light' &&
       th.C.bg === daylight.colors.bg,
   )
-  dr.cancelDraft()
-  const resumedBuiltinCopy = dr.resumeTheme('daylight', { as_new: true })
+  await dr.cancelDraft()
+  const resumedBuiltinCopy = dr.beginDraft({ base: 'daylight', as_new: true })
   check(
     'resumeTheme(builtin, {as_new:true}) starts a Remix copy draft with no editingId',
     resumedBuiltinCopy.name === 'Daylight Remix' &&
@@ -729,7 +733,7 @@ async function main() {
       resumedBuiltinCopy.icons.pack === 'lucide' &&
       th.C.bg === daylight.colors.bg,
   )
-  dr.cancelDraft()
+  await dr.cancelDraft()
   const resumedSaved = dr.resumeTheme(savedAgain.id)
   check(
     'resumeTheme(saved user theme) edits it in place (same id/name/status)',
@@ -739,8 +743,8 @@ async function main() {
       resumedSaved.name === 'Resumable 2' &&
       th.listSavedThemes().some((t) => t.id === savedAgain.id),
   )
-  dr.cancelDraft()
-  const copyDraft = dr.resumeTheme(savedAgain.id, { as_new: true })
+  await dr.cancelDraft()
+  const copyDraft = dr.beginDraft({ base: savedAgain.id, as_new: true })
   check(
     'resumeTheme(saved, {as_new:true}) starts a copy draft with Remix name and no editingId',
     copyDraft.editingId === undefined &&
@@ -748,7 +752,7 @@ async function main() {
       copyDraft.name === 'Resumable 2 Remix' &&
       copyDraft.basedOn === savedAgain.id,
   )
-  const copiedSaved = dr.saveDraft({ name: 'Resumable Copy' })
+  const copiedSaved = await dr.saveDraft({ name: 'Resumable Copy' })
   check(
     'saving an explicit copy creates a new id and leaves original untouched',
     copiedSaved.id !== savedAgain.id &&
@@ -763,7 +767,7 @@ async function main() {
   await reset()
   dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { bg: '#10151F' } })
-  const inPlaceX = dr.saveDraft({ name: 'In Place' })
+  const inPlaceX = await dr.saveDraft({ name: 'In Place' })
   await th.flushThemePersistence()
   const xVersion = inPlaceX.theme.version ?? 1
   const xCreatedAt = inPlaceX.theme.createdAt
@@ -780,7 +784,7 @@ async function main() {
       th.C.bg === '#10151F',
   )
   dr.patchDraft({ base_rev: 1, colors: { accent: '#00AEEF' } })
-  const inPlaceSaved = dr.saveDraft()
+  const inPlaceSaved = await dr.saveDraft()
   await th.flushThemePersistence()
   check(
     'saveDraft after in-place begin keeps same id, status saved, bumps version, no duplicate',
@@ -801,7 +805,7 @@ async function main() {
   await reset()
   dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { bg: '#12161C' } })
-  const targetX = dr.saveDraft({
+  const targetX = await dr.saveDraft({
     name: 'Target X',
     description: 'desc X',
     author: 'Me',
@@ -827,7 +831,7 @@ async function main() {
   )
   dr.patchDraft({ base_rev: 1, colors: { accent: '#FF0000' } })
   check('in-place patch previews live', th.C.accent === '#FF0000')
-  const baseCancelled = dr.cancelDraft()
+  const baseCancelled = await dr.cancelDraft()
   const xAfterCancel = th.userThemesAtom.get().find((t) => t.id === targetX.id)!
   check(
     'cancelDraft leaves the edited library theme untouched and restores previous active',
@@ -842,7 +846,7 @@ async function main() {
   )
   dr.beginDraft({ base: targetX.id })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#123456' } })
-  const baseSaved = dr.saveDraft()
+  const baseSaved = await dr.saveDraft()
   await th.flushThemePersistence()
   check(
     'saveDraft after beginDraft(base X) updates X and makes it active',
@@ -854,7 +858,7 @@ async function main() {
       baseSaved.theme.author === 'Me' &&
       baseSaved.theme.tags?.join(',') === 'alpha,beta' &&
       baseSaved.theme.version === (xBefore.version ?? 1) + 1 &&
-      th.themeId.get() === targetX.id &&
+      th.themeId.get() === 'relay' &&
       th.userThemesAtom.get().length === 1 &&
       th.listSavedThemes().length === 1,
   )
@@ -863,7 +867,7 @@ async function main() {
   await reset()
   dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#AA0000' } })
-  const pubP = dr.publishDraft({ name: 'Published P' })
+  const pubP = await dr.publishDraft({ name: 'Published P' })
   await th.flushThemePersistence()
   const pubP0 = th.userThemesAtom.get().find((t) => t.id === pubP.id)!
   const pubSession = dr.beginDraft({ base: pubP.id })
@@ -876,7 +880,7 @@ async function main() {
       pubSession.previousActiveId === pubP.id,
   )
   dr.patchDraft({ base_rev: 1, colors: { accent: '#BB0000' } })
-  const pubSaved = dr.saveDraft()
+  const pubSaved = await dr.saveDraft()
   await th.flushThemePersistence()
   check(
     'saveDraft on in-place published theme keeps published status + same id',
@@ -898,7 +902,7 @@ async function main() {
       pubResume.name === 'Published P',
   )
   dr.patchDraft({ base_rev: 1, colors: { accent: '#CC0000' } })
-  const pubAgain = dr.publishDraft()
+  const pubAgain = await dr.publishDraft()
   await th.flushThemePersistence()
   check(
     'publishDraft on in-place published theme updates same id (no duplicate)',
@@ -917,7 +921,7 @@ async function main() {
   await th.setTheme('relay')
   dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#0F0F0F' } })
-  const draftD = dr.saveDraftAsDraft({ name: 'Draft D' })
+  const draftD = await dr.saveDraftAsDraft({ name: 'Draft D' })
   const dOpen = dr.resumeTheme(draftD.id)
   check(
     'resumeTheme(draft D) edits in place keeping same id/name and library entry while open',
@@ -930,7 +934,7 @@ async function main() {
       th.listDraftThemes().length === 1,
   )
   dr.patchDraft({ base_rev: 1, colors: { accent: '#101010' } })
-  const dPromoted = dr.saveDraft()
+  const dPromoted = await dr.saveDraft()
   await th.flushThemePersistence()
   check(
     'saveDraft promotes resumed draft D to saved with same id (no duplicate)',
@@ -940,52 +944,55 @@ async function main() {
       dPromoted.theme.colors.accent === '#101010' &&
       th.listSavedThemes().filter((t) => t.id === draftD.id).length === 1 &&
       !th.listDraftThemes().some((t) => t.id === draftD.id) &&
-      th.themeId.get() === draftD.id,
+      th.themeId.get() === 'relay',
   )
   await reset()
   dr.beginDraft({ as_new: true })
-  const pubKeep = dr.publishDraft({ name: 'Pub Keep' })
+  const pubKeep = await dr.publishDraft({ name: 'Pub Keep' })
   await th.flushThemePersistence()
   dr.beginDraft()
   dr.patchDraft({ base_rev: 1, colors: { accent: '#AB0000' } })
-  const pubKeepSaved = dr.saveDraftAsDraft()
+  const pubKeepSaved = await dr.saveDraftAsDraft()
   await th.flushThemePersistence()
   check(
-    'saveDraftAsDraft on in-place published target keeps published status',
-    pubKeepSaved.id === pubKeep.id &&
-      pubKeepSaved.updated === true &&
-      pubKeepSaved.theme.status === 'published' &&
+    'saveDraftAsDraft on in-place published target forks a draft copy and leaves the target untouched',
+    pubKeepSaved.id !== pubKeep.id &&
+      pubKeepSaved.updated === false &&
+      pubKeepSaved.theme.status === 'draft' &&
       pubKeepSaved.theme.colors.accent === '#AB0000' &&
       th.listPublishedThemes().filter((t) => t.id === pubKeep.id).length === 1 &&
-      th.listSavedThemes().length === 0 &&
+      th.listPublishedThemes().find((t) => t.id === pubKeep.id)?.colors.accent !== '#AB0000' &&
+      th.listDraftThemes().some((t) => t.id === pubKeepSaved.id) &&
       th.draftSessionAtom.get() === null &&
       th.themeId.get() === pubKeep.id &&
-      th.C.accent === '#AB0000',
+      th.C.accent !== '#AB0000',
   )
   await reset()
   dr.beginDraft({ as_new: true })
-  const savedKeep = dr.saveDraft({ name: 'Saved Keep' })
+  const savedKeep = await dr.saveDraft({ name: 'Saved Keep' })
   await th.flushThemePersistence()
   dr.beginDraft()
   dr.patchDraft({ base_rev: 1, colors: { accent: '#AC0000' } })
-  const savedKeepSaved = dr.saveDraftAsDraft()
+  const savedKeepSaved = await dr.saveDraftAsDraft()
   await th.flushThemePersistence()
   check(
-    'saveDraftAsDraft on in-place saved target keeps saved status',
-    savedKeepSaved.id === savedKeep.id &&
-      savedKeepSaved.updated === true &&
-      savedKeepSaved.theme.status === 'saved' &&
+    'saveDraftAsDraft on in-place saved target forks a draft copy and leaves the target untouched',
+    savedKeepSaved.id !== savedKeep.id &&
+      savedKeepSaved.updated === false &&
+      savedKeepSaved.theme.status === 'draft' &&
       savedKeepSaved.theme.colors.accent === '#AC0000' &&
       th.listSavedThemes().filter((t) => t.id === savedKeep.id).length === 1 &&
+      th.listSavedThemes().find((t) => t.id === savedKeep.id)?.colors.accent !== '#AC0000' &&
+      th.listDraftThemes().some((t) => t.id === savedKeepSaved.id) &&
       th.themeId.get() === savedKeep.id &&
-      th.C.accent === '#AC0000',
+      th.C.accent !== '#AC0000',
   )
 
   // 5. Explicit copies (as_new) and builtins create a new draft with a new id.
   await reset()
   dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#AAAAAA' } })
-  const originalX = dr.saveDraft({ name: 'Original X' })
+  const originalX = await dr.saveDraft({ name: 'Original X' })
   await th.flushThemePersistence()
   const originalXDef = th.userThemesAtom.get().find((t) => t.id === originalX.id)!
   const copySession = dr.beginDraft({ base: originalX.id, as_new: true })
@@ -999,7 +1006,7 @@ async function main() {
       th.draftSessionAtom.get()?.editingId === undefined,
   )
   dr.patchDraft({ base_rev: 1, colors: { accent: '#BBBBBB' } })
-  const copySaved = dr.saveDraft({ name: 'Copy One' })
+  const copySaved = await dr.saveDraft({ name: 'Copy One' })
   await th.flushThemePersistence()
   check(
     'saving an as_new copy creates new id leaving original untouched',
@@ -1010,7 +1017,7 @@ async function main() {
       th.userThemesAtom.get().find((t) => t.id === originalX.id)?.name === 'Original X' &&
       th.userThemesAtom.get().find((t) => t.id === copySaved.id)?.colors.accent === '#BBBBBB',
   )
-  const copyResume = dr.resumeTheme(originalX.id, { as_new: true })
+  const copyResume = dr.beginDraft({ base: originalX.id, as_new: true })
   check(
     'resumeTheme(user, {as_new:true}) creates Remix copy with no editingId',
     copyResume.editingId === undefined &&
@@ -1018,20 +1025,20 @@ async function main() {
       copyResume.name === 'Original X Remix' &&
       copyResume.basedOn === originalX.id,
   )
-  dr.cancelDraft()
+  await dr.cancelDraft()
   expectThrow(
     () => dr.beginDraft({ base: originalX.id, as_new: 'yes' as any }),
     /Invalid as_new/,
   )
   expectThrow(
-    () => dr.resumeTheme(originalX.id, { as_new: 'yes' as any }),
+    () => dr.beginDraft({ base: originalX.id, as_new: 'yes' as any }),
     /Invalid as_new/,
   )
 
   // 6. Draft backup persists editingId/editingStatus.
   await reset()
   dr.beginDraft({ as_new: true })
-  const backupTarget = dr.saveDraft({ name: 'Backup Target' })
+  const backupTarget = await dr.saveDraft({ name: 'Backup Target' })
   await th.flushThemePersistence()
   await th.setTheme('relay')
   dr.beginDraft({ base: backupTarget.id })
@@ -1043,14 +1050,14 @@ async function main() {
       persistedBackup?.editingId === backupTarget.id &&
       persistedBackup?.editingStatus === 'saved',
   )
-  dr.cancelDraft()
+  await dr.cancelDraft()
   await th.flushThemePersistence()
 
   // 7. loadTheme folding of an in-place backup never clobbers the target theme.
   store = await reset()
   dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#111111' } })
-  const crashTarget = dr.saveDraft({ name: 'Crash Target' })
+  const crashTarget = await dr.saveDraft({ name: 'Crash Target' })
   await th.flushThemePersistence()
   const crashBackup: ThemeDraftSession = {
     id: crashTarget.id,
@@ -1076,7 +1083,7 @@ async function main() {
   await th.loadTheme()
   await th.flushThemePersistence()
   const targetAfterBoot = th.userThemesAtom.get().find((t) => t.id === crashTarget.id)!
-  const crashDraft = th.listDraftThemes().find((t) => t.name === 'Crash Edit')
+  const crashDraft = th.listDraftThemes().find((t) => t.colors.accent === '#ABCDEF')
   check(
     'loadTheme folds in-place backup into a new draft without overwriting target',
     targetAfterBoot.status === 'saved' &&
@@ -1092,7 +1099,7 @@ async function main() {
   // deleteUserTheme restores mocheme when active.
   store = await reset()
   dr.beginDraft({ as_new: true })
-  const toDelete = dr.saveDraft({ name: 'Delete Me' })
+  const toDelete = await dr.saveDraft({ name: 'Delete Me' })
   await th.flushThemePersistence()
   check('delete precondition: saved theme active', th.themeId.get() === toDelete.id)
   dr.deleteUserTheme(toDelete.id)
@@ -1126,7 +1133,7 @@ async function main() {
   store = await reset()
   dr.beginDraft({ as_new: true })
   dr.patchDraft({ base_rev: 1, colors: { accent: '#222222' } })
-  const stashTarget = dr.saveDraft({ name: 'Stash Target' })
+  const stashTarget = await dr.saveDraft({ name: 'Stash Target' })
   await th.flushThemePersistence()
   const stashVersion = stashTarget.theme.version ?? 1
   dr.beginDraft()
@@ -1134,39 +1141,48 @@ async function main() {
   await th.setTheme('relay')
   await th.flushThemePersistence()
   const stashedTarget = th.userThemesAtom.get().find((t) => t.id === stashTarget.id)!
+  const stashCopy = th.listDraftThemes().find((t) => t.colors.accent === '#333333')
   check(
-    'setTheme stashes an in-place saved edit back to the same id/status (no duplicate draft)',
+    'setTheme stashes an in-place saved edit as a new draft copy and leaves the target untouched',
     th.themeId.get() === 'relay' &&
       th.C.accent === rr.colors.accent &&
-      th.listDraftThemes().length === 0 &&
-      th.userThemesAtom.get().length === 1 &&
+      th.userThemesAtom.get().length === 2 &&
+      th.listSavedThemes().length === 1 &&
+      th.listDraftThemes().length === 1 &&
       stashedTarget.id === stashTarget.id &&
       stashedTarget.status === 'saved' &&
       stashedTarget.name === 'Stash Target' &&
-      stashedTarget.colors.accent === '#333333' &&
-      stashedTarget.version === stashVersion + 1 &&
+      stashedTarget.colors.accent === '#222222' &&
+      stashedTarget.version === stashVersion &&
+      !!stashCopy &&
+      stashCopy.id !== stashTarget.id &&
+      stashCopy.name === 'Stash Target (unsaved edits)' &&
+      stashCopy.status === 'draft' &&
       !store.map.has(th.themeStorageKeys.draftBackup),
   )
   store = await reset()
   dr.beginDraft({ as_new: true })
-  const stashPub = dr.publishDraft({ name: 'Stash Pub' })
+  const stashPub = await dr.publishDraft({ name: 'Stash Pub' })
   await th.flushThemePersistence()
   dr.beginDraft()
   dr.patchDraft({ base_rev: 1, colors: { accent: '#444444' } })
   await th.setTheme('relay')
   await th.flushThemePersistence()
   const stashedPub = th.userThemesAtom.get().find((t) => t.id === stashPub.id)!
+  const pubCopy = th.listDraftThemes().find((t) => t.colors.accent === '#444444')
   check(
-    'setTheme stashes an in-place published edit preserving published status',
+    'setTheme stashes an in-place published edit as a draft copy and leaves the published theme untouched',
     stashedPub.status === 'published' &&
-      stashedPub.colors.accent === '#444444' &&
+      stashedPub.colors.accent !== '#444444' &&
       th.listPublishedThemes().filter((t) => t.id === stashPub.id).length === 1 &&
       th.listSavedThemes().length === 0 &&
-      th.listDraftThemes().length === 0,
+      !!pubCopy &&
+      pubCopy.id !== stashPub.id &&
+      pubCopy.status === 'draft',
   )
   store = await reset()
   dr.beginDraft({ as_new: true })
-  const stashDraft = dr.saveDraftAsDraft({ name: 'Stash Draft' })
+  const stashDraft = await dr.saveDraftAsDraft({ name: 'Stash Draft' })
   await th.flushThemePersistence()
   const stashDraftResumed = dr.resumeTheme(stashDraft.id)
   check('stash precondition: resumed draft edits in place', stashDraftResumed.editingId === stashDraft.id)
@@ -1174,11 +1190,15 @@ async function main() {
   await th.setTheme('relay')
   await th.flushThemePersistence()
   const stashedDraft = th.listDraftThemes().find((t) => t.id === stashDraft.id)!
+  const draftCopy = th.listDraftThemes().find((t) => t.colors.accent === '#555555')
   check(
-    'setTheme stashes an in-place draft edit preserving draft status',
+    'setTheme stashes an in-place draft edit as a second draft copy and leaves the original draft untouched',
     stashedDraft.status === 'draft' &&
-      stashedDraft.colors.accent === '#555555' &&
-      th.listDraftThemes().length === 1 &&
+      stashedDraft.colors.accent !== '#555555' &&
+      !!draftCopy &&
+      draftCopy.id !== stashDraft.id &&
+      draftCopy.status === 'draft' &&
+      th.listDraftThemes().length === 2 &&
       th.listSavedThemes().length === 0,
   )
 
@@ -1259,7 +1279,10 @@ async function main() {
   const transparentReport = th.contrastReport(transparentTheme)
   const accentPair = transparentReport.pairs.find((p) => p.label === 'accent/onAccent')!
   check('rgba/transparent pairs get null ratio and are skipped from warnings', accentPair.ratio === null && accentPair.aa === false && !transparentReport.warnings.some((w) => w.includes('accent/onAccent')))
-  check('contrastReport has all 8 requested pairs', lowReport.pairs.map((p) => p.label).join(',') === 'text/bg,textDim/bg,textMuted/bg,accent/onAccent,accentText/bg,red/bg,amber/bg,green/bg')
+  check(
+    'contrastReport checks real surfaces (cards, inputs, bubbles, accents)',
+    ['text/bg', 'text/bgCard', 'text/inputBg', 'userText/userBubble', 'accent/onAccent', 'accent/bg', 'green/bgCard'].every((label) => lowReport.pairs.some((p) => p.label === label)),
+  )
 
   // ── RPC handler payloads ─────────────────────────────────────────────────
   await reset()
@@ -1287,17 +1310,19 @@ async function main() {
       !!stateOut.state.guide.shapeLimits.tileSize &&
       !stateOut.state.guide.shapeLimits.fontScale &&
       /theme_get_state/.test(stateOut.state.guide.workflow) &&
-      /theme_save/.test(stateOut.state.guide.workflow) &&
-      /IN PLACE/.test(stateOut.state.guide.intro) &&
-      /IN PLACE/.test(stateOut.state.guide.workflow) &&
-      /do not create a new theme/.test(stateOut.state.guide.intro) &&
-      /do not create a new theme/.test(stateOut.state.guide.workflow) &&
-      /as_new=true/.test(stateOut.state.guide.intro) &&
-      /as_new=true/.test(stateOut.state.guide.workflow) &&
-      /theme_resume/.test(stateOut.state.guide.workflow) &&
-      /theme_reset/.test(stateOut.state.guide.intro) &&
+      /theme_create/.test(stateOut.state.guide.workflow) &&
+      /theme_edit/.test(stateOut.state.guide.workflow) &&
+      /theme_commit/.test(stateOut.state.guide.workflow) &&
+      /theme_apply/.test(stateOut.state.guide.workflow) &&
+      /theme_delete/.test(stateOut.state.guide.workflow) &&
       /theme_reset/.test(stateOut.state.guide.workflow) &&
-      /builtin/.test(stateOut.state.guide.intro) &&
+      /theme_suggest/.test(stateOut.state.guide.workflow) &&
+      /theme_critique/.test(stateOut.state.guide.workflow) &&
+      /theme_preview/.test(stateOut.state.guide.workflow) &&
+      Array.isArray(stateOut.state.guide.styles) &&
+      stateOut.state.guide.styles.some((p: any) => p.id === 'cozy') &&
+      stateOut.state.guide.seeds.includes('accent') &&
+      !!stateOut.state.guide.nudge &&
       !/cannot be edited in place/.test(stateOut.state.guide.intro) &&
       stateOut.state.guide.fonts.bundled.includes('lora') &&
       stateOut.state.guide.fonts.bundled.includes('fira-code') &&
@@ -1307,13 +1332,13 @@ async function main() {
       stateOut.state.guide.workspace.guest.images === '/workspace/moch-theme/images/' &&
       stateOut.state.guide.workspace.guest.icons === '/workspace/moch-theme/icons/<packName>/' &&
       stateOut.state.guide.tools.includes('theme_reset') &&
-      stateOut.state.guide.tools.length === 13 &&
+      stateOut.state.guide.tools.length === 22 &&
       stateOut.state.themes.published.some((t: any) => t.id === 'relay' && t.builtin === true && t.overridden === false && t.appearance === 'dark') &&
       stateOut.state.themes.published.some((t: any) => t.id === 'daylight' && t.appearance === 'light') &&
-      stateOut.state.contrast.pairs.length === 8,
+      stateOut.state.contrast.pairs.length === 14,
   )
 
-  const beginRes = rpc('theme_begin', { name: 'Agent Theme', as_new: true })
+  const beginRes = await rpc('theme_begin', { name: 'Agent Theme', as_new: true })
   const beginOut = parseOk(beginRes, 'theme_begin')
   check(
     'theme_begin as_new creates draft state applied live (no editing target) with extras',
@@ -1332,16 +1357,18 @@ async function main() {
       beginOut.state.draft.icons.pack === 'lucide' &&
       beginOut.message.includes('builtin "Mocheme"'),
   )
-  const beginAgain = parseOk(rpc('theme_begin', {}), 'theme_begin again')
+  parseOk(await rpc('theme_patch', { base_rev: 1, colors: { accent: '#ABCDEF' } }), 'theme_patch before stash')
+  const beginAgain = parseOk(await rpc('theme_begin', {}), 'theme_begin again')
   check(
-    'second theme_begin returns resumed=true with same draft',
-    beginAgain.resumed === true &&
-      beginAgain.state.draft.id === beginOut.state.draft.id &&
+    'second theme_begin stashes the open draft and starts a new one',
+    beginAgain.resumed === false &&
+      beginAgain.stashed === true &&
+      beginAgain.state.draft.id !== beginOut.state.draft.id &&
       beginAgain.state.draft.revision === 1 &&
-      beginAgain.message.includes('already open'),
+      (await th.flushThemePersistence(), th.listDraftThemes().some((t) => t.name === 'Agent Theme (unsaved edits)')),
   )
 
-  const patchOut = parseOk(rpc('theme_patch', { base_rev: 1, colors: { accent: '#00FF00' }, shapes: { radiusCard: 30 } }), 'theme_patch')
+  const patchOut = parseOk(await rpc('theme_patch', { base_rev: 1, colors: { accent: '#00FF00' }, shapes: { radiusCard: 30 } }), 'theme_patch')
   check(
     'theme_patch response includes changed diff, warnings, contrast, revision, resolved tokens',
     patchOut.revision === 2 &&
@@ -1350,29 +1377,29 @@ async function main() {
       patchOut.changed.colors.accentSoft?.to === 'rgba(0,255,0,0.12)' &&
       patchOut.changed.shapes.radiusCard.to === 30 &&
       Array.isArray(patchOut.warnings) &&
-      patchOut.contrast.pairs.length === 8 &&
-      patchOut.state.draft.colors.accent === '#00FF00' &&
-      patchOut.state.draft.shapes.radiusCard === 30 &&
+      patchOut.contrast.pairs.length === 14 &&
+      patchOut.draft.colors.accent === '#00FF00' &&
+      patchOut.draft.shapes.radiusCard === 30 &&
       th.C.accent === '#00FF00',
   )
 
-  const conflictRes = rpc('theme_patch', { base_rev: 1, colors: { bg: '#000000' } })
+  const conflictRes = await rpc('theme_patch', { base_rev: 1, colors: { bg: '#000000' } })
   check(
     'theme_patch conflict returns is_error text with Revision conflict + current revision',
     conflictRes.is_error === true && conflictRes.text.includes('Revision conflict') && conflictRes.text.includes('2') && th.C.bg === '#0C0A18',
   )
 
-  const validateOut = parseOk(rpc('theme_validate'), 'theme_validate')
-  check('theme_validate returns contrast + warnings without erroring', validateOut.valid === true && validateOut.target === 'draft' && validateOut.contrast.pairs.length === 8 && Array.isArray(validateOut.warnings))
-  const validateCandidate = parseOk(rpc('theme_validate', { colors: { bg: '#666666', text: '#777777' } }), 'theme_validate candidate')
+  const validateOut = parseOk(await rpc('theme_validate'), 'theme_validate')
+  check('theme_validate returns contrast + warnings without erroring', validateOut.valid === true && validateOut.target === 'draft' && validateOut.contrast.pairs.length === 14 && validateOut.valid === (validateOut.warnings.length === 0) && Array.isArray(validateOut.warnings))
+  const validateCandidate = parseOk(await rpc('theme_validate', { colors: { bg: '#666666', text: '#777777' } }), 'theme_validate candidate')
   check('theme_validate candidate reports low-contrast warnings without applying', validateCandidate.warnings.some((w: string) => w.includes('text/bg')) && th.C.bg === '#0C0A18')
 
-  const undoOut = parseOk(rpc('theme_undo'), 'theme_undo')
-  check('theme_undo RPC restores state', undoOut.state.draft.revision === 3 && undoOut.state.draft.canRedo === true && undoOut.state.draft.colors.accent === '#F79236')
-  const redoOut = parseOk(rpc('theme_redo'), 'theme_redo')
-  check('theme_redo RPC reapplies state', redoOut.state.draft.revision === 4 && redoOut.state.draft.colors.accent === '#00FF00' && redoOut.state.draft.canRedo === false)
+  const undoOut = parseOk(await rpc('theme_undo'), 'theme_undo')
+  check('theme_undo RPC restores state', undoOut.draft.revision === 3 && undoOut.draft.canRedo === true && undoOut.draft.colors.accent === '#F79236')
+  const redoOut = parseOk(await rpc('theme_redo'), 'theme_redo')
+  check('theme_redo RPC reapplies state', redoOut.draft.revision === 4 && redoOut.draft.colors.accent === '#00FF00' && redoOut.draft.canRedo === false)
 
-  const saveDraftOut = parseOk(rpc('theme_save_draft', { name: 'Agent Draft' }), 'theme_save_draft')
+  const saveDraftOut = parseOk(await rpc('theme_save_draft', { name: 'Agent Draft' }), 'theme_save_draft')
   check(
     'theme_save_draft restores previous active and closes draft',
     saveDraftOut.updated === false &&
@@ -1381,7 +1408,7 @@ async function main() {
       saveDraftOut.state.active.id === 'mocheme' &&
       th.themeId.get() === 'mocheme',
   )
-  const listOut = parseOk(rpc('theme_list'), 'theme_list')
+  const listOut = parseOk(await rpc('theme_list'), 'theme_list')
   check(
     'theme_list returns published/saved/drafts summaries',
     Array.isArray(listOut.published) &&
@@ -1389,7 +1416,7 @@ async function main() {
       listOut.drafts.some((t: any) => t.id === saveDraftOut.id),
   )
 
-  const resumeOut = parseOk(rpc('theme_resume', { id: saveDraftOut.id }), 'theme_resume')
+  const resumeOut = parseOk(await rpc('theme_resume', { id: saveDraftOut.id }), 'theme_resume')
   check(
     'theme_resume on saved draft edits in place keeping the library entry',
     resumeOut.id === saveDraftOut.id &&
@@ -1402,21 +1429,22 @@ async function main() {
       resumeOut.state.draft?.editing?.id === saveDraftOut.id &&
       resumeOut.state.themes.drafts.some((t: any) => t.id === saveDraftOut.id),
   )
-  const saveOut = parseOk(rpc('theme_save', { name: 'Agent Saved' }), 'theme_save')
+  const saveOut = parseOk(await rpc('theme_save', { name: 'Agent Saved' }), 'theme_save')
   check(
     'theme_save promotes resumed draft in place (same id, updated=true, active)',
     saveOut.id === saveDraftOut.id &&
       saveOut.updated === true &&
       saveOut.theme.status === 'saved' &&
-      saveOut.state.active.id === saveOut.id &&
+      saveOut.state.active.id === 'mocheme' &&
       saveOut.state.draft === null &&
       saveOut.state.themes.saved.filter((t: any) => t.id === saveOut.id).length === 1 &&
       !saveOut.state.themes.drafts.some((t: any) => t.id === saveOut.id),
   )
 
-  rpc('theme_begin', {})
-  rpc('theme_patch', { base_rev: 1, colors: { accent: '#FF0088' } })
-  const publishOut = parseOk(rpc('theme_publish', { name: 'Agent Published' }), 'theme_publish')
+  await th.setTheme(saveOut.id)
+  await rpc('theme_edit', { id: saveOut.id })
+  await rpc('theme_patch', { base_rev: 1, colors: { accent: '#FF0088' } })
+  const publishOut = parseOk(await rpc('theme_publish', { name: 'Agent Published' }), 'theme_publish')
   check(
     'theme_publish updates in-place theme same id and appears in published list once',
     publishOut.id === saveOut.id &&
@@ -1428,9 +1456,9 @@ async function main() {
       publishOut.state.active.id === publishOut.id,
   )
 
-  rpc('theme_begin', {})
-  rpc('theme_patch', { base_rev: 1, colors: { bg: '#222222' } })
-  const cancelOut = parseOk(rpc('theme_cancel'), 'theme_cancel')
+  await rpc('theme_edit', { id: publishOut.id })
+  await rpc('theme_patch', { base_rev: 1, colors: { bg: '#222222' } })
+  const cancelOut = parseOk(await rpc('theme_cancel'), 'theme_cancel')
   check(
     'theme_cancel restores previous active',
     cancelOut.restoredId === publishOut.id &&
@@ -1441,24 +1469,24 @@ async function main() {
 
   // ── RPC in-place editing flows ───────────────────────────────────────────
   await reset()
-  const rpcBeginNew = parseOk(rpc('theme_begin', { name: 'RPC Base', as_new: true }), 'rpc theme_begin new')
+  const rpcBeginNew = parseOk(await rpc('theme_begin', { name: 'RPC Base', as_new: true }), 'rpc theme_begin new')
   check(
     'rpc theme_begin as_new builtin draft has editing=null',
     rpcBeginNew.state.draft.editing === null &&
       rpcBeginNew.editing === null &&
       rpcBeginNew.message.includes('copied from builtin'),
   )
-  parseOk(rpc('theme_patch', { base_rev: 1, colors: { accent: '#112233' } }), 'rpc base patch')
-  const rpcSavedNew = parseOk(rpc('theme_save'), 'rpc save base')
+  parseOk(await rpc('theme_patch', { base_rev: 1, colors: { accent: '#112233' } }), 'rpc base patch')
+  const rpcSavedNew = parseOk(await rpc('theme_save'), 'rpc save base')
   const rpcBaseId = rpcSavedNew.id
   check(
     'rpc theme_save new draft returns updated=false',
     rpcSavedNew.updated === false && rpcSavedNew.theme.status === 'saved',
   )
 
-  const rpcBeginInPlace = parseOk(rpc('theme_begin', { base: rpcBaseId }), 'rpc theme_begin saved in place')
+  const rpcBeginInPlace = parseOk(await rpc('theme_edit', { id: rpcBaseId }), 'rpc theme_edit saved in place')
   check(
-    'rpc theme_begin with base saved edits in place: message, editing state, same id',
+    'rpc theme_edit with saved id edits in place: message, editing state, same id',
     rpcBeginInPlace.resumed === false &&
       rpcBeginInPlace.message.includes('Editing theme') &&
       rpcBeginInPlace.message.includes('in place') &&
@@ -1472,14 +1500,14 @@ async function main() {
       rpcBeginInPlace.state.draft.editing?.in_place === true,
   )
   const rpcPatchInPlace = parseOk(
-    rpc('theme_patch', { base_rev: 1, colors: { accent: '#445566' } }),
+    await rpc('theme_patch', { base_rev: 1, colors: { accent: '#445566' } }),
     'rpc in-place patch',
   )
   check(
     'rpc theme_patch shows editing target',
-    rpcPatchInPlace.state.draft.editing?.id === rpcBaseId && rpcPatchInPlace.editing?.id === rpcBaseId,
+    rpcPatchInPlace.draft.editing?.id === rpcBaseId && rpcPatchInPlace.editing?.id === rpcBaseId,
   )
-  const rpcSaveInPlace = parseOk(rpc('theme_save', {}), 'rpc theme_save in place')
+  const rpcSaveInPlace = parseOk(await rpc('theme_save', {}), 'rpc theme_save in place')
   check(
     'rpc theme_save on in-place draft returns same id and updated=true',
     rpcSaveInPlace.id === rpcBaseId &&
@@ -1491,7 +1519,7 @@ async function main() {
       rpcSaveInPlace.state.themes.saved.filter((t: any) => t.id === rpcBaseId).length === 1,
   )
 
-  const rpcResumeSaved = parseOk(rpc('theme_resume', { id: rpcBaseId }), 'rpc theme_resume saved in place')
+  const rpcResumeSaved = parseOk(await rpc('theme_resume', { id: rpcBaseId }), 'rpc theme_resume saved in place')
   check(
     'rpc theme_resume saved edits in place',
     rpcResumeSaved.id === rpcBaseId &&
@@ -1500,15 +1528,15 @@ async function main() {
       rpcResumeSaved.editing?.status === 'saved' &&
       rpcResumeSaved.state.draft.editing?.in_place === true,
   )
-  parseOk(rpc('theme_cancel'), 'rpc cancel saved resume')
+  parseOk(await rpc('theme_cancel'), 'rpc cancel saved resume')
 
-  const rpcBeginPublish = parseOk(rpc('theme_begin', {}), 'rpc theme_begin active saved in place')
+  const rpcBeginPublish = parseOk(await rpc('theme_edit', { id: rpcBaseId }), 'rpc theme_edit active saved in place')
   check(
-    'rpc theme_begin no base edits active saved theme in place',
+    'rpc theme_edit with saved id edits active saved theme in place',
     rpcBeginPublish.state.draft.editing?.id === rpcBaseId && rpcBeginPublish.message.includes('in place'),
   )
-  parseOk(rpc('theme_patch', { base_rev: 1, colors: { accent: '#667788' } }), 'rpc publish prep patch')
-  const rpcPublishInPlace = parseOk(rpc('theme_publish', {}), 'rpc theme_publish in place')
+  parseOk(await rpc('theme_patch', { base_rev: 1, colors: { accent: '#667788' } }), 'rpc publish prep patch')
+  const rpcPublishInPlace = parseOk(await rpc('theme_publish', {}), 'rpc theme_publish in place')
   check(
     'rpc theme_publish on in-place theme updates same id/status published',
     rpcPublishInPlace.id === rpcBaseId &&
@@ -1518,7 +1546,7 @@ async function main() {
       rpcPublishInPlace.state.themes.published.filter((t: any) => t.id === rpcBaseId).length === 1 &&
       rpcPublishInPlace.state.themes.saved.every((t: any) => t.id !== rpcBaseId),
   )
-  const rpcResumePub = parseOk(rpc('theme_resume', { id: rpcBaseId }), 'rpc theme_resume published in place')
+  const rpcResumePub = parseOk(await rpc('theme_resume', { id: rpcBaseId }), 'rpc theme_resume published in place')
   check(
     'rpc theme_resume published edits in place with published status',
     rpcResumePub.id === rpcBaseId &&
@@ -1526,9 +1554,9 @@ async function main() {
       rpcResumePub.editing?.status === 'published' &&
       rpcResumePub.state.draft.editing?.in_place === true,
   )
-  parseOk(rpc('theme_cancel'), 'rpc cancel published resume')
+  parseOk(await rpc('theme_cancel'), 'rpc cancel published resume')
 
-  const rpcCopyBegin = parseOk(rpc('theme_begin', { base: rpcBaseId, as_new: true }), 'rpc theme_begin as_new')
+  const rpcCopyBegin = parseOk(await rpc('theme_begin', { base: rpcBaseId, as_new: true }), 'rpc theme_begin as_new')
   check(
     'rpc theme_begin as_new creates a new draft copy with editing=null',
     rpcCopyBegin.editing === null &&
@@ -1537,8 +1565,8 @@ async function main() {
       rpcCopyBegin.state.draft.name === 'RPC Base Remix' &&
       rpcCopyBegin.message.includes('copied from'),
   )
-  parseOk(rpc('theme_patch', { base_rev: 1, colors: { accent: '#8899AA' } }), 'rpc copy patch')
-  const rpcCopySaved = parseOk(rpc('theme_save', { name: 'RPC Copy' }), 'rpc copy save')
+  parseOk(await rpc('theme_patch', { base_rev: 1, colors: { accent: '#8899AA' } }), 'rpc copy patch')
+  const rpcCopySaved = parseOk(await rpc('theme_save', { name: 'RPC Copy' }), 'rpc copy save')
   check(
     'rpc saving as_new copy creates a new id leaving original untouched',
     rpcCopySaved.id !== rpcBaseId &&
@@ -1547,7 +1575,7 @@ async function main() {
       rpcCopySaved.state.themes.saved.filter((t: any) => t.id === rpcCopySaved.id).length === 1,
   )
   const rpcCopyResume = parseOk(
-    rpc('theme_resume', { id: rpcBaseId, as_new: true }),
+    await rpc('theme_resume', { id: rpcBaseId, as_new: true }),
     'rpc theme_resume as_new',
   )
   check(
@@ -1557,12 +1585,12 @@ async function main() {
       rpcCopyResume.id !== rpcBaseId &&
       rpcCopyResume.state.draft.name === 'RPC Base Remix',
   )
-  parseOk(rpc('theme_cancel'), 'rpc cancel as_new')
+  parseOk(await rpc('theme_cancel'), 'rpc cancel as_new')
 
   await th.setTheme('relay')
-  const rpcBuiltinBegin = parseOk(rpc('theme_begin', { base: 'daylight' }), 'rpc theme_begin builtin')
+  const rpcBuiltinBegin = parseOk(await rpc('theme_edit', { id: 'daylight' }), 'rpc theme_edit builtin')
   check(
-    'rpc theme_begin base=builtin edits in place with override notice',
+    'rpc theme_edit builtin edits in place with override notice',
     rpcBuiltinBegin.resumed === false &&
       rpcBuiltinBegin.editing?.id === 'daylight' &&
       rpcBuiltinBegin.editing?.status === 'published' &&
@@ -1578,43 +1606,44 @@ async function main() {
       rpcBuiltinBegin.message.includes('builtin') &&
       rpcBuiltinBegin.message.includes('theme_reset'),
   )
-  parseOk(rpc('theme_cancel'), 'rpc cancel builtin')
-  const rpcBadAsNew = rpc('theme_begin', { as_new: 'yes' })
+  parseOk(await rpc('theme_cancel'), 'rpc cancel builtin')
+  const rpcBadAsNew = await rpc('theme_begin', { as_new: 'yes' })
   check(
     'rpc theme_begin rejects non-boolean as_new',
     rpcBadAsNew.is_error === true && rpcBadAsNew.text.includes('Invalid as_new'),
   )
-  const rpcBadResumeAsNew = rpc('theme_resume', { id: rpcBaseId, as_new: 1 })
+  const rpcBadResumeAsNew = await rpc('theme_resume', { id: rpcBaseId, as_new: 1 })
   check(
     'rpc theme_resume rejects non-boolean as_new',
     rpcBadResumeAsNew.is_error === true && rpcBadResumeAsNew.text.includes('Invalid as_new'),
   )
 
-  // Error paths with no draft.
+  // Error paths with no draft and no committed history.
+  th._clearCommitHistoryForTests()
   for (const tool of ['theme_patch', 'theme_undo', 'theme_redo', 'theme_save', 'theme_save_draft', 'theme_publish', 'theme_cancel']) {
-    const err = rpc(tool, {})
+    const err = await rpc(tool, {})
     check(`${tool} without a draft returns helpful error`, err.is_error === true && err.text.includes('No theme draft is open') && err.text.includes('theme_begin'), err.text)
   }
-  rpc('theme_begin', {})
-  const badColor = rpc('theme_patch', { base_rev: 1, colors: { accent: 'nope' } })
+  await rpc('theme_begin', {})
+  const badColor = await rpc('theme_patch', { base_rev: 1, colors: { accent: 'nope' } })
   check('theme_patch invalid color returns descriptive error', badColor.is_error === true && badColor.text.includes('accent') && badColor.text.includes('#RGB'))
-  const badToken = rpc('theme_patch', { base_rev: 1, colors: { nope: '#fff' } })
+  const badToken = await rpc('theme_patch', { base_rev: 1, colors: { nope: '#fff' } })
   check('theme_patch unknown token returns error naming valid tokens', badToken.is_error === true && badToken.text.includes('Unknown color token "nope"') && badToken.text.includes('accent'))
-  const badShape = rpc('theme_patch', { base_rev: 1, shapes: { assistantCard: 'yes' } })
+  const badShape = await rpc('theme_patch', { base_rev: 1, shapes: { assistantCard: 'yes' } })
   check('theme_patch invalid shape returns descriptive error', badShape.is_error === true && badShape.text.includes('assistantCard') && badShape.text.includes('boolean'))
-  rpc('theme_cancel')
-  const badResume = rpc('theme_resume', { id: 'does-not-exist' })
+  await rpc('theme_cancel')
+  const badResume = await rpc('theme_resume', { id: 'does-not-exist' })
   check('theme_resume unknown id returns error', badResume.is_error === true && badResume.text.includes('Unknown theme'))
-  const missingResume = rpc('theme_resume', {})
+  const missingResume = await rpc('theme_resume', {})
   check('theme_resume missing id returns error', missingResume.is_error === true && missingResume.text.includes('"id"'))
 
-  const unknownTool = rpc('theme_bogus')
+  const unknownTool = await rpc('theme_bogus')
   check('unknown tool returns error listing available tools', unknownTool.is_error === true && unknownTool.text.includes('Available tools') && unknownTool.text.includes('theme_get_state') && unknownTool.text.includes('theme_list') && unknownTool.text.includes('theme_reset'))
-  const malformed = ag.handleThemeRpcPayload('{not json')
+  const malformed = await ag.handleThemeRpcPayload('{not json')
   check('malformed payload returns is_error without throwing', malformed.is_error === true && malformed.text.includes('Invalid theme request JSON'))
-  const notObj = ag.handleThemeRpcPayload('[]')
+  const notObj = await ag.handleThemeRpcPayload('[]')
   check('non-object payload returns is_error', notObj.is_error === true && notObj.text.includes('Invalid theme request'))
-  const noTool = ag.handleThemeRpcPayload('{}')
+  const noTool = await ag.handleThemeRpcPayload('{}')
   check('missing tool returns is_error', noTool.is_error === true && noTool.text.includes('"tool"'))
 
   // ── Expanded extras: fonts/wallpaper/icons live draft + persistence ──────
@@ -1715,7 +1744,7 @@ async function main() {
       th.T.icons.pack === 'lucide' &&
       th.S.mochiIcons === true,
   )
-  dr.cancelDraft()
+  await dr.cancelDraft()
   await th.flushThemePersistence()
 
   store = await reset()
@@ -1727,7 +1756,7 @@ async function main() {
     wallpaper: { kind: 'image', source: 'custom:images/bg.png', shade: 0.5, opacity: 0.8 },
     icons: { pack: 'custom:icons/MyPack' },
   })
-  const extrasSaved = dr.saveDraft({ name: 'Extras Saved' })
+  const extrasSaved = await dr.saveDraft({ name: 'Extras Saved' })
   await th.flushThemePersistence()
   const persistedLib = JSON.parse(store.map.get(th.themeStorageKeys.library) ?? '[]').find(
     (t: ThemeDefinition) => t.id === extrasSaved.id,
@@ -1859,7 +1888,7 @@ async function main() {
       th.FF.regular === 'Lora_400Regular' &&
       !th.isThemeOverridden('daylight'),
   )
-  const overrideSaved = dr.saveDraft()
+  const overrideSaved = await dr.saveDraft()
   await th.flushThemePersistence()
   check(
     'saveDraft on builtin stores published override under same id (builtin/overridden)',
@@ -1928,7 +1957,7 @@ async function main() {
   )
   dr.beginDraft()
   dr.patchDraft({ base_rev: 1, colors: { accent: '#003366' } })
-  const overrideTwo = dr.saveDraft()
+  const overrideTwo = await dr.saveDraft()
   check(
     'precondition: builtin override saved again',
     overrideTwo.id === 'daylight' && th.isThemeOverridden('daylight'),
@@ -1955,7 +1984,7 @@ async function main() {
       builtinCopy.wallpaper.kind === 'none' &&
       !th.isThemeOverridden('daylight'),
   )
-  dr.cancelDraft()
+  await dr.cancelDraft()
   expectThrow(() => th.resetTheme('custom-nope'), /only builtin theme ids/)
   store = await reset()
   await th.setTheme('daylight')
@@ -1968,28 +1997,30 @@ async function main() {
   await th.setTheme('relay')
   await th.flushThemePersistence()
   const stashedOverride = th.userThemesAtom.get().find((t) => t.id === 'daylight')
+  const stashedBuiltinCopy = th.listDraftThemes().find((t) => t.colors.accent === '#004488')
   check(
-    'setTheme stashes an in-place builtin edit as a published override',
+    'setTheme stashes an in-place builtin edit as a draft copy and leaves the builtin untouched',
     th.themeId.get() === 'relay' &&
-      !!stashedOverride &&
-      stashedOverride.builtin === true &&
-      stashedOverride.overridden === true &&
-      stashedOverride.status === 'published' &&
-      stashedOverride.colors.accent === '#004488' &&
-      stashedOverride.wallpaper?.kind === 'preset' &&
-      stashedOverride.wallpaper.preset === 'forest' &&
-      th.isThemeOverridden('daylight') &&
+      !stashedOverride &&
+      !th.isThemeOverridden('daylight') &&
+      !!stashedBuiltinCopy &&
+      stashedBuiltinCopy.id !== 'daylight' &&
+      stashedBuiltinCopy.status === 'draft' &&
+      stashedBuiltinCopy.name === 'Daylight (unsaved edits)' &&
+      stashedBuiltinCopy.colors.accent === '#004488' &&
+      stashedBuiltinCopy.wallpaper?.kind === 'preset' &&
+      stashedBuiltinCopy.wallpaper.preset === 'forest' &&
       th.listPublishedThemes().filter((t) => t.id === 'daylight').length === 1,
   )
 
   // ── RPC expanded extras + theme_reset ────────────────────────────────────
   await reset()
   const rpcExtrasBegin = parseOk(
-    rpc('theme_begin', { name: 'Extras RPC', as_new: true }),
+    await rpc('theme_begin', { name: 'Extras RPC', as_new: true }),
     'rpc extras begin',
   )
   const rpcExtrasPatch = parseOk(
-    rpc('theme_patch', {
+    await rpc('theme_patch', {
       base_rev: 1,
       fonts: { body: 'lora', mono: 'fira-code', scale: 1.1 },
       wallpaper: { kind: 'preset', preset: 'aurora' },
@@ -2001,16 +2032,16 @@ async function main() {
     'rpc theme_patch applies fonts/wallpaper/icons live + reports state/diff',
     rpcExtrasBegin.state.draft.fonts.body === 'inter' &&
       rpcExtrasPatch.revision === 2 &&
-      rpcExtrasPatch.state.draft.fonts.body === 'lora' &&
-      rpcExtrasPatch.state.draft.fonts.mono === 'fira-code' &&
-      rpcExtrasPatch.state.draft.fonts.scale === 1.1 &&
-      rpcExtrasPatch.state.draft.wallpaper.kind === 'preset' &&
-      rpcExtrasPatch.state.draft.wallpaper.preset === 'aurora' &&
-      rpcExtrasPatch.state.draft.wallpaper.shade === 0.35 &&
-      rpcExtrasPatch.state.draft.wallpaper.opacity === 1 &&
-      rpcExtrasPatch.state.draft.icons.pack === 'ionicons' &&
-      rpcExtrasPatch.state.extras.fonts.body === 'lora' &&
-      rpcExtrasPatch.state.active.fonts.body === 'inter' &&
+      rpcExtrasPatch.draft.fonts.body === 'lora' &&
+      rpcExtrasPatch.draft.fonts.mono === 'fira-code' &&
+      rpcExtrasPatch.draft.fonts.scale === 1.1 &&
+      rpcExtrasPatch.draft.wallpaper.kind === 'preset' &&
+      rpcExtrasPatch.draft.wallpaper.preset === 'aurora' &&
+      rpcExtrasPatch.draft.wallpaper.shade === 0.35 &&
+      rpcExtrasPatch.draft.wallpaper.opacity === 1 &&
+      rpcExtrasPatch.draft.icons.pack === 'ionicons' &&
+      rpcExtrasPatch.draft.fonts.body === 'lora' &&
+      rpcExtrasBegin.state.active.fonts.body === 'inter' &&
       rpcExtrasPatch.changed.fonts?.body?.to === 'lora' &&
       rpcExtrasPatch.changed.wallpaper?.to?.preset === 'aurora' &&
       rpcExtrasPatch.changed.icons?.pack?.to === 'ionicons' &&
@@ -2021,12 +2052,12 @@ async function main() {
       th.S.mochiIcons === false &&
       th.FF.regular === 'Lora_400Regular',
   )
-  const badFontRpc = rpc('theme_patch', { base_rev: 2, fonts: { body: 'comic-sans' } })
+  const badFontRpc = await rpc('theme_patch', { base_rev: 2, fonts: { body: 'comic-sans' } })
   check(
     'theme_patch invalid font returns descriptive error',
     badFontRpc.is_error === true && badFontRpc.text.includes('Invalid font family for "body"'),
   )
-  const badWallpaperRpc = rpc('theme_patch', {
+  const badWallpaperRpc = await rpc('theme_patch', {
     base_rev: 2,
     wallpaper: { kind: 'preset', preset: 'nope' },
   })
@@ -2034,7 +2065,7 @@ async function main() {
     'theme_patch invalid wallpaper returns descriptive error',
     badWallpaperRpc.is_error === true && badWallpaperRpc.text.includes('Invalid wallpaper preset'),
   )
-  const badIconsRpc = rpc('theme_patch', {
+  const badIconsRpc = await rpc('theme_patch', {
     base_rev: 2,
     icons: { pack: 'custom:icons/../evil' },
   })
@@ -2051,7 +2082,7 @@ async function main() {
       th.draftSessionAtom.get()?.revision === 2,
   )
   const validateExtras = parseOk(
-    rpc('theme_validate', {
+    await rpc('theme_validate', {
       fonts: { body: 'space-grotesk' },
       wallpaper: { kind: 'image', source: 'custom:images/bg.jpg', shade: 0.5, opacity: 0.8 },
       icons: { pack: 'custom:icons/Alpha' },
@@ -2072,14 +2103,14 @@ async function main() {
       th.T.wallpaper.preset === 'aurora' &&
       th.T.icons.pack === 'ionicons',
   )
-  parseOk(rpc('theme_cancel'), 'rpc extras cancel')
+  parseOk(await rpc('theme_cancel'), 'rpc extras cancel')
 
   await reset()
   await th.setTheme('daylight')
   await th.flushThemePersistence()
-  const rpcOverrideBegin = parseOk(rpc('theme_begin', { base: 'daylight' }), 'rpc override begin')
+  const rpcOverrideBegin = parseOk(await rpc('theme_edit', { id: 'daylight' }), 'rpc override begin')
   const rpcOverridePatch = parseOk(
-    rpc('theme_patch', {
+    await rpc('theme_patch', {
       base_rev: 1,
       colors: { accent: '#0055FF' },
       fonts: { body: 'lora' },
@@ -2087,12 +2118,12 @@ async function main() {
     }),
     'rpc override patch',
   )
-  const rpcOverrideSave = parseOk(rpc('theme_save', {}), 'rpc override save')
+  const rpcOverrideSave = parseOk(await rpc('theme_save', {}), 'rpc override save')
   check(
     'rpc theme_save on builtin edit returns updated=true override + overridden state',
     rpcOverrideBegin.editing?.id === 'daylight' &&
       rpcOverrideBegin.editing?.in_place === true &&
-      rpcOverridePatch.state.draft.wallpaper.preset === 'paper' &&
+      rpcOverridePatch.draft.wallpaper.preset === 'paper' &&
       rpcOverrideSave.id === 'daylight' &&
       rpcOverrideSave.updated === true &&
       rpcOverrideSave.theme.status === 'published' &&
@@ -2110,14 +2141,14 @@ async function main() {
       th.isThemeOverridden('daylight') &&
       th.themeId.get() === 'daylight',
   )
-  const rpcListOverride = parseOk(rpc('theme_list'), 'rpc list override')
+  const rpcListOverride = parseOk(await rpc('theme_list'), 'rpc list override')
   check(
     'theme_list marks builtin override overridden + hasWallpaper',
     rpcListOverride.published.filter((t: any) => t.id === 'daylight').length === 1 &&
       rpcListOverride.published.find((t: any) => t.id === 'daylight')?.overridden === true &&
       rpcListOverride.published.find((t: any) => t.id === 'daylight')?.hasWallpaper === true,
   )
-  const rpcReset = parseOk(rpc('theme_reset', { id: 'daylight' }), 'rpc theme_reset')
+  const rpcReset = parseOk(await rpc('theme_reset', { id: 'daylight' }), 'rpc theme_reset')
   await th.flushThemePersistence()
   check(
     'rpc theme_reset restores shipped builtin, removes override, state/list updated',
@@ -2141,15 +2172,149 @@ async function main() {
       th.T.wallpaper.kind === 'none' &&
       th.FF.regular === 'Inter_400Regular',
   )
-  const resetMissing = rpc('theme_reset', {})
+  const resetMissing = await rpc('theme_reset', {})
   check(
     'theme_reset missing id returns error',
     resetMissing.is_error === true && resetMissing.text.includes('"id"'),
   )
-  const resetUnknown = rpc('theme_reset', { id: 'does-not-exist' })
+  const resetUnknown = await rpc('theme_reset', { id: 'does-not-exist' })
   check(
     'theme_reset non-builtin id returns helpful error',
     resetUnknown.is_error === true && resetUnknown.text.includes('only builtin theme ids'),
+  )
+
+
+  // Expanded contrast surfaces + catastrophic-patch guard.
+  expectThrow(() => th.validateThemePatch({ colors: { accentSoft: '#FFFFFF' } }), /translucent/)
+  expectThrow(() => th.validateThemePatch({ colors: { scrim: '#000000' } }), /translucent/)
+  const rebasedLight = th.resolveTheme({
+    schemaVersion: 1,
+    id: 'rebased-light',
+    name: 'Rebased Light',
+    appearance: 'light',
+    status: 'draft',
+    basedOn: 'relay',
+    colors: { accent: '#0055FF' },
+  })
+  check(
+    'light appearance re-bases away from a dark basedOn theme',
+    rebasedLight.colors.bg === th.resolveTheme(th.BUILTIN_THEMES.find((t) => t.id === 'daylight')!).colors.bg &&
+      rebasedLight.colors.text !== th.resolveTheme(th.BUILTIN_THEMES.find((t) => t.id === 'relay')!).colors.text,
+  )
+  const derivedBubbleInk = th.resolveTheme({
+    schemaVersion: 1,
+    id: 'bubble-ink',
+    name: 'Bubble Ink',
+    appearance: 'dark',
+    status: 'draft',
+    colors: { bg: '#000000', userBubble: '#FFFFFF' },
+  })
+  check(
+    'userText derives dark ink on a light user bubble',
+    derivedBubbleInk.colors.userText !== '#F7F5FC' &&
+      th.contrastReport(derivedBubbleInk).pairs.find((p) => p.label === 'userText/userBubble')!.aa === true,
+  )
+  await reset()
+  dr.beginDraft({ as_new: true })
+  const beforeBad = th.draftSessionAtom.get()!
+  expectThrow(
+    () => dr.patchDraft({ base_rev: beforeBad.revision, colors: { text: '#FFFFFF', bg: '#FFFFFF' } }),
+    /Refusing to apply this change/,
+  )
+  check(
+    'catastrophic white-on-white patch is rejected before live tokens change',
+    th.draftSessionAtom.get()?.revision === beforeBad.revision && th.C.bg !== '#FFFFFF',
+  )
+  await dr.cancelDraft()
+
+  // ── Design layer: styles, nudges, critique, preview ──────────────────────
+  await reset()
+  const suggestOut = parseOk(await rpc('theme_suggest', { prompt: 'cozy warm reading' }), 'theme_suggest')
+  check(
+    'theme_suggest returns curated styles without applying anything',
+    suggestOut.suggestions?.[0]?.id === 'cozy' &&
+      suggestOut.suggestions[0].swatches.accent &&
+      th.draftSessionAtom.get() === null &&
+      th.themeId.get() === 'mocheme',
+  )
+  const styleCreate = parseOk(await rpc('theme_create', { name: 'Cozy Test', style: 'cozy' }), 'theme_create style')
+  check(
+    'theme_create(style) applies the preset seeds/shapes/fonts/wallpaper live',
+    styleCreate.editing === null &&
+      styleCreate.state.draft.colors.bg === '#1B1410' &&
+      styleCreate.state.draft.fonts.body === 'lora' &&
+      styleCreate.state.draft.wallpaper.kind === 'preset' &&
+      styleCreate.state.draft.wallpaper.preset === 'aurora' &&
+      styleCreate.state.draft.icons.pack === 'lucide' &&
+      th.T.fonts.body === 'lora',
+  )
+  const nudgeOut = parseOk(
+    await rpc('theme_patch', { base_rev: styleCreate.state.draft.revision, nudge: { lighter: 2, warmer: 1 } }),
+    'theme_patch nudge',
+  )
+  check(
+    'theme_patch nudge applies a perceptual adjustment and bumps revision',
+    nudgeOut.revision === styleCreate.state.draft.revision + 1 &&
+      nudgeOut.changed.colors.bg?.to &&
+      nudgeOut.changed.colors.accent?.to &&
+      th.draftSessionAtom.get()?.revision === nudgeOut.revision,
+  )
+  const critiqueOut = parseOk(await rpc('theme_critique'), 'theme_critique')
+  check(
+    'theme_critique scores the draft without changing it',
+    typeof critiqueOut.score === 'number' &&
+      Array.isArray(critiqueOut.issues) &&
+      critiqueOut.contrast.pairs.length === 14 &&
+      th.draftSessionAtom.get()?.revision === nudgeOut.revision,
+  )
+  const previewOut = parseOk(await rpc('theme_preview'), 'theme_preview')
+  check(
+    'theme_preview returns swatches and mock surfaces without changing the draft',
+    previewOut.swatches.bg &&
+      previewOut.mock.userBubble &&
+      previewOut.fonts.body === 'lora' &&
+      th.draftSessionAtom.get()?.revision === nudgeOut.revision,
+  )
+  const badStyle = await rpc('theme_create', { style: 'nope' })
+  check('unknown style returns a helpful error', badStyle.is_error === true && badStyle.text.includes('Unknown style'))
+  const badNudge = await rpc('theme_patch', { nudge: { lighter: 99 } })
+  check('out-of-range nudge is clamped or reported without crashing', badNudge.is_error === false || badNudge.text.includes('nudge'))
+  parseOk(await rpc('theme_cancel'), 'cancel design draft')
+
+  // ── Intent tools: apply, duplicate, delete, commit ───────────────────────
+  await reset()
+  const intentCreate = parseOk(await rpc('theme_create', { name: 'Intent Theme' }), 'intent create')
+  const intentPatch = parseOk(
+    await rpc('theme_patch', { base_rev: 1, colors: { accent: '#AA0000' } }),
+    'intent patch',
+  )
+  const intentCommit = parseOk(await rpc('theme_commit', { as: 'draft' }), 'intent commit draft')
+  check(
+    'theme_commit(as=draft) stores a draft without activating it',
+    intentCommit.theme.status === 'draft' &&
+      th.themeId.get() === 'mocheme' &&
+      th.listDraftThemes().some((t) => t.id === intentCommit.id),
+  )
+  const dupOut = parseOk(await rpc('theme_duplicate', { id: intentCommit.id, name: 'Intent Copy' }), 'theme_duplicate')
+  check(
+    'theme_duplicate copies a theme to a new saved id',
+    dupOut.id !== intentCommit.id &&
+      dupOut.theme.name === 'Intent Copy' &&
+      th.listSavedThemes().some((t) => t.id === dupOut.id),
+  )
+  const applyOut = parseOk(await rpc('theme_apply', { id: dupOut.id }), 'theme_apply')
+  check(
+    'theme_apply switches the active theme without a draft',
+    applyOut.active === dupOut.id &&
+      th.themeId.get() === dupOut.id &&
+      th.draftSessionAtom.get() === null,
+  )
+  const delOut = parseOk(await rpc('theme_delete', { id: dupOut.id }), 'theme_delete')
+  check(
+    'theme_delete removes a user theme and falls back safely when active',
+    delOut.deleted === true &&
+      !th.listSavedThemes().some((t) => t.id === dupOut.id) &&
+      th.themeId.get() === 'mocheme',
   )
 
   // Native bridge listener + fake emitter/module.
@@ -2161,11 +2326,13 @@ async function main() {
   ag.initThemeAgentBridge()
   check('bridge listener arms exactly once', fakeEmitter.listenerCount('mochThemeRpc') === 1)
   fakeEmitter.emit('mochThemeRpc', { id: 'r1', payload: JSON.stringify({ tool: 'theme_get_state', args: {} }) })
+  await new Promise((r) => setTimeout(r, 0))
   check('listener replies through ThemeBridge.reply with success envelope', fakeBridge.replies.length === 1 && fakeBridge.replies[0].id === 'r1')
   const replyEnv = JSON.parse(fakeBridge.replies[0].responseJson)
   check('reply envelope is {text, is_error:false} with JSON state text', replyEnv.is_error === false && JSON.parse(replyEnv.text).state.guide.colors.length === 46)
 
   fakeEmitter.emit('mochThemeRpc', { id: 'r2', payload: '{bad json' })
+  await new Promise((r) => setTimeout(r, 0))
   const errorEnv = JSON.parse(fakeBridge.replies[1].responseJson)
   check('listener answers malformed payload with error envelope without throwing', fakeBridge.replies[1].id === 'r2' && errorEnv.is_error === true && errorEnv.text.includes('Invalid theme request JSON'))
 
@@ -2177,6 +2344,7 @@ async function main() {
   } catch {
     threw = true
   }
+  await new Promise((r) => setTimeout(r, 0))
   check('listener never throws on bad events and replies errors', !threw && fakeBridge.replies.length === 3 && JSON.parse(fakeBridge.replies[2].responseJson).is_error === true)
 
   // ── Raw color literal sweep ──────────────────────────────────────────────

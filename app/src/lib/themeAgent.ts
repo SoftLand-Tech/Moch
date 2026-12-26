@@ -26,8 +26,17 @@ import {
   isThemeOverridden,
   isBuiltinThemeId,
   resetTheme,
+  deleteTheme,
+  applyThemeById,
+  duplicateTheme,
+  resolveThemeRef,
+  undoLastThemeCommit,
+  redoLastThemeCommit,
+  flushThemeExtras,
   assetWarnings,
   BUNDLED_FONT_IDS,
+  THEME_STYLE_PRESETS,
+  getStylePreset,
   BUNDLED_BODY_FONT_IDS,
   BUNDLED_MONO_FONT_IDS,
   WALLPAPER_PRESET_IDS,
@@ -44,13 +53,16 @@ import {
   type ThemeFonts,
   type ThemeIcons,
   type ThemeWallpaper,
+  type ThemeNudge,
   type ThemeDefinition,
   type ThemeDraftSession,
   type ResolvedTheme,
   type ContrastReport,
 } from './theme'
 import {
-  beginDraft,
+  createDraft,
+  editDraft,
+  commitDraft,
   patchDraft,
   undoDraft,
   redoDraft,
@@ -68,15 +80,24 @@ export const THEME_RPC_EVENT = 'mochThemeRpc'
 
 export const THEME_TOOL_NAMES = [
   'theme_get_state',
+  'theme_create',
+  'theme_edit',
+  'theme_suggest',
+  'theme_critique',
+  'theme_preview',
   'theme_begin',
   'theme_patch',
   'theme_undo',
   'theme_redo',
   'theme_validate',
+  'theme_commit',
   'theme_save',
   'theme_save_draft',
   'theme_publish',
   'theme_cancel',
+  'theme_apply',
+  'theme_duplicate',
+  'theme_delete',
   'theme_resume',
   'theme_list',
   'theme_reset',
@@ -160,14 +181,16 @@ function onThemeRpcEvent(raw: unknown) {
         : rec.payload && typeof rec.payload === 'object'
           ? JSON.stringify(rec.payload)
           : ''
-    const envelope = handleThemeRpcPayload(payload)
-    const responseJson = JSON.stringify({ text: envelope.text, is_error: envelope.is_error })
-    try {
-      const bridge = resolveNativeBridge()
-      if (bridge) bridge.reply(id, responseJson)
-    } catch {
-      // No bridge / context destroyed: drop the reply safely.
-    }
+    void (async () => {
+      const envelope = await handleThemeRpcPayload(payload)
+      const responseJson = JSON.stringify({ text: envelope.text, is_error: envelope.is_error })
+      try {
+        const bridge = resolveNativeBridge()
+        if (bridge) bridge.reply(id, responseJson)
+      } catch {
+        // ignore
+      }
+    })()
   } catch {
     // Listener must never throw into the native emitter.
   }
@@ -294,7 +317,14 @@ function describeSessionStart(session: ThemeDraftSession, hadDraft: boolean): st
 function buildGuide() {
   return {
     intro:
-      'Customize Moch\'s live UI through theme tools: colors, shapes, fonts, wallpaper, icons, and appearance. Call theme_get_state first to read the active theme, the token vocabulary, the contrast report, extras, asset warnings, and the workflow. Changes preview live on the user\'s device; only one draft can be open at a time. Any existing theme — saved, published, draft, user-created, OR builtin — is edited IN PLACE by default: theme_begin with base=<id> (or theme_resume(id) / no base for the active theme) edits that same theme (same id, name, status); do not create a new theme for an edit. Builtins are editable in place too: saving stores a user override with the same id/status, and theme_reset(id) restores the shipped builtin. Only pass as_new=true when the user explicitly asks for a new/copy/remix. Workspace assets live at /workspace/moch-theme/fonts/, /workspace/moch-theme/images/, and /workspace/moch-theme/icons/<packName>/; bundled fonts: inter, lora, space-grotesk, jetbrains-mono, fira-code; wallpaper presets: aurora, sunrise, forest, dusk, ocean, paper; custom refs: custom:fonts/<file>.ttf, custom:images/<file>.png, custom:icons/<folderName>.',
+      'Design themes with styles and semantic seeds, not raw hex plumbing. One draft at a time; changes preview live. Create new themes with theme_create; edit existing themes (including builtins) with theme_edit; commit with theme_commit, discard with theme_cancel, switch with theme_apply, remove with theme_delete, restore a builtin with theme_reset.',
+    styles: THEME_STYLE_PRESETS.map((p) => ({
+      id: p.id,
+      name: p.name,
+      description: p.description,
+      appearance: p.appearance,
+    })),
+    seeds: ['bg', 'text', 'accent', 'green', 'red', 'amber'],
     colors: [...PALETTE_TOKENS],
     shapes: [...SHAPE_TOKENS],
     shapeLimits: SHAPE_LIMITS,
@@ -315,6 +345,10 @@ function buildGuide() {
       builtin: ['lucide', 'ionicons'],
       customRef: 'custom:icons/<folderName>',
     },
+    nudge: {
+      warmer: '-5..5', cooler: '-5..5', lighter: '-5..5', darker: '-5..5',
+      softer: '-5..5', more_contrast: '-5..5', calmer: '-5..5', bigger_type: '-5..5',
+    },
     workspace: {
       guest: {
         root: '/workspace/moch-theme',
@@ -322,12 +356,11 @@ function buildGuide() {
         images: '/workspace/moch-theme/images/',
         icons: '/workspace/moch-theme/icons/<packName>/',
       },
-      host: '<app files dir>/.hermes/workspace/moch-theme/ (the guest agent sees the shared workspace as /workspace)',
-      note: 'Write custom font/image/icon files from the agent workspace under /workspace/moch-theme/ and reference them as custom:fonts/<file>.ttf|.otf, custom:images/<file>.png|.jpg|.jpeg|.webp, or custom:icons/<folderName>.',
+      note: 'Write custom assets from the agent workspace under /workspace/moch-theme/ and reference them as custom:fonts/<file>, custom:images/<file>, or custom:icons/<folder>.',
     },
     tools: [...THEME_TOOL_NAMES],
     workflow:
-      '1) Call theme_get_state first. 2) To modify an existing theme — user theme or builtin, especially when the user names a theme — call theme_begin with base=<id> (or theme_resume(id), or no base when the active theme is the target); it edits that theme IN PLACE — same id, name, status; do not create a new theme. Builtins are edited in place too (saving stores a user override; theme_reset(id) restores the shipped builtin). Only pass as_new=true when the user explicitly asks for a new/copy/remix. 3) For a genuinely new theme, call theme_begin with as_new=true (optionally base/name); it applies live. 4) Iterate freely with theme_patch (colors, shapes, fonts, wallpaper, icons, appearance) — pass base_rev from the latest response to avoid conflicts; use theme_undo/theme_redo to step through history. 5) Check contrast warnings and fix any low-contrast pairs (verify with theme_validate if needed). 6) Only call theme_save, theme_save_draft, theme_publish, or theme_cancel when the user asks or confirms; for an in-place edit, theme_save/theme_publish update the same id — they do not create a new theme. Use theme_reset(id) to restore a builtin from its user override. 7) Explain changes to the user in plain words. One draft at a time.',
+      '1) theme_get_state. 2) For a new theme use theme_create (optionally style=cozy|premium|minimal|playful|oled|focus|editorial|neon, base, name, appearance); for an existing theme use theme_edit(id). 3) Patch with semantic seeds/colors, shapes, fonts, wallpaper, icons, appearance, style, or nudge (warmer/lighter/softer/more_contrast/bigger_type, -5..5). 4) Use theme_suggest for ideas, theme_critique/theme_preview to check the result before committing. 5) Commit only when the user asks: theme_commit(as=active|draft|published), theme_cancel to discard, theme_apply to switch, theme_delete to remove, theme_reset for builtins. Builtins can be edited in place; their edits are stored as user overrides. One draft at a time; pass base_rev from the latest response.',
   }
 }
 
@@ -335,7 +368,7 @@ function cloneWallpaperState(w: ThemeWallpaper): ThemeWallpaper {
   return { ...w }
 }
 
-function buildState() {
+function buildState(includeGuide = true) {
   const active = activeResolved()
   const open = draftSessionAtom.get()
   let draftResolved: ResolvedTheme | null = null
@@ -391,7 +424,7 @@ function buildState() {
       saved: listSavedThemes().map(summarizeTheme),
       drafts: listDraftThemes().map(summarizeTheme),
     },
-    guide: buildGuide(),
+    ...(includeGuide ? { guide: buildGuide() } : {}),
   }
 }
 
@@ -446,7 +479,8 @@ function validateTool(args: Record<string, unknown>) {
   const contrast: ContrastReport = contrastReport(resolved)
   return {
     target,
-    valid: true,
+    valid: contrast.warnings.length === 0,
+    failing: contrast.pairs.filter((pair) => !pair.aa),
     contrast,
     warnings: contrast.warnings,
     fonts: { ...resolved.fonts },
@@ -455,124 +489,398 @@ function validateTool(args: Record<string, unknown>) {
   }
 }
 
-function dispatchTool(tool: string, args: Record<string, unknown>): unknown {
+const ARG_ALLOWLIST: Record<string, readonly string[]> = {
+  theme_get_state: ['include'],
+  theme_create: ['name', 'base', 'description', 'author', 'appearance', 'if_open', 'style'],
+  theme_edit: ['id', 'theme_id', 'as_copy', 'as_new', 'if_open'],
+  theme_begin: ['name', 'base', 'description', 'author', 'appearance', 'as_new', 'if_open'],
+  theme_patch: [
+    'base_rev', 'colors', 'shapes', 'fonts', 'wallpaper', 'icons',
+    'appearance', 'name', 'description', 'author', 'tags', 'style', 'nudge',
+  ],
+  theme_suggest: ['prompt', 'appearance', 'count'],
+  theme_critique: [],
+  theme_preview: [],
+  theme_undo: [],
+  theme_redo: [],
+  theme_validate: ['colors', 'shapes', 'fonts', 'wallpaper', 'icons', 'appearance'],
+  theme_commit: ['as', 'name', 'description', 'author', 'tags', 'activate'],
+  theme_save: ['name', 'description', 'author', 'tags', 'activate'],
+  theme_save_draft: ['name'],
+  theme_publish: ['name', 'description', 'author', 'tags'],
+  theme_cancel: [],
+  theme_apply: ['id', 'theme_id', 'if_open'],
+  theme_duplicate: ['id', 'theme_id', 'name'],
+  theme_delete: ['id', 'theme_id'],
+  theme_resume: ['id', 'theme_id', 'as_copy', 'as_new', 'if_open'],
+  theme_list: [],
+  theme_reset: ['id', 'theme_id'],
+}
+
+function assertOnlyArgs(tool: string, args: Record<string, unknown>) {
+  const allowed = ARG_ALLOWLIST[tool]
+  if (!allowed) return
+  const unknown = Object.keys(args).filter((key) => !allowed.includes(key))
+  if (unknown.length) {
+    throw new Error(
+      `Unknown argument(s) for ${tool}: ${unknown.join(', ')}. Allowed: ${allowed.join(', ') || '(none)'}.`,
+    )
+  }
+}
+
+function mergeWarnings(...lists: Array<string[] | undefined>): string[] {
+  const out: string[] = []
+  for (const list of lists) {
+    for (const warning of list ?? []) {
+      if (warning && !out.includes(warning)) out.push(warning)
+    }
+  }
+  return out
+}
+
+function presetPatch(style: string): {
+  colors: Record<string, string>
+  shapes: Record<string, unknown>
+  fonts: Record<string, unknown>
+  wallpaper?: ThemeWallpaper
+  icons: Record<string, string>
+} {
+  const preset = getStylePreset(style)
+  if (!preset) {
+    throw new Error(
+      `Unknown style "${style}". Available styles: ${THEME_STYLE_PRESETS.map((p) => p.id).join(', ')}.`,
+    )
+  }
+  return {
+    colors: { ...(preset.colors as Record<string, string>) },
+    shapes: { ...(preset.shapes ?? {}) },
+    fonts: { ...(preset.fonts ?? {}) },
+    wallpaper: preset.wallpaper,
+    icons: { ...(preset.icons ?? {}) },
+  }
+}
+
+function presetSwatches(preset: (typeof THEME_STYLE_PRESETS)[number]) {
+  const resolved = resolveTheme({
+    schemaVersion: 1,
+    id: `style-${preset.id}`,
+    name: preset.name,
+    appearance: preset.appearance,
+    status: 'draft',
+    basedOn: preset.appearance === 'light' ? 'daylight' : 'mocheme',
+    colors: preset.colors,
+    shapes: preset.shapes,
+    fonts: preset.fonts,
+    wallpaper: preset.wallpaper,
+    icons: preset.icons,
+  })
+  return {
+    bg: resolved.colors.bg,
+    text: resolved.colors.text,
+    accent: resolved.colors.accent,
+    green: resolved.colors.green,
+    red: resolved.colors.red,
+    amber: resolved.colors.amber,
+  }
+}
+
+function suggestStyles(prompt: string, appearance: string | undefined, countRaw: unknown) {
+  const count = Math.max(1, Math.min(5, typeof countRaw === 'number' ? Math.round(countRaw) : 3))
+  const wanted = prompt.trim().toLowerCase()
+  const scored = THEME_STYLE_PRESETS.filter((p) => !appearance || p.appearance === appearance).map((p) => {
+    const hay = `${p.name} ${p.description} ${(p.tags ?? []).join(' ')}`.toLowerCase()
+    const words = wanted.split(/[^a-z0-9]+/).filter((w) => w.length > 2)
+    const score = words.reduce((n, w) => n + (hay.includes(w) ? 1 : 0), 0)
+    return { preset: p, score }
+  }).sort((a, b) => b.score - a.score || a.preset.name.localeCompare(b.preset.name))
+  return scored.slice(0, count).map(({ preset, score }) => ({
+    id: preset.id,
+    name: preset.name,
+    description: preset.description,
+    appearance: preset.appearance,
+    why: score > 0 ? `Matches "${prompt}"` : 'A curated starting point',
+    swatches: presetSwatches(preset),
+  }))
+}
+
+function critiqueTheme() {
+  const open = draftSessionAtom.get()
+  const focus = open ? resolveDraftSession(open) : activeResolved()
+  const contrast = contrastReport(focus)
+  const failing = contrast.pairs.filter((pair) => !pair.aa)
+  const issues: Array<{ severity: string; code: string; message: string; pair?: string; ratio?: number | null; fix?: { token: string; suggested: string } }> = failing.map((pair) => ({
+    severity: pair.ratio !== null && pair.ratio < 2 ? 'error' : 'warn',
+    code: 'contrast',
+    message: `${pair.label} is ${pair.ratio === null ? 'not measurable' : `${pair.ratio.toFixed(2)}:1`}.`,
+    pair: pair.label,
+    ratio: pair.ratio,
+    fix: pair.label.startsWith('accent')
+      ? { token: 'accent', suggested: 'Choose a lighter/darker accent that clears 3:1 against its surface.' }
+      : { token: pair.label.split('/')[0], suggested: 'Move this ink further from its surface in lightness.' },
+  }))
+  if (!focus.wallpaper || focus.wallpaper.kind === 'none') {
+    issues.push({ severity: 'info', code: 'wallpaper', message: 'No wallpaper is set; surfaces are flat color.' })
+  }
+  const score = Math.max(0, 100 - failing.filter((p) => p.ratio !== null && p.ratio < 2).length * 20 - failing.length * 6)
+  return {
+    score,
+    issues,
+    contrast,
+    warnings: contrast.warnings,
+    summary: failing.length
+      ? `${failing.length} contrast issue(s) to fix before committing.`
+      : 'Palette passes the current contrast checks. Preview it, then commit or keep iterating.',
+  }
+}
+
+function previewTheme() {
+  const open = draftSessionAtom.get()
+  const focus = open ? resolveDraftSession(open) : activeResolved()
+  const c = focus.colors
+  return {
+    name: focus.definition.name,
+    appearance: focus.definition.appearance,
+    swatches: { bg: c.bg, bgCard: c.bgCard, text: c.text, accent: c.accent, userBubble: c.userBubble },
+    mock: {
+      assistantBubble: c.assistantBubble,
+      userBubble: c.userBubble,
+      userText: c.userText,
+      card: c.bgCard,
+      composer: c.bgElev,
+      accent: c.accent,
+    },
+    fonts: { ...focus.fonts },
+    wallpaper: cloneWallpaperState(focus.wallpaper),
+    icons: { ...focus.icons },
+    contrast: contrastReport(focus),
+  }
+}
+
+async function dispatchTool(tool: string, args: Record<string, unknown>): Promise<unknown> {
+  assertOnlyArgs(tool, args)
   switch (tool) {
     case 'theme_get_state':
-      return { state: buildState() }
+      return { state: buildState(true) }
 
+    case 'theme_suggest': {
+      const prompt = optString(args, 'prompt') ?? ''
+      const appearance = optString(args, 'appearance')
+      if (appearance && appearance !== 'dark' && appearance !== 'light') {
+        throw new Error('Invalid appearance: expected "dark" or "light".')
+      }
+      return { suggestions: suggestStyles(prompt, appearance, args.count) }
+    }
+
+    case 'theme_critique':
+      return critiqueTheme()
+
+    case 'theme_preview':
+      return previewTheme()
+
+    case 'theme_create':
     case 'theme_begin': {
+      // Validate the legacy flag even though create is always a new theme.
+      void optBoolean(args, 'as_new')
       const hadDraft = draftSessionAtom.get() !== null
-      const session = beginDraft({
-        base: optString(args, 'base'),
+      const style = optString(args, 'style')
+      const stylePatch = style ? presetPatch(style) : null
+      const session = createDraft({
         name: optString(args, 'name'),
+        base: optString(args, 'base'),
         description: optString(args, 'description'),
         author: optString(args, 'author'),
-        appearance: args.appearance as 'dark' | 'light' | undefined,
-        as_new: optBoolean(args, 'as_new'),
+        appearance: (args.appearance as 'dark' | 'light' | undefined) ?? stylePatch?.fonts?.appearance as 'dark' | 'light' | undefined,
+        if_open: args.if_open as 'stash' | 'error' | 'discard' | undefined,
       })
+      let current = session
+      if (stylePatch) {
+        current = patchDraft({
+          colors: stylePatch.colors as Partial<Palette>,
+          shapes: stylePatch.shapes as Partial<Shape>,
+          fonts: stylePatch.fonts as Partial<ThemeFonts>,
+          wallpaper: stylePatch.wallpaper,
+          icons: stylePatch.icons as Partial<ThemeIcons>,
+        }).session
+      }
+      await flushThemeExtras()
+      return {
+        resumed: false,
+        stashed: hadDraft,
+        id: current.id,
+        message: hadDraft
+          ? `Started a new draft; the previously open draft was stashed as a copy. ${describeSessionStart(current, false)}`
+          : describeSessionStart(current, false),
+        editing: editingInfo(current),
+        state: buildState(false),
+      }
+    }
+
+    case 'theme_edit':
+    case 'theme_resume': {
+      const id = optString(args, 'id') ?? optString(args, 'theme_id')
+      if (!id) {
+        throw new Error('theme_edit requires an "id" (see theme_list for available theme ids).')
+      }
+      const hadDraft = draftSessionAtom.get() !== null
+      const session = editDraft({
+        id,
+        as_copy: optBoolean(args, 'as_copy') ?? optBoolean(args, 'as_new'),
+        if_open: args.if_open as 'stash' | 'error' | 'discard' | undefined,
+      })
+      await flushThemeExtras()
       return {
         resumed: hadDraft,
+        id: session.id,
         message: describeSessionStart(session, hadDraft),
         editing: editingInfo(session),
-        state: buildState(),
+        state: buildState(false),
       }
     }
 
     case 'theme_patch': {
       const current = draftSessionAtom.get()
       const beforeResolved = current ? resolveDraftSession(current) : null
+      const style = optString(args, 'style')
+      const stylePatch = style ? presetPatch(style) : null
       const result = patchDraft({
         base_rev: args.base_rev as number | undefined,
-        colors: args.colors as Partial<Palette> | undefined,
-        shapes: args.shapes as Partial<Shape> | undefined,
-        fonts: args.fonts as Partial<ThemeFonts> | undefined,
-        wallpaper: args.wallpaper as ThemeWallpaper | undefined,
-        icons: args.icons as Partial<ThemeIcons> | undefined,
+        colors: { ...(stylePatch?.colors ?? {}), ...((args.colors as Partial<Palette>) ?? {}) },
+        shapes: { ...(stylePatch?.shapes ?? {}), ...((args.shapes as Partial<Shape>) ?? {}) },
+        fonts: { ...(stylePatch?.fonts ?? {}), ...((args.fonts as Partial<ThemeFonts>) ?? {}) },
+        wallpaper: (args.wallpaper as ThemeWallpaper | undefined) ?? stylePatch?.wallpaper,
+        icons: { ...(stylePatch?.icons ?? {}), ...((args.icons as Partial<ThemeIcons>) ?? {}) },
         appearance: args.appearance as 'dark' | 'light' | undefined,
         name: args.name as string | undefined,
         description: args.description as string | undefined,
         author: args.author as string | undefined,
         tags: args.tags as string[] | undefined,
+        nudge: args.nudge as ThemeNudge | undefined,
       })
+      await flushThemeExtras()
       const afterResolved = resolveDraftSession(result.session)
       const changed = beforeResolved
         ? diffResolvedThemes(beforeResolved, afterResolved)
         : { colors: {}, shapes: {}, fonts: {}, icons: {} }
       return {
-        state: buildState(),
-        editing: editingInfo(result.session),
-        changed,
-        warnings: result.warnings,
-        contrast: result.contrast,
         revision: result.session.revision,
+        changed,
+        warnings: mergeWarnings(result.warnings, assetWarnings),
+        contrast: result.contrast,
+        auto_adjusted: result.autoAdjusted,
+        editing: editingInfo(result.session),
+        draft: buildState(false).draft,
       }
     }
 
     case 'theme_undo': {
-      const session = undoDraft()
-      const contrast = contrastReport(resolveDraftSession(session))
-      return { state: buildState(), contrast, warnings: contrast.warnings, revision: session.revision }
+      if (draftSessionAtom.get()) {
+        const session = undoDraft()
+        const contrast = contrastReport(resolveDraftSession(session))
+        await flushThemeExtras()
+        return { revision: session.revision, draft: buildState(false).draft, contrast, warnings: mergeWarnings(contrast.warnings, assetWarnings) }
+      }
+      const undone = await undoLastThemeCommit()
+      await flushThemeExtras()
+      return { restored: undone.restored, active: undone.active, state: buildState(false) }
     }
 
     case 'theme_redo': {
-      const session = redoDraft()
-      const contrast = contrastReport(resolveDraftSession(session))
-      return { state: buildState(), contrast, warnings: contrast.warnings, revision: session.revision }
+      if (draftSessionAtom.get()) {
+        const session = redoDraft()
+        const contrast = contrastReport(resolveDraftSession(session))
+        await flushThemeExtras()
+        return { revision: session.revision, draft: buildState(false).draft, contrast, warnings: mergeWarnings(contrast.warnings, assetWarnings) }
+      }
+      const redone = await redoLastThemeCommit()
+      await flushThemeExtras()
+      return { restored: redone.restored, active: redone.active, state: buildState(false) }
     }
 
     case 'theme_validate':
       return validateTool(args)
 
-    case 'theme_save': {
-      const saved = saveDraft({
+    case 'theme_commit': {
+      const as = optString(args, 'as') ?? 'active'
+      if (as !== 'active' && as !== 'saved' && as !== 'draft' && as !== 'published') {
+        throw new Error('Invalid commit "as": expected active, saved, draft, or published.')
+      }
+      const saved = await commitDraft({
+        as: as === 'saved' ? 'active' : (as as 'active' | 'draft' | 'published'),
         name: optString(args, 'name'),
         description: optString(args, 'description'),
         author: optString(args, 'author'),
         tags: args.tags as string[] | undefined,
+        activate: optBoolean(args, 'activate'),
       })
-      return { id: saved.id, theme: saved.theme, updated: saved.updated, state: buildState() }
+      await flushThemeExtras()
+      return { id: saved.id, theme: saved.theme, updated: saved.updated, state: buildState(false) }
+    }
+
+    case 'theme_save': {
+      const saved = await saveDraft({
+        name: optString(args, 'name'),
+        description: optString(args, 'description'),
+        author: optString(args, 'author'),
+        tags: args.tags as string[] | undefined,
+        activate: optBoolean(args, 'activate'),
+      })
+      await flushThemeExtras()
+      return { id: saved.id, theme: saved.theme, updated: saved.updated, state: buildState(false) }
     }
 
     case 'theme_save_draft': {
-      const saved = saveDraftAsDraft({ name: optString(args, 'name') })
-      return { id: saved.id, theme: saved.theme, updated: saved.updated, state: buildState() }
+      const saved = await saveDraftAsDraft({ name: optString(args, 'name') })
+      await flushThemeExtras()
+      return { id: saved.id, theme: saved.theme, updated: saved.updated, state: buildState(false) }
     }
 
     case 'theme_publish': {
-      const published = publishDraft({
+      const published = await publishDraft({
         name: optString(args, 'name'),
         description: optString(args, 'description'),
         author: optString(args, 'author'),
         tags: args.tags as string[] | undefined,
       })
+      await flushThemeExtras()
       return {
         id: published.id,
         theme: published.theme,
         exported: published.exported,
         updated: published.updated,
-        state: buildState(),
+        state: buildState(false),
       }
     }
 
     case 'theme_cancel': {
-      const cancelled = cancelDraft()
-      return { ...cancelled, state: buildState() }
+      const cancelled = await cancelDraft()
+      await flushThemeExtras()
+      return { ...cancelled, state: buildState(false) }
     }
 
-    case 'theme_resume': {
+    case 'theme_apply': {
       const id = optString(args, 'id') ?? optString(args, 'theme_id')
-      if (!id) {
-        throw new Error('theme_resume requires an "id" (see theme_list for available theme ids).')
-      }
-      const hadDraft = draftSessionAtom.get() !== null
-      const session = resumeTheme(id, { as_new: optBoolean(args, 'as_new') })
-      return {
-        resumed: hadDraft,
-        id: session.id,
-        message: describeSessionStart(session, hadDraft),
-        editing: editingInfo(session),
-        state: buildState(),
-      }
+      if (!id) throw new Error('theme_apply requires an "id" (see theme_list).')
+      const applied = await applyThemeById(id, {
+        if_open: args.if_open as 'stash' | 'error' | 'discard' | undefined,
+      })
+      await flushThemeExtras()
+      return { ...applied, state: buildState(false) }
+    }
+
+    case 'theme_duplicate': {
+      const id = optString(args, 'id') ?? optString(args, 'theme_id')
+      if (!id) throw new Error('theme_duplicate requires an "id" (see theme_list).')
+      const theme = duplicateTheme(id, optString(args, 'name'))
+      await flushThemeExtras()
+      return { id: theme.id, theme, state: buildState(false) }
+    }
+
+    case 'theme_delete': {
+      const id = optString(args, 'id') ?? optString(args, 'theme_id')
+      if (!id) throw new Error('theme_delete requires an "id" (see theme_list).')
+      const result = deleteTheme(id)
+      await flushThemeExtras()
+      return { ...result, state: buildState(false) }
     }
 
     case 'theme_list':
@@ -588,11 +896,16 @@ function dispatchTool(tool: string, args: Record<string, unknown>): unknown {
         throw new Error('theme_reset requires an "id" (a builtin theme id; see theme_list).')
       }
       const result = resetTheme(id)
+      await flushThemeExtras()
       return {
         id: result.id,
         restored: result.restored,
-        message: `Restored builtin theme "${result.restored.name}" (id "${result.id}") and removed any user override.`,
-        state: buildState(),
+        hadOverride: result.hadOverride,
+        draftClosed: result.draftClosed,
+        message: result.hadOverride
+          ? `Restored builtin theme "${result.restored.name}" (id "${result.id}") and removed the user override.`
+          : `Theme "${result.restored.name}" is already the shipped builtin.`,
+        state: buildState(false),
       }
     }
 
@@ -604,7 +917,7 @@ function dispatchTool(tool: string, args: Record<string, unknown>): unknown {
 }
 
 /** Pure handler for one RPC payload string (testable without RN). */
-export function handleThemeRpcPayload(payload: string): ThemeRpcEnvelope {
+export async function handleThemeRpcPayload(payload: string): Promise<ThemeRpcEnvelope> {
   let parsed: unknown
   try {
     parsed = JSON.parse(payload)
@@ -623,7 +936,7 @@ export function handleThemeRpcPayload(payload: string): ThemeRpcEnvelope {
       throw new Error('Invalid theme request: "tool" must be a non-empty string.')
     }
     const args = asArgs(parsed.args)
-    const result = dispatchTool(tool, args)
+    const result = await dispatchTool(tool, args)
     return { text: JSON.stringify(result), is_error: false }
   } catch (error) {
     return { text: formatToolError(error), is_error: true }

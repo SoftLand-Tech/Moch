@@ -46,6 +46,7 @@ import {
   setTheme,
   themeAppearance,
   themeId,
+  draftSessionAtom,
   themeVersion,
   themeWorkspaceDirs,
   useStyles,
@@ -162,6 +163,8 @@ export default function Themes() {
   const dir = useDir()
   const library = useStore(userThemesAtom)
   const activeId = useStore(themeId)
+  const openDraft = useStore(draftSessionAtom)
+  const liveActiveId = openDraft ? (openDraft.editingId ?? openDraft.id) : activeId
   const themeVer = useStore(themeVersion)
   const [filter, setFilter] = useState<FilterKey>('published')
   const [customizeOpen, setCustomizeOpen] = useState(false)
@@ -190,7 +193,7 @@ export default function Themes() {
   const resume = (id: string) => {
     void Haptics.selectionAsync()
     try {
-      resumeTheme(id)
+      resumeTheme({ id })
     } catch (e) {
       void showAlert(t('themes.title'), e instanceof Error ? e.message : String(e))
     }
@@ -258,10 +261,11 @@ export default function Themes() {
                 <ThemeCard
                   key={theme.id}
                   theme={theme}
-                  active={activeId === theme.id}
+                  active={liveActiveId === theme.id}
                   overriddenBuiltin={overridden && Boolean(theme.builtin)}
                   onApply={() => applyTheme(theme.id)}
                   onReset={overridden && theme.builtin ? () => confirmReset(theme) : undefined}
+                  onDelete={!theme.builtin ? () => confirmDelete(theme) : undefined}
                 />
               )
             })}
@@ -273,7 +277,7 @@ export default function Themes() {
                 <ThemeCard
                   key={theme.id}
                   theme={theme}
-                  active={activeId === theme.id}
+                  active={liveActiveId === theme.id}
                   overriddenBuiltin={isThemeOverridden(theme.id) || Boolean(theme.overridden)}
                   onApply={() => applyTheme(theme.id)}
                   onDelete={() => confirmDelete(theme)}

@@ -1,13 +1,15 @@
 import React from 'react'
-import { View, Pressable, ScrollView, StyleSheet } from 'react-native'
+import { View, Pressable, StyleSheet } from 'react-native'
 import { useStore } from '@nanostores/react'
 import * as Haptics from 'expo-haptics'
 import { Icon } from './Icon'
 import { Txt } from './ui'
+import { showAlert } from './AlertDialog'
 import { C, S, useStyles } from '../lib/theme'
 import {
   draftSessionAtom,
   undoDraft,
+  redoDraft,
   saveDraft,
   saveDraftAsDraft,
   publishDraft,
@@ -19,6 +21,10 @@ import { useDir, useT } from '../lib/strings'
  * Live draft bar mounted at the top of ScreenShell's body while an agent
  * theme draft is open (`draftSessionAtom !== null`). Every edit is already
  * live in the running app; these controls finalize or discard the session.
+ *
+ * Actions use intent verbs: Keep changes (commit in place / activate), Save as
+ * copy (fork a draft copy), Publish, and Discard. The bar wraps instead of
+ * scrolling so Discard is never hidden on narrow screens or in RTL.
  */
 export function ThemeDraftBar() {
   const s = useStyles(makeS)
@@ -28,14 +34,18 @@ export function ThemeDraftBar() {
   if (!session) return null
 
   const canUndo = session.cursor > 0
+  const canRedo = session.cursor < session.history.length - 1
+  const modeLabel = session.editingId
+    ? t('themes.draft.editingLabel', { name: session.name })
+    : t('themes.draft.newLabel', { name: session.name })
 
-  const run = (action: () => void, haptic: 'selection' | 'impact' = 'impact') => {
+  const run = async (action: () => unknown | Promise<unknown>, haptic: 'selection' | 'impact' = 'impact') => {
     if (haptic === 'selection') void Haptics.selectionAsync()
     else void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
     try {
-      action()
-    } catch {
-      // Enabled controls only call valid lifecycle transitions; ignore races.
+      await action()
+    } catch (e) {
+      void showAlert(t('themes.title'), e instanceof Error ? e.message : String(e))
     }
   }
 
@@ -43,14 +53,8 @@ export function ThemeDraftBar() {
     <View style={s.wrap} accessibilityLabel={t('themes.draft.barA11y')}>
       <View style={[s.head, { flexDirection: dir.row }]}>
         <Icon name="sparkles" size={14} color={C.accentText} />
-        <Txt
-          size={12}
-          weight="600"
-          color={C.text}
-          numberOfLines={1}
-          style={s.label}
-        >
-          {t('themes.draft.label', { name: session.name })}
+        <Txt size={12} weight="600" color={C.text} numberOfLines={1} style={s.label}>
+          {modeLabel}
         </Txt>
         <View style={s.liveChip}>
           <Txt size={9.5} weight="700" color={C.accentText}>
@@ -62,12 +66,7 @@ export function ThemeDraftBar() {
         </Txt>
       </View>
 
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[s.actions, { flexDirection: dir.row }]}
-      >
+      <View style={[s.actions, { flexDirection: dir.row }]}>
         <DraftAction
           label={t('themes.draft.undo')}
           a11yLabel={t('themes.draft.undoA11y')}
@@ -75,27 +74,34 @@ export function ThemeDraftBar() {
           onPress={() => run(() => { undoDraft() }, 'selection')}
         />
         <DraftAction
-          label={t('themes.draft.save')}
-          a11yLabel={t('themes.draft.saveA11y')}
-          onPress={() => run(() => { saveDraft() })}
+          label={t('themes.draft.redo')}
+          a11yLabel={t('themes.draft.redoA11y')}
+          disabled={!canRedo}
+          onPress={() => run(() => { redoDraft() }, 'selection')}
         />
         <DraftAction
-          label={t('themes.draft.draft')}
-          a11yLabel={t('themes.draft.draftA11y')}
-          onPress={() => run(() => { saveDraftAsDraft() })}
+          label={t('themes.draft.keep')}
+          a11yLabel={t('themes.draft.keepA11y')}
+          primary
+          onPress={() => run(() => saveDraft())}
+        />
+        <DraftAction
+          label={t('themes.draft.saveCopy')}
+          a11yLabel={t('themes.draft.saveCopyA11y')}
+          onPress={() => run(() => saveDraftAsDraft())}
         />
         <DraftAction
           label={t('themes.draft.publish')}
           a11yLabel={t('themes.draft.publishA11y')}
-          primary
-          onPress={() => run(() => { publishDraft() })}
+          onPress={() => run(() => publishDraft())}
         />
         <DraftAction
-          label={t('themes.draft.cancel')}
-          a11yLabel={t('themes.draft.cancelA11y')}
-          onPress={() => run(() => { cancelDraft() }, 'selection')}
+          label={t('themes.draft.discard')}
+          a11yLabel={t('themes.draft.discardA11y')}
+          danger
+          onPress={() => run(() => cancelDraft(), 'selection')}
         />
-      </ScrollView>
+      </View>
     </View>
   )
 }
@@ -106,12 +112,14 @@ function DraftAction({
   onPress,
   disabled,
   primary,
+  danger,
 }: {
   label: string
   a11yLabel: string
   onPress: () => void
   disabled?: boolean
   primary?: boolean
+  danger?: boolean
 }) {
   const s = useStyles(makeS)
   return (
@@ -125,11 +133,16 @@ function DraftAction({
       style={({ pressed }) => [
         s.action,
         primary && s.actionPrimary,
+        danger && s.actionDanger,
         disabled && s.actionDisabled,
         pressed && !disabled && s.actionPressed,
       ]}
     >
-      <Txt size={11.5} weight={primary ? '700' : '600'} color={primary ? C.onAccent : C.text}>
+      <Txt
+        size={11.5}
+        weight={primary ? '700' : '600'}
+        color={primary ? C.onAccent : danger ? C.red : C.text}
+      >
         {label}
       </Txt>
     </Pressable>
@@ -156,7 +169,7 @@ const makeS = () => StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 1,
   },
-  actions: { gap: 6, alignItems: 'center' },
+  actions: { gap: 6, alignItems: 'center', flexWrap: 'wrap' },
   action: {
     minHeight: 40,
     paddingHorizontal: 12,
@@ -170,6 +183,9 @@ const makeS = () => StyleSheet.create({
   actionPrimary: {
     backgroundColor: C.accent,
     borderColor: C.accent,
+  },
+  actionDanger: {
+    borderColor: C.redBorder,
   },
   actionDisabled: { opacity: 0.4 },
   actionPressed: { opacity: 0.7 },

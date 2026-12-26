@@ -241,6 +241,30 @@ export interface ResolvedTheme {
   icons: ThemeIcons
 }
 
+export interface ThemeStylePreset {
+  id: string
+  name: string
+  description: string
+  appearance: ThemeAppearance
+  colors: Partial<Palette>
+  shapes?: Partial<Shape>
+  fonts?: Partial<ThemeFonts>
+  wallpaper?: ThemeWallpaper
+  icons?: Partial<ThemeIcons>
+  tags?: string[]
+}
+
+export interface ThemeNudge {
+  warmer?: number
+  cooler?: number
+  lighter?: number
+  darker?: number
+  softer?: number
+  more_contrast?: number
+  calmer?: number
+  bigger_type?: number
+}
+
 export interface ThemeDraftSession {
   id: string
   name: string
@@ -1035,6 +1059,110 @@ export const PUBLISHED_BUILTIN_THEMES: ThemeDefinition[] = BUILTIN_THEMES.filter
   (t) => t.status === 'published',
 )
 
+/** Curated style presets: semantic starting points, not full palettes. */
+export const THEME_STYLE_PRESETS: ThemeStylePreset[] = [
+  {
+    id: 'cozy',
+    name: 'Cozy',
+    description: 'Warm terracotta, cream ink, soft rounded cards and a paper-soft backdrop.',
+    appearance: 'dark',
+    colors: { bg: '#1B1410', text: '#F6EADF', accent: '#E07A5F', green: '#81B29A', red: '#D96C5F', amber: '#F2CC8F' },
+    shapes: { radiusCard: 18, radiusBubble: 18, radiusComposer: 22, assistantCard: true, assistantAvatar: true },
+    fonts: { body: 'lora' },
+    wallpaper: { kind: 'preset', preset: 'aurora', shade: 0.55 },
+    icons: { pack: 'lucide' },
+    tags: ['warm', 'soft', 'reading'],
+  },
+  {
+    id: 'premium',
+    name: 'Premium',
+    description: 'Deep charcoal, restrained gold accent, crisp surfaces and generous spacing.',
+    appearance: 'dark',
+    colors: { bg: '#0E0F12', text: '#F5F1E8', accent: '#D4AF37', green: '#7FAF9B', red: '#D46A6A', amber: '#D4AF37' },
+    shapes: { radiusCard: 10, radiusBubble: 14, radiusComposer: 16, trayHeader: true, modelChipTint: false },
+    fonts: { body: 'space-grotesk' },
+    icons: { pack: 'lucide' },
+    tags: ['gold', 'premium', 'minimal'],
+  },
+  {
+    id: 'minimal',
+    name: 'Minimal',
+    description: 'Bright paper surfaces, ink text and one confident blue accent.',
+    appearance: 'light',
+    colors: { bg: '#F7F5F0', text: '#17181A', accent: '#2563EB', green: '#15803D', red: '#B91C1C', amber: '#B45309' },
+    shapes: { radiusCard: 8, radiusBubble: 12, radiusComposer: 14 },
+    fonts: { body: 'inter' },
+    wallpaper: { kind: 'preset', preset: 'paper', shade: 0.2 },
+    icons: { pack: 'lucide' },
+    tags: ['light', 'clean', 'paper'],
+  },
+  {
+    id: 'playful',
+    name: 'Playful',
+    description: 'Candy pink, lilac shadows, rounded bubbles and a bright aurora backdrop.',
+    appearance: 'dark',
+    colors: { bg: '#1B1035', text: '#FFF7FB', accent: '#FF6B9D', green: '#4ADE80', red: '#FB7185', amber: '#FBBF24' },
+    shapes: { radiusCard: 22, radiusBubble: 22, radiusComposer: 26, assistantCard: true, dashedThinking: true },
+    fonts: { body: 'space-grotesk' },
+    wallpaper: { kind: 'preset', preset: 'aurora', shade: 0.5 },
+    icons: { pack: 'lucide' },
+    tags: ['fun', 'pink', 'rounded'],
+  },
+  {
+    id: 'oled',
+    name: 'OLED',
+    description: 'True black, crisp blue accents and tight geometry for AMOLED screens.',
+    appearance: 'dark',
+    colors: { bg: '#000000', text: '#F8FAFC', accent: '#38BDF8', green: '#22C55E', red: '#EF4444', amber: '#F59E0B' },
+    shapes: { radiusCard: 6, radiusBubble: 10, radiusComposer: 12 },
+    fonts: { body: 'inter' },
+    icons: { pack: 'lucide' },
+    tags: ['black', 'amoled', 'crisp'],
+  },
+  {
+    id: 'focus',
+    name: 'Focus',
+    description: 'Slate surfaces, mint status color and a calm forest backdrop.',
+    appearance: 'dark',
+    colors: { bg: '#0F172A', text: '#E2E8F0', accent: '#34D399', green: '#34D399', red: '#F87171', amber: '#FBBF24' },
+    shapes: { radiusCard: 12, radiusBubble: 12, radiusComposer: 16 },
+    fonts: { body: 'jetbrains-mono' },
+    wallpaper: { kind: 'preset', preset: 'forest', shade: 0.5 },
+    icons: { pack: 'lucide' },
+    tags: ['calm', 'work', 'green'],
+  },
+  {
+    id: 'editorial',
+    name: 'Editorial',
+    description: 'Cream paper, dark brown ink, serif headings and a quiet terracotta accent.',
+    appearance: 'light',
+    colors: { bg: '#FBF7EF', text: '#2B2118', accent: '#B45309', green: '#3F6212', red: '#9F1239', amber: '#B45309' },
+    shapes: { radiusCard: 4, radiusBubble: 8, radiusComposer: 10 },
+    fonts: { body: 'lora' },
+    wallpaper: { kind: 'preset', preset: 'paper', shade: 0.15 },
+    icons: { pack: 'lucide' },
+    tags: ['serif', 'paper', 'editorial'],
+  },
+  {
+    id: 'neon',
+    name: 'Neon',
+    description: 'Violet-black base, electric lilac accent and cyan status highlights.',
+    appearance: 'dark',
+    colors: { bg: '#05010D', text: '#F5F3FF', accent: '#A855F7', green: '#22D3EE', red: '#FB7185', amber: '#FDE047' },
+    shapes: { radiusCard: 16, radiusBubble: 18, radiusComposer: 20 },
+    fonts: { body: 'space-grotesk' },
+    wallpaper: { kind: 'preset', preset: 'dusk', shade: 0.45 },
+    icons: { pack: 'lucide' },
+    tags: ['neon', 'violet', 'dark'],
+  },
+]
+
+export function getStylePreset(idOrName: string): ThemeStylePreset | null {
+  const wanted = String(idOrName || '').trim().toLowerCase()
+  if (!wanted) return null
+  return THEME_STYLE_PRESETS.find((p) => p.id === wanted || p.name.toLowerCase() === wanted) ?? null
+}
+
 const BUILTIN_BY_ID: Map<string, ThemeDefinition> = new Map(BUILTIN_THEMES.map((t) => [t.id, t]))
 
 /** Live token objects — mutated in place by applyResolvedTheme, read by style factories. */
@@ -1109,6 +1237,7 @@ export const themeStorageKeys = {
   legacy: 'hermes.theme.v1',
   library: 'hermes.themes.library.v2',
   draftBackup: 'hermes.theme.draft.v2',
+  history: 'hermes.theme.history.v1',
 } as const
 
 // ── Storage seam (no react-native at module scope) ─────────────────────────
@@ -1174,11 +1303,12 @@ async function storageRead(key: string): Promise<string | null> {
   }
 }
 
-async function storageWrite(key: string, value: string): Promise<void> {
+async function storageWrite(key: string, value: string): Promise<boolean> {
   try {
     await getStorage().setItem(key, value)
+    return true
   } catch {
-    // Storage failure must never crash the app or lose live tokens.
+    return false
   }
 }
 
@@ -1192,9 +1322,10 @@ async function storageRemove(key: string): Promise<void> {
   }
 }
 
-function queuePersist(fn: () => Promise<void>): Promise<void> {
-  const next = persistChain.then(fn).catch(() => {})
-  persistChain = next
+function queuePersist<T = void>(fn: () => Promise<T>): Promise<T> {
+  const next = persistChain.then(() => fn()).catch((e) => { throw e })
+  // keep chain
+  persistChain = next.then(() => {}, () => {})
   return next
 }
 
@@ -1566,8 +1697,17 @@ export function validateThemePatch(patch: {
         )
       }
       const trimmed = raw.trim()
-      ;(colors as Record<string, string>)[key] =
-        trimmed.toLowerCase() === 'transparent' ? 'transparent' : trimmed
+      const normalized = trimmed.toLowerCase() === 'transparent' ? 'transparent' : trimmed
+      const alphaOnly = ['accentSoft', 'redSoft', 'amberSoft', 'greenTint', 'scrim', 'scrimSoft', 'scrimModal']
+      if (alphaOnly.includes(key) && normalized !== 'transparent') {
+        const parsed = parseColor(normalized)
+        if (!parsed || parsed.a >= 1) {
+          throw new Error(
+            `Invalid color for "${key}": soft/scrim tokens must be translucent (for example rgba(...,0.12) or transparent), got ${JSON.stringify(raw)}.`,
+          )
+        }
+      }
+      ;(colors as Record<string, string>)[key] = normalized
     }
   }
 
@@ -1685,7 +1825,7 @@ function baseFor(
 ): ThemeBase {
   if (basedOn) {
     const builtin = BUILTIN_BY_ID.get(basedOn)
-    if (builtin) {
+    if (builtin && builtin.appearance === appearance) {
       return {
         colors: { ...(builtin.colors as Palette) },
         shapes: { ...(builtin.shapes as Shape) },
@@ -1693,7 +1833,7 @@ function baseFor(
       }
     }
     const user = userThemesAtom.get().find((t) => t.id === basedOn)
-    if (user && !seen.has(user.id)) {
+    if (user && !seen.has(user.id) && user.appearance === appearance) {
       const nextSeen = new Set(seen)
       const resolved = resolveThemeInternal(user, nextSeen)
       return {
@@ -1772,6 +1912,9 @@ function resolveThemeInternal(def: ThemeDefinition, seen: Set<string>): Resolved
     if (!has('thinkBorder')) colors.thinkBorder = rgbaFrom(text, 0.25)
     if (!has('btnTint')) colors.btnTint = rgbaFrom(text, 0.06)
   }
+  if (!has('userText') && (has('bg') || has('userBubble'))) {
+    colors.userText = inkForAccent(colors.userBubble)
+  }
   if (has('accent')) {
     if (!has('accentSoft')) colors.accentSoft = rgbaFrom(colors.accent, 0.12)
     if (!has('accentLine')) colors.accentLine = rgbaFrom(colors.accent, 0.5)
@@ -1828,6 +1971,27 @@ export function resolveTheme(def: ThemeDefinition): ResolvedTheme {
 
 // ── Library + lookups ──────────────────────────────────────────────────────
 
+export function resolveThemeRef(idOrName: string): string | null {
+  if (typeof idOrName !== 'string' || !idOrName.trim()) return null
+  const wanted = idOrName.trim()
+  if (BUILTIN_BY_ID.has(wanted)) return wanted
+  const lib = userThemesAtom.get()
+  if (lib.some((t) => t.id === wanted)) return wanted
+  // case-insensitive unique name
+  const nameLower = wanted.toLowerCase()
+  const matches = lib.filter((t) => (t.name || '').trim().toLowerCase() === nameLower)
+  if (matches.length === 1) return matches[0].id
+  // builtin by name
+  const builtinMatches = BUILTIN_THEMES.filter(
+    (t) => (t.name || '').trim().toLowerCase() === nameLower,
+  )
+  if (builtinMatches.length === 1) return builtinMatches[0].id
+  if (matches.length === 0 && builtinMatches.length === 0) {
+    // maybe id-like in draft? no
+  }
+  return null
+}
+
 export function isBuiltinThemeId(id: string): boolean {
   return BUILTIN_BY_ID.has(id)
 }
@@ -1846,7 +2010,14 @@ export function listPublishedThemes(): ThemeDefinition[] {
     .filter((t) => t.status === 'published' && !BUILTIN_BY_ID.has(t.id))
     .slice()
     .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))
-  return [...builtinSlots, ...userPublished]
+  const seen = new Set<string>()
+  const out: ThemeDefinition[] = []
+  for (const t of [...userPublished, ...builtinSlots]) {
+    if (seen.has(t.id)) continue
+    seen.add(t.id)
+    out.push(t)
+  }
+  return out
 }
 
 export function listSavedThemes(): ThemeDefinition[] {
@@ -1858,6 +2029,15 @@ export function listDraftThemes(): ThemeDefinition[] {
 }
 
 export function getThemeById(id: string): ResolvedTheme | null {
+  const open = draftSessionAtom.get()
+  if (open && (open.id === id || open.editingId === id)) {
+    try {
+      const editingId = open.editingId ?? open.id
+      return resolveTheme(draftSessionToDefinition(open, open.editingStatus ?? 'draft', editingId))
+    } catch {
+      // fall through
+    }
+  }
   const user = userThemesAtom.get().find((t) => t.id === id)
   if (user) {
     try {
@@ -1868,14 +2048,6 @@ export function getThemeById(id: string): ResolvedTheme | null {
   }
   const builtin = BUILTIN_BY_ID.get(id)
   if (builtin) return resolveTheme(builtin)
-  const open = draftSessionAtom.get()
-  if (open && open.id === id) {
-    try {
-      return resolveTheme(draftSessionToDefinition(open, 'draft', open.id))
-    } catch {
-      return null
-    }
-  }
   return null
 }
 
@@ -1884,22 +2056,189 @@ export function getThemeById(id: string): ResolvedTheme | null {
  * builtin. If that builtin is active it is re-applied live and persisted;
  * the active id stays the same.
  */
-export function resetTheme(id: string): { id: string; restored: ThemeDefinition } {
-  const builtin = BUILTIN_BY_ID.get(id)
+export function duplicateTheme(id: string, name?: string): ThemeDefinition {
+  const resolvedId = resolveThemeRef(id) ?? id
+  const resolved = getThemeById(resolvedId)
+  if (!resolved) throw new Error(`Unknown theme "${resolvedId}".`)
+  const newId = newUserThemeId('custom')
+  const def = finalizeDup(resolved.definition, newId, name)
+  upsertUserTheme(def)
+  void saveUserThemes()
+  return def
+}
+
+function finalizeDup(def: ThemeDefinition, newId: string, name?: string): ThemeDefinition {
+  return {
+    ...def,
+    id: newId,
+    name: name ?? `${def.name} Copy`,
+    status: 'saved',
+    builtin: false,
+    overridden: undefined,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  }
+}
+
+// ── Committed history (post-save undo/redo) ────────────────────────────────
+
+export interface ThemeCommitRecord {
+  id: string
+  beforeLibrary: ThemeDefinition | null
+  /** Resolved theme to restore live when undoing (shipped builtin or prior user theme). */
+  restoreTheme: ThemeDefinition
+  after: ThemeDefinition
+  activeBefore: string
+  at: number
+}
+
+let commitHistory: ThemeCommitRecord[] = []
+let redoHistory: ThemeCommitRecord[] = []
+
+export function getCommitHistory(): ThemeCommitRecord[] {
+  return commitHistory.slice()
+}
+
+/** Test seam — clear post-save undo/redo history between scenarios. */
+export function _clearCommitHistoryForTests(): void {
+  commitHistory = []
+  redoHistory = []
+}
+
+async function persistCommitHistory(): Promise<void> {
+  await queuePersist(() => storageWrite(themeStorageKeys.history, JSON.stringify(commitHistory)))
+}
+
+async function loadCommitHistory(): Promise<void> {
+  const raw = await storageRead(themeStorageKeys.history)
+  if (!raw) {
+    commitHistory = []
+    redoHistory = []
+    return
+  }
+  try {
+    const parsed = JSON.parse(raw)
+    commitHistory = Array.isArray(parsed)
+      ? parsed.filter((r) => r && typeof r.id === 'string' && r.after && r.restoreTheme).slice(-10)
+      : []
+    redoHistory = []
+  } catch {
+    commitHistory = []
+    redoHistory = []
+  }
+}
+
+export function recordThemeCommit(
+  beforeLibrary: ThemeDefinition | null,
+  restoreTheme: ThemeDefinition,
+  after: ThemeDefinition,
+  activeBefore: string,
+): void {
+  commitHistory.push({
+    id: after.id,
+    beforeLibrary,
+    restoreTheme,
+    after,
+    activeBefore,
+    at: Date.now(),
+  })
+  if (commitHistory.length > 10) commitHistory = commitHistory.slice(-10)
+  redoHistory = []
+  void persistCommitHistory()
+}
+
+export async function undoLastThemeCommit(): Promise<{ restored: ThemeDefinition; active: string }> {
+  if (draftSessionAtom.get()) {
+    throw new Error('A theme draft is open. Use theme_undo to step the draft, or commit/discard it first.')
+  }
+  const record = commitHistory.pop()
+  if (!record) throw new Error('No theme draft is open and there are no committed theme changes to undo. Call theme_begin or theme_edit first.')
+  if (record.beforeLibrary) upsertUserTheme(record.beforeLibrary)
+  else removeUserThemeFromLibrary(record.id)
+  const restored = resolveTheme(record.restoreTheme)
+  applyResolvedTheme(restored)
+  themeId.set(record.activeBefore)
+  await saveUserThemes()
+  await persistActiveThemeId(record.activeBefore)
+  await persistCommitHistory()
+  redoHistory.push(record)
+  return { restored: record.restoreTheme, active: record.activeBefore }
+}
+
+export async function redoLastThemeCommit(): Promise<{ restored: ThemeDefinition; active: string }> {
+  if (draftSessionAtom.get()) {
+    throw new Error('A theme draft is open. Use theme_redo to step the draft, or commit/discard it first.')
+  }
+  const record = redoHistory.pop()
+  if (!record) throw new Error('No theme draft is open and there is nothing to redo. Call theme_begin or theme_edit first.')
+  upsertUserTheme(record.after)
+  const resolved = resolveTheme(record.after)
+  applyResolvedTheme(resolved)
+  themeId.set(record.after.id)
+  await saveUserThemes()
+  await persistActiveThemeId(record.after.id)
+  await persistCommitHistory()
+  commitHistory.push(record)
+  return { restored: record.after, active: record.after.id }
+}
+
+export function deleteTheme(id: string): {
+  deleted: boolean
+  restoredBuiltin: boolean
+  activeNow: string
+  draftClosed: boolean
+} {
+  const resolvedId = resolveThemeRef(id) ?? id
+  let draftClosed = false
+  const open = draftSessionAtom.get()
+  if (open && (open.editingId === resolvedId || open.id === resolvedId)) {
+    draftSessionAtom.set(null)
+    void saveDraftBackup(null)
+    draftClosed = true
+  }
+  const existing = userThemesAtom.get().find((t) => t.id === resolvedId)
+  if (!existing) {
+    // builtin with no override: nothing to remove
+    return { deleted: false, restoredBuiltin: false, activeNow: themeId.get() || 'mocheme', draftClosed }
+  }
+  if (isBuiltinThemeId(resolvedId)) {
+    resetTheme(resolvedId)
+    return { deleted: true, restoredBuiltin: true, activeNow: themeId.get() || resolvedId, draftClosed }
+  }
+  removeUserThemeFromLibrary(resolvedId)
+  if (themeId.get() === resolvedId) {
+    const fallback = getThemeById('mocheme') ?? resolveTheme(BUILTIN_THEMES[0])
+    applyResolvedTheme(fallback)
+    themeId.set(fallback.definition.id)
+    void persistActiveThemeId(fallback.definition.id)
+  }
+  void saveUserThemes()
+  return { deleted: true, restoredBuiltin: false, activeNow: themeId.get() || 'mocheme', draftClosed }
+}
+export function resetTheme(id: string): { id: string; restored: ThemeDefinition; hadOverride: boolean; draftClosed: boolean } {
+  const resolvedId = resolveThemeRef(id) ?? id
+  let draftClosed = false
+  const open = draftSessionAtom.get()
+  if (open && (open.editingId === resolvedId || open.id === resolvedId)) {
+    draftSessionAtom.set(null)
+    void saveDraftBackup(null)
+    draftClosed = true
+  }
+  const builtin = BUILTIN_BY_ID.get(resolvedId)
   if (!builtin) {
     throw new Error(
-      `Cannot reset theme "${id}": only builtin theme ids can be reset to their shipped version.`,
+      `Cannot reset theme "${resolvedId}": only builtin theme ids can be reset to their shipped version.`,
     )
   }
-  const hadOverride = userThemesAtom.get().some((t) => t.id === id)
-  if (hadOverride) removeUserThemeFromLibrary(id)
+  const hadOverride = userThemesAtom.get().some((t) => t.id === resolvedId)
+  if (hadOverride) removeUserThemeFromLibrary(resolvedId)
   const resolved = resolveTheme(builtin)
-  if (themeId.get() === id) {
+  if (themeId.get() === resolvedId) {
     applyResolvedTheme(resolved)
-    void persistActiveThemeId(id)
+    void persistActiveThemeId(resolvedId)
   }
   if (hadOverride) void saveUserThemes()
-  return { id, restored: resolved.definition }
+  return { id: resolvedId, restored: resolved.definition, hadOverride, draftClosed }
 }
 
 export function upsertUserTheme(def: ThemeDefinition): void {
@@ -2014,11 +2353,13 @@ export async function loadUserThemes(): Promise<ThemeDefinition[]> {
 export async function saveUserThemes(themes?: ThemeDefinition[]): Promise<void> {
   if (themes) userThemesAtom.set(themes)
   const body = JSON.stringify(userThemesAtom.get())
-  await queuePersist(() => storageWrite(themeStorageKeys.library, body))
+  const ok = await queuePersist(() => storageWrite(themeStorageKeys.library, body))
+  if (!ok) throw new Error('Failed to persist theme library.')
 }
 
 export async function persistActiveThemeId(id: string): Promise<void> {
-  await queuePersist(() => storageWrite(themeStorageKeys.active, id))
+  const ok = await queuePersist(() => storageWrite(themeStorageKeys.active, id))
+  if (!ok) throw new Error('Failed to persist the active theme.')
 }
 
 export async function saveDraftBackup(session: ThemeDraftSession | null): Promise<void> {
@@ -2112,7 +2453,7 @@ export async function readDraftBackup(): Promise<ThemeDraftSession | null> {
 
 // ── Apply / switch ─────────────────────────────────────────────────────────
 
-let pendingExtrasSync: Promise<void> = Promise.resolve()
+export let pendingExtrasSync: Promise<void> = Promise.resolve()
 
 /** Wait for the last fire-and-forget extras sync (used by tests). */
 export function flushThemeExtras(): Promise<void> {
@@ -2146,39 +2487,30 @@ export function applyTheme(id: ThemeId): void {
   themeId.set(resolved.definition.id)
 }
 
-function stashOpenDraftForSwitch(): void {
+export function stashOpenDraftForSwitch(): string | null {
   const session = draftSessionAtom.get()
-  if (!session) return
-  const editingId = session.editingId
-  const existing = editingId ? getThemeById(editingId)?.definition : undefined
-  const id = editingId ?? newUserThemeId()
-  const builtinOverride = editingId ? isBuiltinThemeId(editingId) : false
-  let status: ThemeStatus = 'draft'
-  if (editingId) {
-    const original = session.editingStatus ?? existing?.status ?? 'draft'
-    status = original === 'published' ? 'published' : original === 'saved' ? 'saved' : 'draft'
+  if (!session) return null
+  if (session.history.length === 1 && session.cursor === 0) {
+    draftSessionAtom.set(null)
+    void saveDraftBackup(null)
+    return null
   }
-  try {
-    const base = draftSessionToDefinition(session, status, id)
-    const def = existing
-      ? {
-          ...base,
-          createdAt: existing.createdAt ?? base.createdAt,
-          version: existing.version !== undefined ? existing.version + 1 : base.version,
-          updatedAt: Date.now(),
-          builtin: builtinOverride,
-          ...(builtinOverride ? { overridden: true } : {}),
-        }
-      : base
-    upsertUserTheme(def)
-  } catch {
-    // If the draft somehow cannot resolve, drop it rather than blocking a switch.
-  }
+  const name = `${session.name || 'My theme'} (unsaved edits)`
+  const id = newUserThemeId('draft')
+  const draftSession: ThemeDraftSession = { ...session, name, editingId: undefined, editingStatus: undefined, id }
+  const def = draftSessionToDefinition(draftSession, 'draft', id)
+  upsertUserTheme(def)
   draftSessionAtom.set(null)
-  void queuePersist(async () => {
-    await storageRemove(themeStorageKeys.draftBackup)
-    await storageWrite(themeStorageKeys.library, JSON.stringify(userThemesAtom.get()))
-  })
+  // Library first, then drop the backup: an interrupted write must not lose both.
+  void (async () => {
+    try {
+      await saveUserThemes()
+      await saveDraftBackup(null)
+    } catch {
+      // Keep the backup for recovery; the library entry was not persisted.
+    }
+  })()
+  return id
 }
 
 /**
@@ -2186,19 +2518,44 @@ function stashOpenDraftForSwitch(): void {
  * Migrates the legacy `hermes.theme.v1` key and folds any persisted open draft
  * backup into the library as a saved draft without applying it live.
  */
-export async function loadTheme(): Promise<void> {
+export let lastFoldedDraftId: string | null = null
+
+let loadThemeInFlight: Promise<void> | null = null
+export function loadTheme(): Promise<void> {
+  if (loadThemeInFlight) return loadThemeInFlight
+  loadThemeInFlight = loadThemeImpl().finally(() => { loadThemeInFlight = null })
+  return loadThemeInFlight
+}
+async function loadThemeImpl(): Promise<void> {
   try {
     await loadUserThemes()
+    await loadCommitHistory()
     const backup = await readDraftBackup()
-    if (backup) {
-      try {
-        const foldId = backup.editingId ? newUserThemeId('draft') : backup.id
-        const def = draftSessionToDefinition(backup, 'draft', foldId)
-        upsertUserTheme(def)
-        await storageRemove(themeStorageKeys.draftBackup)
-        await queuePersist(() => storageWrite(themeStorageKeys.library, JSON.stringify(userThemesAtom.get())))
-      } catch {
-        // Corrupt backup: ignore it; active theme still applies below.
+    // If a draft session is already open, do not fold its backup into a stray library draft.
+    const openSession = draftSessionAtom.get()
+    if (backup && !openSession) {
+      // skip zero-change backups
+      const hasChanges = !(backup.history.length === 1 && backup.cursor === 0)
+      if (hasChanges) {
+        try {
+          lastFoldedDraftId = null
+          // fold in-place backups under a new draft id named "<Name> (unsaved edits)", never overwriting target
+          const foldId = backup.editingId ? newUserThemeId('draft') : backup.id
+          const foldName = backup.editingId
+            ? `${backup.name || 'My theme'} (unsaved edits)`
+            : backup.name
+          const backupWithName = { ...backup, name: foldName }
+          const def = draftSessionToDefinition(backupWithName, 'draft', foldId)
+          upsertUserTheme(def)
+          lastFoldedDraftId = foldId
+          // Library first, then drop the backup.
+          await saveUserThemes()
+          await storageRemove(themeStorageKeys.draftBackup)
+        } catch {
+          // Corrupt backup: ignore it; active theme still applies below.
+          await storageRemove(themeStorageKeys.draftBackup)
+        }
+      } else {
         await storageRemove(themeStorageKeys.draftBackup)
       }
     }
@@ -2225,9 +2582,45 @@ export async function loadTheme(): Promise<void> {
  * Switch and persist the active theme. If an open draft session exists it is
  * first saved to the library as a draft so no iteration work is lost.
  */
-export async function setTheme(id: ThemeId): Promise<void> {
-  if (draftSessionAtom.get()) stashOpenDraftForSwitch()
-  const resolved = getThemeById(id)
+export async function applyThemeById(id: string, opts?: { if_open?: 'stash' | 'error' | 'discard' }): Promise<{ active: string; name: string; stashedDraftId?: string | null }> {
+  const ifOpen = opts?.if_open ?? 'stash'
+  let stashedDraftId: string | null = null
+  if (draftSessionAtom.get()) {
+    if (ifOpen === 'error') throw new Error('draft_open')
+    if (ifOpen === 'discard') {
+      draftSessionAtom.set(null)
+      void saveDraftBackup(null)
+    } else {
+      stashedDraftId = stashOpenDraftForSwitch()
+    }
+  }
+  const resolvedId = resolveThemeRef(id) ?? id
+  const resolved = getThemeById(resolvedId)
+  if (!resolved) {
+    const fallback = resolveTheme(BUILTIN_BY_ID.get('mocheme')!)
+    applyResolvedTheme(fallback)
+    themeId.set('mocheme')
+    await persistActiveThemeId('mocheme')
+    return { active: 'mocheme', name: fallback.definition.name, stashedDraftId }
+  }
+  applyResolvedTheme(resolved)
+  themeId.set(resolved.definition.id)
+  await persistActiveThemeId(resolved.definition.id)
+  return { active: resolved.definition.id, name: resolved.definition.name, stashedDraftId }
+}
+export async function setTheme(id: ThemeId, opts?: { if_open?: 'stash' | 'error' | 'discard' }): Promise<void> {
+  const ifOpen = opts?.if_open ?? 'stash'
+  if (draftSessionAtom.get()) {
+    if (ifOpen === 'error') throw new Error('draft_open')
+    if (ifOpen === 'discard') {
+      draftSessionAtom.set(null)
+      void saveDraftBackup(null)
+    } else {
+      stashOpenDraftForSwitch()
+    }
+  }
+  const resolvedId = resolveThemeRef(String(id)) ?? String(id)
+  const resolved = getThemeById(resolvedId)
   if (!resolved) {
     const fallback = resolveTheme(BUILTIN_BY_ID.get('mocheme')!)
     applyResolvedTheme(fallback)
@@ -2260,16 +2653,22 @@ export function contrastReport(resolved: ResolvedTheme): ContrastReport {
     fg: string
     bg: string
     threshold: number
-    kind: 'text' | 'ui'
+    kind: 'text' | 'muted' | 'ui'
   }> = [
     { label: 'text/bg', fg: c.text, bg: c.bg, threshold: 4.5, kind: 'text' },
-    { label: 'textDim/bg', fg: c.textDim, bg: c.bg, threshold: 4.5, kind: 'text' },
-    { label: 'textMuted/bg', fg: c.textMuted, bg: c.bg, threshold: 4.5, kind: 'text' },
+    { label: 'text/bgCard', fg: c.text, bg: c.bgCard, threshold: 4.5, kind: 'text' },
+    { label: 'text/bgElev', fg: c.text, bg: c.bgElev, threshold: 4.5, kind: 'text' },
+    { label: 'text/inputBg', fg: c.text, bg: c.inputBg, threshold: 4.5, kind: 'text' },
+    { label: 'textDim/bgCard', fg: c.textDim, bg: c.bgCard, threshold: 4.0, kind: 'text' },
+    { label: 'textMuted/bgCard', fg: c.textMuted, bg: c.bgCard, threshold: 3.0, kind: 'muted' },
+    { label: 'textFaint/bgCard', fg: c.textFaint, bg: c.bgCard, threshold: 3.0, kind: 'muted' },
+    { label: 'userText/userBubble', fg: c.userText, bg: c.userBubble, threshold: 4.5, kind: 'text' },
+    { label: 'accentText/bgCard', fg: c.accentText, bg: c.bgCard, threshold: 4.5, kind: 'text' },
     { label: 'accent/onAccent', fg: c.onAccent, bg: c.accent, threshold: 3, kind: 'ui' },
-    { label: 'accentText/bg', fg: c.accentText, bg: c.bg, threshold: 4.5, kind: 'text' },
-    { label: 'red/bg', fg: c.red, bg: c.bg, threshold: 3, kind: 'ui' },
-    { label: 'amber/bg', fg: c.amber, bg: c.bg, threshold: 3, kind: 'ui' },
-    { label: 'green/bg', fg: c.green, bg: c.bg, threshold: 3, kind: 'ui' },
+    { label: 'accent/bg', fg: c.accent, bg: c.bg, threshold: 3, kind: 'ui' },
+    { label: 'red/bgCard', fg: c.red, bg: c.bgCard, threshold: 3, kind: 'ui' },
+    { label: 'amber/bgCard', fg: c.amber, bg: c.bgCard, threshold: 3, kind: 'ui' },
+    { label: 'green/bgCard', fg: c.green, bg: c.bgCard, threshold: 3, kind: 'ui' },
   ]
   const pairs: ContrastPair[] = []
   const warnings: string[] = []

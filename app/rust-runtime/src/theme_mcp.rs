@@ -25,17 +25,26 @@ const MCP_SERVER_VERSION: &str = "1.0.0";
 const PREFERRED_PORT: u16 = 9338;
 const STATE_FILE: &str = "mcp.json";
 
-pub const THEME_TOOL_NAMES: [&str; 13] = [
+pub const THEME_TOOL_NAMES: [&str; 22] = [
     "theme_get_state",
+    "theme_create",
+    "theme_edit",
+    "theme_suggest",
+    "theme_critique",
+    "theme_preview",
     "theme_begin",
     "theme_patch",
     "theme_undo",
     "theme_redo",
     "theme_validate",
+    "theme_commit",
     "theme_save",
     "theme_save_draft",
     "theme_publish",
     "theme_cancel",
+    "theme_apply",
+    "theme_duplicate",
+    "theme_delete",
     "theme_resume",
     "theme_list",
     "theme_reset",
@@ -327,7 +336,7 @@ fn tool_defs() -> Vec<Value> {
         }),
         json!({
             "name": "theme_begin",
-            "description": format!("Start editing a theme draft. Any existing theme — saved/published/draft user theme OR builtin (or the active theme when base is omitted) — is edited IN PLACE by default (same id/name/status); editing a builtin saves a user override with the same id. Pass as_new=true to create a separate copy draft instead. Optionally pass name, description, author, or appearance. The draft applies immediately to the user's live UI; pass as_new=true only when the user asks for a new/copy/remix/new theme. {workflow_hint}"),
+            "description": format!("Create a new theme draft (safe default: never edits an existing theme). Optionally copy a base theme. Applies live immediately. Use theme_edit for an existing theme. {workflow_hint}"),
             "inputSchema": object(json!({
                 "base": str_prop("Optional base theme id (see theme_list); defaults to the active theme"),
                 "as_new": {"type": "boolean", "description": "Force a new copy draft instead of editing the existing theme in place; only when the user asks for a copy/remix/new theme"},
@@ -351,7 +360,23 @@ fn tool_defs() -> Vec<Value> {
                 "name": str_prop("Optional new draft name"),
                 "description": str_prop("Optional description"),
                 "author": str_prop("Optional author"),
-                "tags": tags
+                "tags": tags,
+                "style": str_prop("Optional curated style preset to apply first (cozy, premium, minimal, playful, oled, focus, editorial, neon)"),
+                "nudge": json!({
+                    "type": "object",
+                    "description": "Small perceptual adjustments, each an integer step from -5 to 5.",
+                    "properties": {
+                        "warmer": {"type": "integer", "minimum": -5, "maximum": 5},
+                        "cooler": {"type": "integer", "minimum": -5, "maximum": 5},
+                        "lighter": {"type": "integer", "minimum": -5, "maximum": 5},
+                        "darker": {"type": "integer", "minimum": -5, "maximum": 5},
+                        "softer": {"type": "integer", "minimum": -5, "maximum": 5},
+                        "more_contrast": {"type": "integer", "minimum": -5, "maximum": 5},
+                        "calmer": {"type": "integer", "minimum": -5, "maximum": 5},
+                        "bigger_type": {"type": "integer", "minimum": -5, "maximum": 5}
+                    },
+                    "additionalProperties": false
+                })
             }), &[])
         }),
         json!({
@@ -400,7 +425,7 @@ fn tool_defs() -> Vec<Value> {
         }),
         json!({
             "name": "theme_resume",
-            "description": format!("Resume editing a theme. Any existing theme — saved/published/draft user theme OR builtin — is edited IN PLACE (same id/name/status); editing a builtin saves as a user override. Pass as_new=true to create a separate copy draft instead. If a draft is already open, that draft is returned unchanged. {workflow_hint}"),
+            "description": format!("Edit an existing theme in place (user theme or builtin; a builtin edit is stored as a user override with the same id). Pass as_new/as_copy=true to start a copy instead. If another draft is open, it is stashed as a draft copy by default. {workflow_hint}"),
             "inputSchema": object(json!({
                 "id": str_prop("Theme id from theme_list (published, saved, or drafts)"),
                 "as_new": {"type": "boolean", "description": "Force a new copy draft instead of editing the existing theme in place; only when the user asks for a copy/remix/new theme"}
@@ -410,6 +435,82 @@ fn tool_defs() -> Vec<Value> {
             "name": "theme_list",
             "description": format!("List available themes as compact summaries grouped into published (builtins with overrides applied + published user themes), saved user themes, and drafts. Each summary includes id, name, appearance, builtin, overridden, and hasWallpaper. Use ids with theme_begin(base=...) or theme_resume(id=...). {workflow_hint}"),
             "inputSchema": object(json!({}), &[])
+        }),
+        json!({
+            "name": "theme_create",
+            "description": format!("Create a new theme draft and apply it live. Never edits or renames an existing theme. Optionally copy a base theme and set metadata. If a draft is open, stash it as a draft copy by default (if_open=error|discard also available). {workflow_hint}"),
+            "inputSchema": object(json!({
+                "name": str_prop("Display name for the new theme"),
+                "base": str_prop("Optional base theme id/name to copy"),
+                "description": str_prop("Optional description"),
+                "author": str_prop("Optional author"),
+                "appearance": appearance,
+                "if_open": {"type": "string", "enum": ["stash", "error", "discard"], "description": "What to do with an already-open draft (default stash)"},
+                "style": str_prop("Optional curated style preset: cozy, premium, minimal, playful, oled, focus, editorial, neon")
+            }), &[])
+        }),
+        json!({
+            "name": "theme_edit",
+            "description": format!("Edit an existing theme in place (user theme or builtin; a builtin edit is stored as a user override with the same id). Pass as_copy=true to start a copy. If another draft is open, stash it as a draft copy by default. {workflow_hint}"),
+            "inputSchema": object(json!({
+                "id": str_prop("Theme id or unique name from theme_list"),
+                "as_copy": {"type": "boolean", "description": "Start a copy draft instead of editing in place"},
+                "if_open": {"type": "string", "enum": ["stash", "error", "discard"], "description": "What to do with an already-open draft (default stash)"}
+            }), &["id"])
+        }),
+        json!({
+            "name": "theme_suggest",
+            "description": format!("Suggest 1-5 curated style presets matching a mood/prompt. Returns ids, names, descriptions, appearance, why, and seed swatches; does NOT apply anything. Use with theme_create(style=...) or theme_patch(style=...). {workflow_hint}"),
+            "inputSchema": object(json!({
+                "prompt": str_prop("Free-text mood or request, e.g. cozy, premium, minimal, playful"),
+                "appearance": appearance,
+                "count": {"type": "integer", "minimum": 1, "maximum": 5, "description": "Number of suggestions (default 3)"}
+            }), &[])
+        }),
+        json!({
+            "name": "theme_critique",
+            "description": format!("Score the open draft (or active theme) against contrast and design checks. Returns score, issues with fixes, contrast pairs, warnings, and a summary. Does NOT change anything. {workflow_hint}"),
+            "inputSchema": object(json!({}), &[])
+        }),
+        json!({
+            "name": "theme_preview",
+            "description": format!("Return a structured preview of the open draft (or active theme): swatches, mock surfaces (assistant/user bubbles, card, composer, accent), fonts, wallpaper, icons, and contrast. Does NOT change anything. {workflow_hint}"),
+            "inputSchema": object(json!({}), &[])
+        }),
+        json!({
+            "name": "theme_commit",
+            "description": format!("Commit the open draft: as=active (saved + active, default), draft (fork to a draft copy for in-place edits), or published (same id/status, no duplicate). Optional metadata. {workflow_hint}"),
+            "inputSchema": object(json!({
+                "as": {"type": "string", "enum": ["active", "saved", "draft", "published"], "description": "Commit target (default active)"},
+                "name": str_prop("Optional name override"),
+                "description": str_prop("Optional description"),
+                "author": str_prop("Optional author"),
+                "tags": tags,
+                "activate": {"type": "boolean", "description": "For in-place edits of a non-active theme, also make it active"}
+            }), &[])
+        }),
+        json!({
+            "name": "theme_apply",
+            "description": format!("Switch the active theme without editing it or creating an override. If a draft is open, stash it as a draft copy by default. {workflow_hint}"),
+            "inputSchema": object(json!({
+                "id": str_prop("Theme id or unique name from theme_list"),
+                "if_open": {"type": "string", "enum": ["stash", "error", "discard"], "description": "What to do with an already-open draft (default stash)"}
+            }), &["id"])
+        }),
+        json!({
+            "name": "theme_duplicate",
+            "description": format!("Copy a theme to a new saved theme (not active, no draft). {workflow_hint}"),
+            "inputSchema": object(json!({
+                "id": str_prop("Theme id or unique name from theme_list"),
+                "name": str_prop("Optional name for the copy")
+            }), &["id"])
+        }),
+        json!({
+            "name": "theme_delete",
+            "description": format!("Delete a user theme (builtin override => restore the shipped builtin). Closes an open draft targeting it first; active fallback is Mocheme. {workflow_hint}"),
+            "inputSchema": object(json!({
+                "id": str_prop("Theme id or unique name from theme_list")
+            }), &["id"])
         }),
         json!({
             "name": "theme_reset",
@@ -428,13 +529,13 @@ mod tests {
     use std::net::TcpStream;
 
     #[test]
-    fn tool_table_has_all_thirteen_tools() {
+    fn tool_table_has_all_twenty_two_tools() {
         let tools = tool_defs();
         let names: Vec<String> = tools
             .iter()
             .map(|t| t["name"].as_str().unwrap_or("").to_string())
             .collect();
-        assert_eq!(names.len(), 13, "{names:?}");
+        assert_eq!(names.len(), 22, "{names:?}");
         for expected in THEME_TOOL_NAMES {
             assert!(names.iter().any(|n| n == expected), "missing {expected} in {names:?}");
         }
