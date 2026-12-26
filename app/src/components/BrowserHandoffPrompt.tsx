@@ -130,7 +130,7 @@ const makeS = () =>
   StyleSheet.create({
     backdrop: {
       flex: 1,
-      backgroundColor: 'rgba(0,0,0,0.62)',
+      backgroundColor: C.scrimModal,
       alignItems: 'center',
       justifyContent: 'center',
       padding: 24,

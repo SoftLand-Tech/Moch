@@ -624,7 +624,7 @@ function UnconfiguredProviderRow({
 
 const makeS = () => StyleSheet.create({
   frame: { flex: 1, backgroundColor: C.bg },
-  root: { flex: 1, backgroundColor: C.bg },
+  root: { flex: 1 },
   content: { paddingTop: 10, paddingHorizontal: 12, paddingBottom: 18 },
   pressed: { opacity: 0.6 },
   flex: { flex: 1, minWidth: 0 },
@@ -633,7 +633,7 @@ const makeS = () => StyleSheet.create({
 
   offlineCard: {
     backgroundColor: C.amberSoft,
-    borderColor: 'rgba(245,165,36,0.35)',
+    borderColor: C.amberBorder,
     marginBottom: 4,
   },
   offlineRow: { alignItems: 'center', justifyContent: 'space-between', gap: 10 },

@@ -131,7 +131,7 @@ const makeS = () => StyleSheet.create({
     backgroundColor: C.bgElev,
     borderWidth: 1,
     borderColor: C.border,
-    shadowColor: '#000000',
+    shadowColor: C.shadow,
     shadowOpacity: 0.4,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 },

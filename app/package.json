@@ -97,7 +97,8 @@
     "test:oc-defaults": "tsx scripts/test-oc-defaults.ts",
     "test:opencode-auto-install": "tsx scripts/test-opencode-auto-install.ts",
     "test:oc-launch": "tsx scripts/test-oc-launch.ts",
-    "test:i18n": "tsx scripts/test-i18n.ts"
+    "test:i18n": "tsx scripts/test-i18n.ts",
+    "test:theme": "tsx scripts/test-theme.ts"
   },
   "private": true
 }

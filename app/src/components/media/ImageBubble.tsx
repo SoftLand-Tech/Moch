@@ -158,7 +158,7 @@ const makeS = () => StyleSheet.create({
     color: C.text,
     fontSize: 10.5,
     fontWeight: '700',
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: C.scrim,
     borderRadius: 8,
     paddingHorizontal: 6,
     paddingVertical: 2,

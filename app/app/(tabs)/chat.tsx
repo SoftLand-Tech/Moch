@@ -95,7 +95,7 @@ import { ScreenShell, useScreenShell } from '../../src/components/ScreenShell'
 import { showAlert } from '../../src/components/AlertDialog'
 import { localeAtom, useDir, useT } from '../../src/lib/strings'
 import { countUnanswered } from '../../src/lib/clarifyGate'
-import { C, S, useStyles } from '../../src/lib/theme'
+import { C, S, useStyles, T } from '../../src/lib/theme'
 
 /** Empty-state prompts — the mockup's four starter rows (label from the chat
  *  catalog; `slash` focuses the composer so the palette opens, BUG-043). */
@@ -2338,9 +2338,11 @@ function ChatFloats() {
   )
 }
 
+const ts = (n: number) => Math.round(n * T.fonts.scale * 100) / 100
+
 const makeS = () => StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
-  root: { flex: 1, backgroundColor: C.bg },
+  root: { flex: 1 },
   // Shared press feedback so every tappable answers on the frame it's hit.
   btnPressed: { opacity: 0.6 },
 
@@ -2353,7 +2355,7 @@ const makeS = () => StyleSheet.create({
     borderRadius: 11,
     backgroundColor: C.amberSoft,
     borderWidth: 1,
-    borderColor: 'rgba(245,165,36,0.35)',
+    borderColor: C.amberBorder,
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
@@ -2494,7 +2496,7 @@ const makeS = () => StyleSheet.create({
     borderColor: C.border,
     borderRadius: 13,
     padding: 6,
-    shadowColor: '#000',
+    shadowColor: C.shadow,
     shadowOpacity: 0.45,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 4 },
@@ -2614,7 +2616,7 @@ const makeS = () => StyleSheet.create({
   composer: {
     backgroundColor: C.bgCard,
     borderRadius: S.radiusComposer,
-    borderWidth: 1,
+    borderWidth: S.composerBorder,
     borderColor: C.border,
     paddingHorizontal: 12,
     paddingTop: 12,
@@ -2635,9 +2637,9 @@ const makeS = () => StyleSheet.create({
   },
   rbtnStop: { backgroundColor: C.bgHover, marginStart: 'auto' },
   rbtnSend: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: S.sendSize,
+    height: S.sendSize,
+    borderRadius: S.sendSize / 2,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -2645,8 +2647,8 @@ const makeS = () => StyleSheet.create({
   },
   input: {
     color: C.text,
-    fontSize: 12.5,
-    lineHeight: 18,
+    fontSize: ts(12.5),
+    lineHeight: ts(18),
     maxHeight: 110,
     minHeight: 22,
     paddingVertical: 0,

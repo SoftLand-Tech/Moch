@@ -929,7 +929,7 @@ const makeS = () => StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 6,
     gap: 2,
-    shadowColor: '#000000',
+    shadowColor: C.shadow,
     shadowOpacity: 0.45,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 10 },

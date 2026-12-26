@@ -365,6 +365,16 @@ def _run_server(port: int) -> None:
         except Exception:
             traceback.print_exc()
 
+        # The theme MCP server is likewise started by the host before spawn;
+        # configure Hermes with the moch-theme tools right away (additive only,
+        # native tools untouched). A missing URL just means no theme tools.
+        try:
+            from moch import theme_gate as _tg
+
+            _tg.arm_from_env()
+        except Exception:
+            traceback.print_exc()
+
         def _import_prewarm() -> None:
             # Brief yield after bind so WS handshake, resolve_skin(), and initial
             # hydration reads run without GIL contention from heavy imports.
