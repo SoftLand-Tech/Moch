@@ -246,8 +246,13 @@ function activeResolved(): ResolvedTheme {
   return getThemeById(activeId) ?? getThemeById('mocheme') ?? resolveTheme(BUILTIN_THEMES[0])
 }
 
-const PALETTE_TOKENS = Object.keys(C)
-const SHAPE_TOKENS = Object.keys(S)
+const LEGACY_COLOR_TOKENS = new Set(['assistantBubble', 'thinkBorder', 'lav', 'cyan'])
+const LEGACY_SHAPE_TOKENS = new Set([
+  'assistantCard', 'assistantAvatar', 'trayHeader', 'dashedThinking',
+  'drawerRoundedCap', 'modelChipTint', 'askPlaceholder', 'mochiIcons',
+])
+const PALETTE_TOKENS = Object.keys(C).filter((key) => !LEGACY_COLOR_TOKENS.has(key))
+const SHAPE_TOKENS = Object.keys(S).filter((key) => !LEGACY_SHAPE_TOKENS.has(key))
 
 const SHAPE_LIMITS = {
   tileSize: [16, 48],

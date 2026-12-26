@@ -1305,8 +1305,8 @@ async function main() {
       stateOut.state.extras.icons.pack === 'lucide' &&
       Array.isArray(stateOut.state.assetWarnings) &&
       stateOut.state.assetWarnings.length === 0 &&
-      stateOut.state.guide.colors.length === 46 &&
-      stateOut.state.guide.shapes.length === 19 &&
+      stateOut.state.guide.colors.length === 42 &&
+      stateOut.state.guide.shapes.length === 11 &&
       !!stateOut.state.guide.shapeLimits.tileSize &&
       !stateOut.state.guide.shapeLimits.fontScale &&
       /theme_get_state/.test(stateOut.state.guide.workflow) &&
@@ -2329,7 +2329,7 @@ async function main() {
   await new Promise((r) => setTimeout(r, 0))
   check('listener replies through ThemeBridge.reply with success envelope', fakeBridge.replies.length === 1 && fakeBridge.replies[0].id === 'r1')
   const replyEnv = JSON.parse(fakeBridge.replies[0].responseJson)
-  check('reply envelope is {text, is_error:false} with JSON state text', replyEnv.is_error === false && JSON.parse(replyEnv.text).state.guide.colors.length === 46)
+  check('reply envelope is {text, is_error:false} with JSON state text', replyEnv.is_error === false && JSON.parse(replyEnv.text).state.guide.colors.length === 42)
 
   fakeEmitter.emit('mochThemeRpc', { id: 'r2', payload: '{bad json' })
   await new Promise((r) => setTimeout(r, 0))

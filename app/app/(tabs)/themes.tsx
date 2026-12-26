@@ -69,7 +69,7 @@ import {
 import { WALLPAPER_ASSETS, wallpaperImageSource } from '../../src/lib/wallpaperAssets'
 import { useDir, useT } from '../../src/lib/strings'
 
-type FilterKey = 'published' | 'saved' | 'drafts'
+type FilterKey = 'all' | 'published' | 'saved' | 'drafts'
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 type SizeKey = 'compact' | 'default' | 'large'
 type ShadeKey = 'subtle' | 'medium' | 'strong'
@@ -166,20 +166,26 @@ export default function Themes() {
   const openDraft = useStore(draftSessionAtom)
   const liveActiveId = openDraft ? (openDraft.editingId ?? openDraft.id) : activeId
   const themeVer = useStore(themeVersion)
-  const [filter, setFilter] = useState<FilterKey>('published')
+  const [filter, setFilter] = useState<FilterKey>('all')
   const [customizeOpen, setCustomizeOpen] = useState(false)
 
   const lists = useMemo(() => {
     void library
     void themeVer
-    return {
-      published: listPublishedThemes(),
-      saved: listSavedThemes(),
-      drafts: listDraftThemes(),
-    }
+    const published = listPublishedThemes()
+    const saved = listSavedThemes()
+    const drafts = listDraftThemes()
+    const seen = new Set<string>()
+    const all = [...published, ...saved, ...drafts].filter((t) => {
+      if (seen.has(t.id)) return false
+      seen.add(t.id)
+      return true
+    })
+    return { all, published, saved, drafts }
   }, [library, themeVer])
 
   const filters = [
+    { key: 'all' as const, label: t('themes.filter.all') },
     { key: 'published' as const, label: t('themes.filter.published') },
     { key: 'saved' as const, label: t('themes.filter.saved') },
     { key: 'drafts' as const, label: t('themes.filter.drafts') },
@@ -253,7 +259,26 @@ export default function Themes() {
 
         <Segmented options={filters} value={filter} onChange={setFilter} style={s.seg} />
 
-        {filter === 'published' ? (
+        {filter === 'all' ? (
+          <View style={s.list}>
+            {lists.all.map((theme) => {
+              const overridden = isThemeOverridden(theme.id) || Boolean(theme.overridden)
+              const isDraft = theme.status === 'draft'
+              return (
+                <ThemeCard
+                  key={theme.id}
+                  theme={theme}
+                  active={!isDraft && liveActiveId === theme.id}
+                  overriddenBuiltin={overridden && Boolean(theme.builtin)}
+                  onApply={isDraft ? undefined : () => applyTheme(theme.id)}
+                  onResume={isDraft ? () => resume(theme.id) : undefined}
+                  onReset={overridden && theme.builtin ? () => confirmReset(theme) : undefined}
+                  onDelete={!theme.builtin ? () => confirmDelete(theme) : undefined}
+                />
+              )
+            })}
+          </View>
+        ) : filter === 'published' ? (
           <View style={s.list}>
             {lists.published.map((theme) => {
               const overridden = isThemeOverridden(theme.id) || Boolean(theme.overridden)

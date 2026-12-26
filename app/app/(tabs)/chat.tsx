@@ -2616,7 +2616,7 @@ const makeS = () => StyleSheet.create({
   composer: {
     backgroundColor: C.bgCard,
     borderRadius: S.radiusComposer,
-    borderWidth: 1,
+    borderWidth: S.composerBorder,
     borderColor: C.border,
     paddingHorizontal: 12,
     paddingTop: 12,
@@ -2637,9 +2637,9 @@ const makeS = () => StyleSheet.create({
   },
   rbtnStop: { backgroundColor: C.bgHover, marginStart: 'auto' },
   rbtnSend: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: S.sendSize,
+    height: S.sendSize,
+    borderRadius: S.sendSize / 2,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,

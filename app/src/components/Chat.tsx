@@ -575,7 +575,7 @@ const makeS = () => StyleSheet.create({
   userBubble: {
     alignSelf: 'flex-end',
     maxWidth: '84%',
-    backgroundColor: C.bgRaised,
+    backgroundColor: C.userBubble,
     borderWidth: 1,
     borderColor: C.border,
     borderTopLeftRadius: S.radiusBubble,

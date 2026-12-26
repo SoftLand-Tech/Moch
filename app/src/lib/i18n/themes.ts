@@ -12,6 +12,7 @@ export const themes: Catalog = {
     'sidebar.themes': 'Themes',
 
     'themes.title': 'Themes',
+    'themes.filter.all': 'All',
     'themes.filter.published': 'Published',
     'themes.filter.saved': 'Saved',
     'themes.filter.drafts': 'Drafts',
@@ -126,6 +127,7 @@ export const themes: Catalog = {
     'sidebar.themes': 'السمات',
 
     'themes.title': 'السمات',
+    'themes.filter.all': 'الكل',
     'themes.filter.published': 'المنشورة',
     'themes.filter.saved': 'المحفوظة',
     'themes.filter.drafts': 'المسودات',
@@ -241,6 +243,7 @@ export const themes: Catalog = {
     'sidebar.themes': '主题',
 
     'themes.title': '主题',
+    'themes.filter.all': '全部',
     'themes.filter.published': '已发布',
     'themes.filter.saved': '已保存',
     'themes.filter.drafts': '草稿',
@@ -354,6 +357,7 @@ export const themes: Catalog = {
     'sidebar.themes': 'Thèmes',
 
     'themes.title': 'Thèmes',
+    'themes.filter.all': 'Tous',
     'themes.filter.published': 'Publiés',
     'themes.filter.saved': 'Enregistrés',
     'themes.filter.drafts': 'Brouillons',
