@@ -24,6 +24,12 @@ import { hermesEnsure, startHermesGateway, getEmbeddedGateway, stopHermesGateway
 import { provisionMochRuntime, thinkerAtom } from './thinker'
 import { restartOpencodeServer } from './opencodeClient'
 import { BUNDLED_MCP_CATALOG } from './mcpCatalogBundled'
+import {
+  collectInstalledMcpNames,
+  installMissingServersOnce,
+  type McpPackId,
+  type PackInstallResult,
+} from './mcpPacks'
 import { log } from './log'
 
 /** One configured server — `mcp.servers.list`'s summary (no secret values). */
@@ -460,6 +466,22 @@ export async function installCatalogServer(name: string): Promise<void> {
     method: 'POST',
     body: { name, enable: true, env: {} },
     timeoutMs: 120_000,
+  })
+}
+
+/**
+ * Install only missing servers in a curated zero-login pack sequentially, then
+ * reload the active thinker (Hermes `reload.mcp` or OpenCode hub sync +
+ * restart) **once** at the end instead of once per connector.
+ */
+export async function installMcpPack(packId: McpPackId): Promise<PackInstallResult> {
+  return installMissingServersOnce(packId, {
+    getInstalledNames: () => collectInstalledMcpNames(mcpServers.get(), mcpCatalog.get()),
+    installServer: installCatalogServer,
+    reloadAgent: reloadAgentMcp,
+    refreshAfter: async () => {
+      await Promise.all([loadMcpServers(), loadMcpCatalog()])
+    },
   })
 }
 
