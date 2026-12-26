@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { router } from 'expo-router'
 import { Icon } from '../../src/components/Icon'
 import { Card, GhostBtn, Pill, PrimaryBtn, ScreenScroll, Spinner, Txt } from '../../src/components/ui'
+import { OnboardingMochi } from '../../src/components/OnboardingMochi'
 import { C, useStyles } from '../../src/lib/theme'
 import { useDir, useT } from '../../src/lib/strings'
 import {
@@ -158,18 +159,29 @@ export default function ThinkerChoice() {
       : t(busyMsg.key, busyMsg.pct !== undefined ? { pct: busyMsg.pct } : undefined)
     : t('setup.thinker.progress.working')
 
+  const mochiMood = busy
+    ? 'mochi-connecting'
+    : err
+      ? 'mochi-confused'
+      : selected === 'opencode'
+        ? 'mochi-terminal'
+        : 'mochi-greeting'
+
   return (
     <SafeAreaView style={s.safe} edges={['top', 'bottom']}>
-      <View style={s.header}>
-        <Txt
-          size={10.5}
-          weight="800"
-          color={C.accent}
-          style={[s.kicker, { letterSpacing: dir.rtl ? 0 : 0.84 }]}
-        >
-          {t('setup.thinker.kicker')}
-        </Txt>
-        <Txt size={19} weight="800">{t('setup.thinker.title')}</Txt>
+      <View style={[s.header, { flexDirection: dir.row }]}>
+        <View style={s.flex}>
+          <Txt
+            size={10.5}
+            weight="800"
+            color={C.accent}
+            style={[s.kicker, { letterSpacing: dir.rtl ? 0 : 0.84 }]}
+          >
+            {t('setup.thinker.kicker')}
+          </Txt>
+          <Txt size={19} weight="800">{t('setup.thinker.title')}</Txt>
+        </View>
+        <OnboardingMochi state={mochiMood} size={58} />
       </View>
 
       <ScreenScroll contentContainerStyle={s.scrollContent}>
@@ -285,7 +297,13 @@ export default function ThinkerChoice() {
 
 const makeS = () => StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
-  header: { paddingTop: 14, paddingHorizontal: 16, paddingBottom: 6 },
+  header: {
+    paddingTop: 12,
+    paddingHorizontal: 16,
+    paddingBottom: 6,
+    alignItems: 'center',
+    gap: 12,
+  },
   kicker: { textTransform: 'uppercase' },
   scrollContent: { paddingBottom: 28 },
   flex: { flex: 1 },

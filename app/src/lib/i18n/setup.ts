@@ -266,6 +266,9 @@ export const setup: Catalog = {
     // ── Animated splash (a11y labels) ────────────────────────────────────
     'setup.splash.loading': 'Loading Moch',
     'setup.splash.skip': 'Skip intro',
+    'setup.mochi.patHint': 'Tip: press and hold Mochi for a pat',
+    'setup.mochi.patEnjoy': 'Mochi says hello',
+    'setup.mochi.patA11y': 'Mochi mascot. Press and hold for a head pat.',
   },
 
   ar: {
@@ -520,6 +523,9 @@ export const setup: Catalog = {
     // ── شاشة الإقلاع المتحركة ────────────────────────────────────────────
     'setup.splash.loading': 'جارٍ تحميل Moch',
     'setup.splash.skip': 'تخطّي المقدمة',
+    'setup.mochi.patHint': 'تلميح: اضغط مطولًا على Mochi للتربيت عليه',
+    'setup.mochi.patEnjoy': 'Mochi يرحّب بك',
+    'setup.mochi.patA11y': 'تميمة Mochi. اضغط مطولًا للتربيت على رأسه.',
   },
 
   zh: {
@@ -763,6 +769,9 @@ export const setup: Catalog = {
     // ── 动画启动页 ───────────────────────────────────────────────────────
     'setup.splash.loading': '正在加载 Moch',
     'setup.splash.skip': '跳过片头',
+    'setup.mochi.patHint': '小提示：长按 Mochi 摸摸头',
+    'setup.mochi.patEnjoy': 'Mochi 向你问好',
+    'setup.mochi.patA11y': 'Mochi 吉祥物。长按可以摸摸头。',
   },
 
   fr: {
@@ -1026,5 +1035,8 @@ export const setup: Catalog = {
     // ── Écran de démarrage animé ─────────────────────────────────────────
     'setup.splash.loading': 'Chargement de Moch',
     'setup.splash.skip': 'Passer l’introduction',
+    'setup.mochi.patHint': 'Astuce : maintenez appuyé sur Mochi pour une caresse',
+    'setup.mochi.patEnjoy': 'Mochi vous dit bonjour',
+    'setup.mochi.patA11y': 'Mascotte Mochi. Maintenez appuyé pour lui caresser la tête.',
   },
 }

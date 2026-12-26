@@ -24,8 +24,15 @@ import { Icon } from '../../src/components/Icon'
 import { ProjectDialogs, type ProjectDialogRequest } from '../../src/components/ProjectList'
 import type { BrandId } from '../../src/components/BrandLogo'
 import { C, useStyles } from '../../src/lib/theme'
-import { useDir, useT } from '../../src/lib/strings'
+import { useDir, useT, localeAtom } from '../../src/lib/strings'
 import { newChat } from '../../src/lib/chat'
+import {
+  GOAL_STARTERS,
+  goalStarterMatchesThinker,
+  goalStarterThinkerLabelKey,
+  selectGoalStarter,
+  type GoalStarter,
+} from '../../src/lib/goalStarters'
 import { loadSessions } from '../../src/lib/sessionList'
 import { isConnected as isConnectedAtom, retryNow, everConnected } from '../../src/lib/gateway'
 import { thinkerAtom } from '../../src/lib/thinker'
@@ -115,8 +122,10 @@ export default function Projects() {
   const inboxN = useStore(inboxCount)
   const model = useStore(liveModel)
   const provider = useStore(liveProvider)
+  const locale = useStore(localeAtom)
 
   const [refreshing, setRefreshing] = useState(false)
+  const [startingGoal, setStartingGoal] = useState<GoalStarter['id'] | null>(null)
   // True while the first post-connect project load is quietly retrying inside
   // the boot grace window (see the [online] effect). Keeps the neutral
   // "starting" notice up instead of flashing the red retry error.
@@ -202,6 +211,18 @@ export default function Projects() {
     router.navigate(route)
   }, [])
 
+  const openGoal = useCallback((goal: GoalStarter) => {
+    if (startingGoal) return
+    setStartingGoal(goal.id)
+    void selectGoalStarter(goal.id, { locale, activeThinker: thinker })
+      .catch(() => {
+        // The chat screen's retry banner owns create failures.
+      })
+      .finally(() => {
+        setStartingGoal(null)
+      })
+  }, [locale, startingGoal, thinker])
+
   const handleNewProject = useCallback(() => {
     void refreshProjects()
     if (isConnectedAtom.get()) void loadSessions()
@@ -225,6 +246,7 @@ export default function Projects() {
         : null)
   const showEmpty = !hasProjects && !loading && online && !error && !personalCard
   const brand = brandForProvider(provider)
+  const goalRows = [GOAL_STARTERS.slice(0, 2), GOAL_STARTERS.slice(2, 4)]
 
   return (
     <SafeAreaView style={s.frame} edges={['top', 'bottom']}>
@@ -341,6 +363,56 @@ export default function Projects() {
             <Spinner />
           </View>
         ) : null}
+
+        <View style={s.goalsWrap}>
+          <SectionLabel icon="target">{t('projects.goals.title')}</SectionLabel>
+          <Txt size={11} color={C.textFaint} style={s.goalsNote}>
+            {t('projects.goals.note')}
+          </Txt>
+          <View style={s.goalsGrid}>
+            {goalRows.map((row, rowIdx) => (
+              <View key={rowIdx} style={[s.goalsRow, { flexDirection: dir.row }]}>
+                {row.map((goal) => {
+                  const title = t(goal.titleKey)
+                  const sub = t(goal.subtitleKey)
+                  const matches = goalStarterMatchesThinker(goal, thinker)
+                  const thinkerName = t(goalStarterThinkerLabelKey(goal.recommendedThinker))
+                  const thinkerNote = t(
+                    matches ? 'projects.goal.forThinker' : 'projects.goal.bestWith',
+                    { thinker: thinkerName },
+                  )
+                  const busyGoal = startingGoal === goal.id
+                  return (
+                    <Pressable
+                      key={goal.id}
+                      onPress={() => openGoal(goal)}
+                      disabled={startingGoal !== null}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('projects.goal.a11y', { title, sub, thinkerNote })}
+                      style={({ pressed }) => [
+                        s.goalCard,
+                        (pressed || busyGoal) && s.cardPressed,
+                      ]}
+                    >
+                      <View style={[s.goalHead, { flexDirection: dir.row }]}>
+                        <IconTile name={goal.icon} size="sm" />
+                        <Txt size={13} weight="700" numberOfLines={1} style={s.goalTitle}>
+                          {title}
+                        </Txt>
+                      </View>
+                      <Txt size={11} color={C.textDim} numberOfLines={2} style={s.goalSub}>
+                        {sub}
+                      </Txt>
+                      <View style={[s.goalFoot, { flexDirection: dir.row }]}>
+                        <Tag kind={matches ? 'gray' : 'amber'}>{thinkerNote}</Tag>
+                      </View>
+                    </Pressable>
+                  )
+                })}
+              </View>
+            ))}
+          </View>
+        </View>
 
         {showEmpty ? (
           <Hero title={t('projects.empty.title')} sub={[t('projects.empty.sub')]}>
@@ -465,4 +537,21 @@ const makeS = () =>
     pressed: { opacity: 0.85 },
     loading: { paddingVertical: 24, alignItems: 'center' },
     emptyBtn: { marginTop: 16 },
+    goalsWrap: { marginBottom: 12 },
+    goalsNote: { marginHorizontal: 6, marginTop: -2, marginBottom: 8 },
+    goalsGrid: { gap: 8 },
+    goalsRow: { gap: 8, alignItems: 'stretch' },
+    goalCard: {
+      flex: 1,
+      backgroundColor: C.bgCard,
+      borderWidth: 1,
+      borderColor: C.border,
+      borderRadius: 12,
+      padding: 10,
+      justifyContent: 'space-between',
+    },
+    goalHead: { alignItems: 'center', gap: 8 },
+    goalTitle: { flex: 1 },
+    goalSub: { marginTop: 6, lineHeight: 15 },
+    goalFoot: { marginTop: 8, flexWrap: 'wrap', gap: 4 },
   })
