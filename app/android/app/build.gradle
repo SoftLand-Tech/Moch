@@ -131,8 +131,8 @@ android {
         // See embedded/EXEC-DESIGN.md §1/§4.2. The raise and the loader
         // fix ship together in this versionCode.
         targetSdkVersion 36
-        versionCode 79
-        versionName "1.0.53-beta.24-themes-ui"
+        versionCode 80
+        versionName "1.0.53-beta.25-themes-ui"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }

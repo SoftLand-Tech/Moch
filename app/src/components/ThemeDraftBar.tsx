@@ -11,7 +11,6 @@ import {
   redoDraft,
   saveDraft,
   saveDraftAsDraft,
-  publishDraft,
   cancelDraft,
 } from '../lib/themeDraft'
 import { useDir, useT } from '../lib/strings'
@@ -74,11 +73,6 @@ export function ThemeDraftBar() {
           label={t('themes.draft.saveCopy')}
           a11yLabel={t('themes.draft.saveCopyA11y')}
           onPress={() => run(() => saveDraftAsDraft())}
-        />
-        <DraftAction
-          label={t('themes.draft.publish')}
-          a11yLabel={t('themes.draft.publishA11y')}
-          onPress={() => run(() => publishDraft())}
         />
         <DraftAction
           label={t('themes.draft.discard')}

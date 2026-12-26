@@ -60,7 +60,7 @@ import {
   type WallpaperPresetId,
   type ResolvedTheme,
 } from '../../src/lib/theme'
-import { applyThemeExtrasPatch, deleteUserTheme, publishTheme, resumeTheme } from '../../src/lib/themeDraft'
+import { applyThemeExtrasPatch, deleteUserTheme, resumeTheme } from '../../src/lib/themeDraft'
 import {
   listCustomIconPacks,
   listWorkspaceFonts,
@@ -70,7 +70,7 @@ import {
 import { WALLPAPER_ASSETS, wallpaperImageSource } from '../../src/lib/wallpaperAssets'
 import { useDir, useT } from '../../src/lib/strings'
 
-type FilterKey = 'all' | 'published' | 'saved' | 'drafts'
+type FilterKey = 'all' | 'saved' | 'drafts'
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 type SizeKey = 'compact' | 'default' | 'large'
 type ShadeKey = 'subtle' | 'medium' | 'strong'
@@ -187,7 +187,6 @@ export default function Themes() {
 
   const filters = [
     { key: 'all' as const, label: t('themes.filter.all') },
-    { key: 'published' as const, label: t('themes.filter.published') },
     { key: 'saved' as const, label: t('themes.filter.saved') },
     { key: 'drafts' as const, label: t('themes.filter.drafts') },
   ]
@@ -201,15 +200,6 @@ export default function Themes() {
     void Haptics.selectionAsync()
     try {
       resumeTheme({ id })
-    } catch (e) {
-      void showAlert(t('themes.title'), e instanceof Error ? e.message : String(e))
-    }
-  }
-
-  const publish = async (theme: ThemeDefinition) => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-    try {
-      await publishTheme(theme.id)
     } catch (e) {
       void showAlert(t('themes.title'), e instanceof Error ? e.message : String(e))
     }
@@ -283,24 +273,6 @@ export default function Themes() {
                   overriddenBuiltin={overridden && Boolean(theme.builtin)}
                   onApply={isDraft ? undefined : () => applyTheme(theme.id)}
                   onResume={isDraft ? () => resume(theme.id) : undefined}
-                  onPublish={!theme.builtin && theme.status !== 'published' ? () => void publish(theme) : undefined}
-                  onReset={overridden && theme.builtin ? () => confirmReset(theme) : undefined}
-                  onDelete={!theme.builtin ? () => confirmDelete(theme) : undefined}
-                />
-              )
-            })}
-          </View>
-        ) : filter === 'published' ? (
-          <View style={s.list}>
-            {lists.published.map((theme) => {
-              const overridden = isThemeOverridden(theme.id) || Boolean(theme.overridden)
-              return (
-                <ThemeCard
-                  key={theme.id}
-                  theme={theme}
-                  active={liveActiveId === theme.id}
-                  overriddenBuiltin={overridden && Boolean(theme.builtin)}
-                  onApply={() => applyTheme(theme.id)}
                   onReset={overridden && theme.builtin ? () => confirmReset(theme) : undefined}
                   onDelete={!theme.builtin ? () => confirmDelete(theme) : undefined}
                 />
@@ -317,7 +289,6 @@ export default function Themes() {
                   active={liveActiveId === theme.id}
                   overriddenBuiltin={isThemeOverridden(theme.id) || Boolean(theme.overridden)}
                   onApply={() => applyTheme(theme.id)}
-                  onPublish={!theme.builtin ? () => void publish(theme) : undefined}
                   onDelete={() => confirmDelete(theme)}
                 />
               ))}
@@ -337,7 +308,6 @@ export default function Themes() {
                 active={false}
                 overriddenBuiltin={isThemeOverridden(theme.id) || Boolean(theme.overridden)}
                 onResume={() => resume(theme.id)}
-                onPublish={!theme.builtin ? () => void publish(theme) : undefined}
                 onDelete={() => confirmDelete(theme)}
               />
             ))}
@@ -764,7 +734,6 @@ function ThemeCard({
   overriddenBuiltin,
   onApply,
   onResume,
-  onPublish,
   onDelete,
   onReset,
 }: {
@@ -773,7 +742,6 @@ function ThemeCard({
   overriddenBuiltin?: boolean
   onApply?: () => void
   onResume?: () => void
-  onPublish?: () => void
   onDelete?: () => void
   onReset?: () => void
 }) {
@@ -867,14 +835,6 @@ function ThemeCard({
             accessibilityLabel={cardA11y}
           />
         )}
-        {onPublish ? (
-          <PrimaryBtn
-            small
-            label={t('themes.action.publish')}
-            onPress={onPublish}
-            accessibilityLabel={t('themes.publishA11y', { name: theme.name })}
-          />
-        ) : null}
         {onReset ? (
           <GhostBtn
             small
