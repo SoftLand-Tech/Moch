@@ -130,6 +130,100 @@ async function main() {
   m.ackShareIn()
   m._useNativeForTests(null, null)
 
+  // ── ACTION_PROCESS_TEXT normalization & replaceProcessText ──────────────
+  const ptEditable = m.normalizeSharedPayload({
+    text: 'Draft reply text',
+    subject: 'ignored',
+    files: [{ uri: 'file:///c/1.jpg', name: '1.jpg' }],
+    skipped: 0,
+    at: 42,
+    source: 'process_text',
+    readOnly: false,
+  })
+  check(
+    'process_text editable keeps text, strips files, readOnly=false',
+    ptEditable !== null && ptEditable.source === 'process_text' && ptEditable.readOnly === false && ptEditable.files.length === 0,
+  )
+  const ptDefaultRo = m.normalizeSharedPayload({
+    text: 'Read only text',
+    subject: '',
+    files: [],
+    skipped: 0,
+    at: 43,
+    source: 'process_text',
+  })
+  check(
+    'process_text missing readOnly defaults conservatively to true',
+    ptDefaultRo !== null && ptDefaultRo.source === 'process_text' && ptDefaultRo.readOnly === true,
+  )
+  const sendDefault = m.normalizeSharedPayload({
+    text: 'normal share',
+    subject: '',
+    files: [],
+    skipped: 0,
+    at: 44,
+  })
+  check('legacy share defaults to source=send', sendDefault?.source === 'send')
+
+  let replacedWith = ''
+  m._useNativeForTests({
+    take: async () => null,
+    finishProcessText: async (text) => { replacedWith = text; return true },
+  })
+  check(
+    'replaceProcessText forwards text and returns true on native ok',
+    (await m.replaceProcessText('Updated text')) === true && replacedWith === 'Updated text',
+  )
+  check('replaceProcessText refuses blank text', (await m.replaceProcessText('   ')) === false)
+  m._useNativeForTests({
+    take: async () => null,
+    finishProcessText: async () => false,
+  })
+  check('replaceProcessText surfaces native false honestly', (await m.replaceProcessText('x')) === false)
+  m._useNativeForTests({
+    take: async () => null,
+    finishProcessText: async () => { throw new Error('boom') },
+  })
+  check('replaceProcessText catches native error safely', (await m.replaceProcessText('x')) === false)
+  m._useNativeForTests({ take: async () => null })
+  check('replaceProcessText returns false when native method absent', (await m.replaceProcessText('x')) === false)
+  m._useNativeForTests(null, null)
+
+  // ── Voice Note Laundromat pure helpers ──────────────────────────────────
+  const vn = await import('../src/lib/voiceNoteLaundromat')
+  const audioExts = ['.ogg', '.opus', '.m4a', '.3gp', '.amr', '.wav', '.mp3']
+  check(
+    'recognizes all supported voice note extensions',
+    audioExts.every((ext) => vn.isVoiceNoteFile({ name: `memo${ext}` })),
+  )
+  check(
+    'recognizes voice note via codec MIME and rejects non-audio',
+    vn.isVoiceNoteFile({ name: 'blob', mime: 'audio/ogg; codecs=opus' }) &&
+      !vn.isVoiceNoteFile({ name: 'notes.pdf', mime: 'application/pdf' }) &&
+      !vn.isVoiceNoteFile({ name: 'photo.heic', mime: 'image/heic' }),
+  )
+  const filtered = vn.findVoiceNotes([
+    { name: 'voice.opus' },
+    { name: 'doc.csv' },
+    { name: 'note.3gp' },
+  ])
+  check('findVoiceNotes filters only audio items', filtered.length === 2 && filtered[0]!.name === 'voice.opus' && filtered[1]!.name === 'note.3gp')
+  check(
+    'buildVoiceNotePrompt includes expected English instruction',
+    vn.buildVoiceNotePrompt([{ name: 'a.ogg' }], 'en').includes('Transcribe, extract clear action items'),
+  )
+  check(
+    'buildVoiceNotePrompt appends filenames for multi-file batch',
+    vn.buildVoiceNotePrompt([{ name: 'a.ogg' }, { name: 'b.m4a' }], 'en').includes('a.ogg, b.m4a'),
+  )
+  check(
+    'speechLocaleTag honors locale and detects Arabic/CJK scripts',
+    vn.speechLocaleTag('fr', 'Bonjour tout le monde') === 'fr-FR' &&
+      vn.speechLocaleTag('en', 'مرحبا كيف حالك') === 'ar-SA' &&
+      vn.speechLocaleTag('en', '你好世界') === 'zh-CN' &&
+      vn.speechLocaleTag('ar', '123') === 'ar-SA',
+  )
+
   console.log(`\n${pass} passed, ${fail} failed`)
   if (fail > 0) process.exit(1)
 }
