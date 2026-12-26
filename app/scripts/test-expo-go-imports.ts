@@ -105,6 +105,7 @@ stub('react-native', {
       stopAnimation() {}
     },
     View: () => null,
+    createAnimatedComponent: (component: unknown) => component,
     timing: () => ({ start() {}, stop() {} }),
     loop: () => ({ start() {}, stop() {} }),
     sequence: () => ({ start() {}, stop() {} }),

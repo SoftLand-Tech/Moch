@@ -2,13 +2,16 @@
 // path/secret redaction, Mochi Almanac stats math, SVG/text formatting,
 // and BCP-47 TTS language mapping + Arabic/Chinese script detection.
 import {
+  BRAG_CARD_LAYOUT,
   BRAG_PALETTE,
+  bragCardTextWidth,
   buildBragCardSvg,
   computeAlmanacStats,
   formatBragCardText,
   redactForShare,
   speechLanguageFor,
   stripMarkdownForCard,
+  wrapBragExcerpt,
 } from '../src/lib/bragCard'
 
 let pass = 0
@@ -43,6 +46,101 @@ function main() {
 
     const url = redactForShare('Visit https://example.com/home/docs and https://moch.softland.tech/data/info')
     check('leaves public https URLs intact', url.text.includes('https://example.com/home/docs') && url.text.includes('https://moch.softland.tech/data/info') && url.redactedCount === 0, url.text)
+
+    // ── Regression: JSON-quoted secret keys before the separator ──
+    const jsonSecrets = redactForShare(
+      '{"api_key": "abcdef1234567890", "password": "hunter2hunter2", "access_token": "tok_ABCDEFGHIJKLMNOP"}',
+    )
+    check(
+      'redacts JSON-quoted api_key/password/access_token values',
+      !jsonSecrets.text.includes('abcdef1234567890') &&
+        !jsonSecrets.text.includes('hunter2hunter2') &&
+        !jsonSecrets.text.includes('tok_ABCDEFGHIJKLMNOP') &&
+        jsonSecrets.text.includes('[redacted]') &&
+        jsonSecrets.redactedCount === 3,
+      `${jsonSecrets.redactedCount} -> ${jsonSecrets.text}`,
+    )
+
+    const jsonColonNoSpaces = redactForShare('"secret":"topsecretvalue123"')
+    check(
+      'redacts quoted key with colon and no spaces',
+      !jsonColonNoSpaces.text.includes('topsecretvalue123') && jsonColonNoSpaces.text.includes('[redacted]'),
+      jsonColonNoSpaces.text,
+    )
+
+    const iniQuotedKey = redactForShare('"api_key" = "abcdef1234567890"')
+    check(
+      'redacts quoted key with = separator and quoted value',
+      !iniQuotedKey.text.includes('abcdef1234567890') && iniQuotedKey.text.includes('[redacted]'),
+      iniQuotedKey.text,
+    )
+
+    // Existing unquoted forms must keep working after the regex change.
+    const unquotedAssign = redactForShare('api_key=abcdef1234567890 password: hunter2hunter2')
+    check(
+      'still redacts unquoted = and : assignment forms',
+      !unquotedAssign.text.includes('abcdef1234567890') &&
+        !unquotedAssign.text.includes('hunter2hunter2') &&
+        unquotedAssign.redactedCount === 2,
+      unquotedAssign.text,
+    )
+
+    // ── Regression: file:// URI and ~/ home paths ──
+    const fileUri = redactForShare('see file:///home/alice/secret.txt and file:///C:/Users/alice/notes.md ok')
+    check(
+      'redacts file:/// POSIX and Windows paths',
+      !fileUri.text.includes('file:///home/alice') &&
+        !fileUri.text.includes('file:///C:/Users/alice') &&
+        fileUri.text.includes('[path]') &&
+        fileUri.redactedCount === 2,
+      `${fileUri.redactedCount} -> ${fileUri.text}`,
+    )
+    // Windows drive file:/// URIs must be consumed whole — no ": /Users" tail,
+    // no leftover filename. (Regression: FILE_URI_PATH_RE stopped at the colon.)
+    check(
+      'redacts the ENTIRE Windows file:/// URI including drive and tail',
+      !fileUri.text.includes(':/Users') &&
+        !fileUri.text.includes('Users/alice') &&
+        !fileUri.text.includes('notes.md') &&
+        !fileUri.text.includes('C:') &&
+        fileUri.text === 'see [path] and [path] ok',
+      fileUri.text,
+    )
+
+    const winFileUriOnly = redactForShare('file:///C:/Users/alice/notes.md')
+    check(
+      'standalone Windows file:/// URI redacts to a single [path]',
+      winFileUriOnly.text === '[path]' && winFileUriOnly.redactedCount === 1,
+      winFileUriOnly.text,
+    )
+
+    const sdcard = redactForShare('pulled from /sdcard/Download/secret.txt and /storage/emulated/0/DCIM/a.jpg')
+    check(
+      'redacts Android /sdcard and /storage/emulated shared-storage paths',
+      !sdcard.text.includes('/sdcard/') &&
+        !sdcard.text.includes('/storage/emulated/') &&
+        !sdcard.text.includes('secret.txt') &&
+        sdcard.text.includes('[path]') &&
+        sdcard.redactedCount === 2,
+      `${sdcard.redactedCount} -> ${sdcard.text}`,
+    )
+
+    const tildePath = redactForShare('config at ~/.config/moch/settings.json please')
+    check(
+      'redacts ~/ home shorthand paths',
+      !tildePath.text.includes('~/.config') && tildePath.text.includes('[path]') && tildePath.redactedCount === 1,
+      tildePath.text,
+    )
+
+    // file:// must not swallow ordinary https URLs; public URLs still pass.
+    const mixedUri = redactForShare('local file:///home/a.md vs site https://moch.softland.tech/home')
+    check(
+      'redacts file URI but keeps public https URL on same line',
+      !mixedUri.text.includes('file:///home/a.md') &&
+        mixedUri.text.includes('https://moch.softland.tech/home') &&
+        mixedUri.redactedCount === 1,
+      mixedUri.text,
+    )
 
     const keys = redactForShare(
       'sk-proj-1234567890abcdef ghp_1234567890abcdefghij AIzaSyA12345678901234567890 Bearer abcdef1234567890',
@@ -140,6 +238,100 @@ function main() {
 
     const txt = formatBragCardText({ excerpt: 'Hello local world', stats, thinkerLabel: 'OpenCode', includeStats: true })
     check('text share card includes thinker, excerpt, Almanac, and host', txt.includes('OpenCode') && txt.includes('Hello local world') && txt.includes('Mochi Almanac') && txt.includes('moch.softland.tech'), txt)
+  }
+
+  // ── 3b. CJK / no-space wrapping & card width ──────────────────────────────
+  {
+    // Approximate rendered advance in SVG user units at the 28px body size:
+    // fullwidth/CJK glyphs ~1.0em, everything else ~0.5em. Conservative for
+    // overflow detection (proportional Latin is usually narrower than 0.5em).
+    const fontSize = BRAG_CARD_LAYOUT.bodyFontSize
+    const estimatePx = (line: string): number => {
+      let px = 0
+      for (const ch of line) {
+        const cp = ch.codePointAt(0) ?? 0
+        const fullwidth =
+          (cp >= 0x1100 && cp <= 0x115f) ||
+          (cp >= 0x2e80 && cp <= 0xa4cf) ||
+          (cp >= 0xac00 && cp <= 0xd7a3) ||
+          (cp >= 0xf900 && cp <= 0xfaff) ||
+          (cp >= 0xff00 && cp <= 0xff60) ||
+          (cp >= 0x1f300 && cp <= 0x1faff) ||
+          (cp >= 0x20000 && cp <= 0x3fffd)
+        px += fullwidth ? fontSize : fontSize * 0.5
+      }
+      return px
+    }
+
+    const innerWidth = bragCardTextWidth()
+    check('card inner text measure matches 1080 canvas with 92 insets', innerWidth === 896, `width=${innerWidth}`)
+
+    // A long Chinese paragraph with no whitespace used to collapse into one
+    // over-long "word" and get truncated with a single ellipsis line.
+    const chinese = '这是一段没有任何空格的中文长文本'.repeat(8) // 16 chars * 8 = 128 glyphs
+    const cjkLines = wrapBragExcerpt(chinese)
+    check(
+      'Chinese no-space paragraph wraps to multiple lines',
+      cjkLines.length > 1,
+      `lines=${cjkLines.length}`,
+    )
+    check(
+      'every CJK line stays within the 6-line card cap',
+      cjkLines.length <= BRAG_CARD_LAYOUT.maxLines,
+      `lines=${cjkLines.length}`,
+    )
+    const cjkOverflow = cjkLines.filter((l) => estimatePx(l) > innerWidth)
+    check(
+      'no CJK line overflows the inner card width at 28px',
+      cjkOverflow.length === 0,
+      cjkOverflow.map((l) => `${estimatePx(l)}px: ${l}`).join(' | '),
+    )
+
+    // A moderate paragraph that fits within maxLines must NOT be ellipsized.
+    const moderate = '这是一段适中的中文内容'.repeat(2) // 20 glyphs -> ~1 line
+    const fitLines = wrapBragExcerpt(moderate)
+    check(
+      'content that fits does not get a truncation ellipsis',
+      fitLines.length <= BRAG_CARD_LAYOUT.maxLines && !fitLines.some((l) => l.endsWith('…')),
+      JSON.stringify(fitLines),
+    )
+
+    // Only content that genuinely exceeds the line cap gets truncated, and the
+    // ellipsis appears on the final visible line.
+    const huge = '中文'.repeat(400) // 800 glyphs -> far more than 6 lines
+    const truncated = wrapBragExcerpt(huge)
+    check(
+      'overflowing content is capped to maxLines and ellipsized on last line',
+      truncated.length === BRAG_CARD_LAYOUT.maxLines &&
+        truncated[BRAG_CARD_LAYOUT.maxLines - 1].endsWith('…'),
+      `n=${truncated.length} last=${truncated[truncated.length - 1]?.slice(-12)}`,
+    )
+    const truncOverflow = truncated.filter((l) => estimatePx(l) > innerWidth)
+    check(
+      'truncated CJK lines still do not overflow width',
+      truncOverflow.length === 0,
+      truncOverflow.map((l) => `${estimatePx(l)}px`).join(','),
+    )
+
+    // Emoji / surrogate pairs must not be split into replacement chars.
+    const emojiRun = '😀'.repeat(60)
+    const emojiLines = wrapBragExcerpt(emojiRun)
+    check(
+      'emoji run wraps without broken surrogate pairs',
+      emojiLines.length > 1 && emojiLines.every((l) => !l.includes('\uFFFD')),
+      JSON.stringify(emojiLines),
+    )
+
+    // Long Latin no-space token also wraps instead of overflowing.
+    const longToken = 'a'.repeat(400)
+    const tokenLines = wrapBragExcerpt(longToken)
+    check(
+      'long unbreakable Latin token wraps to multiple bounded lines',
+      tokenLines.length > 1 &&
+        tokenLines.length <= BRAG_CARD_LAYOUT.maxLines &&
+        tokenLines.every((l) => estimatePx(l) <= innerWidth),
+      `lines=${tokenLines.length}`,
+    )
   }
 
   // ── 4. TTS language mapping & script detection ────────────────────────────

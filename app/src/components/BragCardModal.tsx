@@ -122,12 +122,33 @@ export function BragCardModal({
 
   const shareText = useMemo(() => formatBragCardText(cardInput), [cardInput])
 
+  const isUserCancellation = (err: unknown): boolean => {
+    const code = (err as { code?: string } | null)?.code ?? ''
+    const message = err instanceof Error ? err.message : String(err ?? '')
+    const haystack = `${code} ${message}`.toLowerCase()
+    return (
+      code === 'ERR_CANCELED' ||
+      code === 'ERR_SHARING_CANCELED' ||
+      haystack.includes('cancel') ||
+      haystack.includes('dismiss')
+    )
+  }
+
+  const errorMessage = (err: unknown, fallback: string): string => {
+    if (err instanceof Error && err.message) return err.message
+    if (typeof err === 'string' && err) return err
+    return fallback
+  }
+
   const onShareText = async () => {
     setErrorMsg(null)
     try {
       await Share.share({ message: shareText })
-    } catch {
-      /* user dismissed or share sheet failed silently */
+    } catch (err) {
+      // The share sheet rejecting because the user dismissed it is not a
+      // failure; only surface genuine errors.
+      if (isUserCancellation(err)) return
+      setErrorMsg(errorMessage(err, t('brag.svgUnavailable')))
     }
   }
 
@@ -135,6 +156,7 @@ export function BragCardModal({
     if (busySvg) return
     setErrorMsg(null)
     setBusySvg(true)
+    let uri: string | null = null
     try {
       const available = await Sharing.isAvailableAsync()
       if (!available || !FileSystem.cacheDirectory) {
@@ -145,23 +167,36 @@ export function BragCardModal({
         ...cardInput,
         footerLine: BRAG_SITE_HOST,
       })
-      const uri = `${FileSystem.cacheDirectory}moch-card-${Date.now()}.svg`
+      uri = `${FileSystem.cacheDirectory}moch-card-${Date.now()}.svg`
       await FileSystem.writeAsStringAsync(uri, svg, { encoding: FileSystem.EncodingType.UTF8 })
       await Sharing.shareAsync(uri, {
         mimeType: 'image/svg+xml',
         dialogTitle: t('brag.title'),
       })
-    } catch {
-      setErrorMsg(t('brag.svgUnavailable'))
+    } catch (err) {
+      // User dismissing the share sheet is expected and not an "unavailable"
+      // device state. Real write/share failures keep their actual message.
+      if (isUserCancellation(err)) return
+      setErrorMsg(errorMessage(err, t('brag.svgUnavailable')))
     } finally {
+      // Best-effort cleanup of the temporary SVG; the OS share sheet has
+      // already read the file by the time shareAsync settles.
+      if (uri) {
+        FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {})
+      }
       setBusySvg(false)
     }
   }
 
-  const onCopy = async () => {
-    await Clipboard.setStringAsync(shareText)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1400)
+  const onCopy = () => {
+    void Clipboard.setStringAsync(shareText)
+      .then(() => {
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1400)
+      })
+      .catch((err) => {
+        setErrorMsg(errorMessage(err, t('brag.svgUnavailable')))
+      })
   }
 
   if (!visible) return null

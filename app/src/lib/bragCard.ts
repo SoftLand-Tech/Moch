@@ -50,7 +50,10 @@ export interface RedactResult {
 // Secret / auth token patterns run before path patterns so tokens containing
 // "/" or "=" are masked completely as [redacted] instead of partial [path].
 const BEARER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi
-const KEY_ASSIGN_RE = /\b(api[_-]?key|access[_-]?token|secret|password)(\s*[:=]\s*["']?)([A-Za-z0-9._~+/=-]{8,})(["']?)/gi
+// Optional quote before the key name (JSON: `"api_key": "..."`), optional quote
+// around the separator/value, and both `:` and `=` assignment forms. The value
+// character class excludes quotes so a closing JSON quote is preserved.
+const KEY_ASSIGN_RE = /(["']?)\b(api[_-]?key|access[_-]?token|secret|password)\b(["']?)(\s*[:=]\s*)(["']?)([A-Za-z0-9._~+/=-]{6,})(["']?)/gi
 const SECRET_TOKEN_PATTERNS: readonly RegExp[] = [
   /\b(?:sk|rk)-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{12,}/g,
   /\bgh[pousr]_[A-Za-z0-9]{16,}/g,
@@ -62,8 +65,15 @@ const SECRET_TOKEN_PATTERNS: readonly RegExp[] = [
 ]
 
 // Preserve leading delimiter so URLs like https://example.com/home/page are untouched.
-const POSIX_PATH_RE = /(^|[\s"'`(=:])(\/(?:data|home|root|Users|mnt|storage|var|opt|etc|tmp|proc|srv)(?:\/[^\s"'`),;:\]>]*[^\s"'`),;:\]>.]|\/[^\s"'`),;:\]>.]|\/)?)/g
-const WIN_PATH_RE = /(^|[\s"'`(=:])([A-Za-z]:\\(?:[^\s"'`),;:\]>]*[^\s"'`),;:\]>.]|[^\s"'`),;:\]>.]))/g
+// Local path roots: POSIX absolute dirs (incl. Android shared storage), file://
+// URI prefixes, ~/ home shorthand, and Windows drive/device paths. The
+// leading-delimiter class deliberately excludes ":" so the "https:" scheme
+// prefix never matches a POSIX root; ":" is allowed *inside* a path/URI body so
+// a Windows drive form like file:///C:/Users/... is consumed as one path.
+const POSIX_PATH_RE = /(^|[\s"'`(=])(\/(?:data|home|root|Users|mnt|storage|sdcard|sdcard0|var|opt|etc|tmp|proc|srv)(?:\/[^\s"'`),;\]>*]*[^\s"'`),;\]>.]|\/[^\s"'`),;\]>.]|\/)?)/g
+const FILE_URI_PATH_RE = /(^|[\s"'`(=])((?:file:\/\/\/|~\/)[^\s"'`),;\]>*?]+)/gi
+const WIN_PATH_RE = /(^|[\s"'`(=])([A-Za-z]:\\(?:[^\s"'`),;:\]>*]*[^\s"'`),;:\]>.]|[^\s"'`),;:\]>.]))/g
+const WIN_DEVICE_PATH_RE = /(^|[\s"'`(=])((?:\\\\[.?]\\|\\\\\?\\)[^\s"'`),;:\]>*?]+)/g
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -84,10 +94,13 @@ export function redactForShare(text: string, opts: RedactOptions = {}): RedactRe
       return `${scheme} [redacted]`
     })
 
-    out = out.replace(KEY_ASSIGN_RE, (_m, key: string, sep: string, _val: string, close: string) => {
-      redactedCount++
-      return `${key}${sep}[redacted]${close}`
-    })
+    out = out.replace(
+      KEY_ASSIGN_RE,
+      (_m, openQ: string, key: string, keyCloseQ: string, sep: string, valOpenQ: string, _val: string, valCloseQ: string) => {
+        redactedCount++
+        return `${openQ}${key}${keyCloseQ}${sep}${valOpenQ}[redacted]${valCloseQ}`
+      },
+    )
 
     for (const re of SECRET_TOKEN_PATTERNS) {
       out = out.replace(re, () => {
@@ -101,7 +114,17 @@ export function redactForShare(text: string, opts: RedactOptions = {}): RedactRe
       return `${lead}[path]`
     })
 
+    out = out.replace(FILE_URI_PATH_RE, (_m, lead: string) => {
+      redactedCount++
+      return `${lead}[path]`
+    })
+
     out = out.replace(WIN_PATH_RE, (_m, lead: string) => {
+      redactedCount++
+      return `${lead}[path]`
+    })
+
+    out = out.replace(WIN_DEVICE_PATH_RE, (_m, lead: string) => {
       redactedCount++
       return `${lead}[path]`
     })
@@ -315,47 +338,150 @@ function escapeXml(raw: string): string {
     .replace(/'/g, '&apos;')
 }
 
-function wrapLines(text: string, maxChars: number, maxLines: number): string[] {
+/**
+ * Grapheme-aware segmentation that keeps surrogate pairs (emoji, astral CJK)
+ * and combining marks intact. Intl.Segmenter is available in Hermes/Node 18+;
+ * the regex fallback covers runtimes without it.
+ */
+const GRAPHEME_RE = /\P{M}\p{M}*|[\s\S]/gu
+let segmenter: { segment: (s: string) => Iterable<{ segment: string }> } | null = null
+try {
+  const IntlCtor = (globalThis as { Intl?: { Segmenter?: new (locales?: string, opts?: { granularity: string }) => { segment: (s: string) => Iterable<{ segment: string }> } } }).Intl
+  if (IntlCtor?.Segmenter) segmenter = new IntlCtor.Segmenter(undefined, { granularity: 'grapheme' })
+} catch {
+  segmenter = null
+}
+
+function graphemes(s: string): string[] {
+  if (segmenter) return Array.from(segmenter.segment(s), (part) => part.segment)
+  return s.match(GRAPHEME_RE) ?? Array.from(s)
+}
+
+/**
+ * Visual width in half-width columns. CJK/fullwidth glyphs and emoji occupy
+ * roughly two Latin columns; combining marks and zero-width joiners add none.
+ * This is an approximation tuned for card wrapping, not a font shaper.
+ */
+function graphemeWidth(g: string): number {
+  if (/[\u200B-\u200D\uFE00-\uFE0F]/u.test(g)) return 0
+  const cp = g.codePointAt(0) ?? 0
+  if (
+    (cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo
+    (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) || // CJK radicals .. Yi
+    (cp >= 0xac00 && cp <= 0xd7a3) || // Hangul Syllables
+    (cp >= 0xf900 && cp <= 0xfaff) || // CJK Compatibility Ideographs
+    (cp >= 0xfe30 && cp <= 0xfe4f) || // CJK Compatibility Forms
+    (cp >= 0xff00 && cp <= 0xff60) || // Fullwidth Forms
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f300 && cp <= 0x1faff) || // emoji & symbols
+    (cp >= 0x20000 && cp <= 0x3fffd) // astral CJK / emoji
+  ) {
+    return 2
+  }
+  return 1
+}
+
+function visualWidth(s: string): number {
+  let w = 0
+  for (const g of graphemes(s)) w += graphemeWidth(g)
+  return w
+}
+
+/**
+ * Split a long no-whitespace run (CJK paragraph, long token, emoji sequence)
+ * into chunks that each fit `budget` visual columns. Grapheme boundaries only,
+ * so surrogate pairs and combining sequences are never split.
+ */
+function splitLongRun(run: string, budget: number): string[] {
+  const chars = graphemes(run)
+  const chunks: string[] = []
+  let line = ''
+  let width = 0
+  for (const g of chars) {
+    const gw = graphemeWidth(g)
+    if (line && width + gw > budget) {
+      chunks.push(line)
+      line = g
+      width = gw
+    } else {
+      line += g
+      width += gw
+    }
+  }
+  if (line) chunks.push(line)
+  return chunks
+}
+
+export function wrapLines(text: string, maxChars: number, maxLines: number): string[] {
   const cleaned = text.replace(/\r\n/g, '\n').trim()
   if (!cleaned) return ['']
 
-  const out: string[] = []
+  // Greedily pack every paragraph into visual-width-bounded lines. Long
+  // whitespace-free runs (CJK paragraphs, long tokens, emoji) are chunked at
+  // grapheme boundaries so they wrap instead of overflowing the card.
+  const packed: string[] = []
   const paragraphs = cleaned.split(/\n+/)
 
   for (const para of paragraphs) {
-    const words = para.trim().split(/\s+/).filter(Boolean)
-    if (!words.length) continue
+    const rawWords = para.trim().split(/\s+/).filter(Boolean)
+    if (!rawWords.length) continue
+
+    // Expand over-long words into pre-chunked pieces that each fit the budget.
+    const pieces: string[] = []
+    for (const w of rawWords) {
+      if (visualWidth(w) <= maxChars) pieces.push(w)
+      else pieces.push(...splitLongRun(w, maxChars))
+    }
+
     let current = ''
-    for (const word of words) {
-      const candidate = current ? `${current} ${word}` : word
-      if (candidate.length <= maxChars) {
+    for (const piece of pieces) {
+      const candidate = current ? `${current} ${piece}` : piece
+      if (visualWidth(candidate) <= maxChars) {
         current = candidate
+        continue
+      }
+      if (current) packed.push(current)
+      // piece is already chunked to <= maxChars; if it still overruns (defensive),
+      // split it again rather than emitting an over-width line.
+      if (visualWidth(piece) > maxChars) {
+        const chunks = splitLongRun(piece, maxChars)
+        for (let i = 0; i < chunks.length - 1; i++) packed.push(chunks[i])
+        current = chunks[chunks.length - 1] ?? ''
       } else {
-        if (current) {
-          out.push(current)
-          if (out.length === maxLines) {
-            out[maxLines - 1] = truncateLine(out[maxLines - 1], maxChars)
-            return out
-          }
-        }
-        current = word.length > maxChars ? word.slice(0, maxChars - 1) + '…' : word
+        current = piece
       }
     }
-    if (current) {
-      out.push(current)
-      if (out.length === maxLines) {
-        const more = paragraphs[paragraphs.length - 1] !== para
-        if (more) out[maxLines - 1] = truncateLine(out[maxLines - 1], maxChars)
-        return out
-      }
-    }
+    if (current) packed.push(current)
   }
-  return out.length ? out : ['']
+
+  if (!packed.length) return ['']
+
+  if (packed.length <= maxLines) return packed
+
+  // More lines than the card can show: keep the first maxLines and ellipsize
+  // the last visible one.
+  const visible = packed.slice(0, maxLines)
+  visible[maxLines - 1] = truncateLine(visible[maxLines - 1], maxChars)
+  return visible
 }
 
 function truncateLine(line: string, maxChars: number): string {
   const trimmed = line.replace(/[….,;:\s]+$/, '')
-  if (trimmed.length >= maxChars) return trimmed.slice(0, maxChars - 1) + '…'
+  if (visualWidth(trimmed) >= maxChars) {
+    // Slice by graphemes/visual width, not UTF-16 code units, and reserve one
+    // column for the ellipsis so the result stays within budget.
+    const budget = maxChars - 1
+    const chars = graphemes(trimmed)
+    let w = 0
+    let end = 0
+    for (const g of chars) {
+      const gw = graphemeWidth(g)
+      if (w + gw > budget) break
+      w += gw
+      end += g.length
+    }
+    return trimmed.slice(0, end) + '…'
+  }
   return `${trimmed}…`
 }
 
@@ -389,12 +515,42 @@ export function formatBragCardText(input: BragCardInput): string {
 }
 
 /**
+ * Card excerpt layout metrics (SVG user units). The 1080-wide canvas has
+ * 92-unit side insets, so the body text measure is 896 units; at the 28px body
+ * font a fullwidth CJK glyph advances ~28 units, giving ~32 CJK glyphs/line.
+ * The wrap budget is expressed in half-width visual columns (CJK = 2), so 52
+ * columns (~26 CJK glyphs) stays safely inside the measure.
+ */
+export const BRAG_CARD_LAYOUT = {
+  width: 1080,
+  sideInset: 92,
+  bodyFontSize: 28,
+  wrapColumnsLtr: 52,
+  wrapColumnsRtl: 46,
+  maxLines: 6,
+} as const
+
+/** Inner text measure in SVG user units. */
+export function bragCardTextWidth(): number {
+  return BRAG_CARD_LAYOUT.width - BRAG_CARD_LAYOUT.sideInset * 2
+}
+
+/** Wrap excerpt text using the real card metrics; exported for regression tests. */
+export function wrapBragExcerpt(text: string, isRtl = false): string[] {
+  return wrapLines(
+    text,
+    isRtl ? BRAG_CARD_LAYOUT.wrapColumnsRtl : BRAG_CARD_LAYOUT.wrapColumnsLtr,
+    BRAG_CARD_LAYOUT.maxLines,
+  )
+}
+
+/**
  * Render a dependency-free SVG card strictly using DESIGN.md tokens
  * (#0a0813 ground, #151220 surface, #f6ece1 cream, single #f79236 stamp,
  * #4ade80 mint "On this phone" dot, system fonts, no emojis, no remote assets).
  */
 export function buildBragCardSvg(input: BragCardInput): string {
-  const width = 1080
+  const width = BRAG_CARD_LAYOUT.width
   const includeStats = input.includeStats !== false
   const height = includeStats ? 660 : 520
   const isRtl = input.locale === 'ar'
@@ -405,8 +561,8 @@ export function buildBragCardSvg(input: BragCardInput): string {
   const footer = escapeXml(input.footerLine ?? `${BRAG_SITE_HOST}`)
   const labels = input.statsLabels ?? DEFAULT_STATS_LABELS
 
-  const lines = wrapLines(input.excerpt, isRtl ? 46 : 52, 6)
-  const excerptX = isRtl ? width - 92 : 92
+  const lines = wrapBragExcerpt(input.excerpt, isRtl)
+  const excerptX = isRtl ? width - BRAG_CARD_LAYOUT.sideInset : BRAG_CARD_LAYOUT.sideInset
   const textAnchor = isRtl ? 'end' : 'start'
   const textDir = isRtl ? ' direction="rtl"' : ''
 
