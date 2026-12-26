@@ -5,7 +5,7 @@ import * as Haptics from 'expo-haptics'
 import { Icon } from './Icon'
 import { Txt } from './ui'
 import { showAlert } from './AlertDialog'
-import { C, S, useStyles } from '../lib/theme'
+import { C, S, assetWarningsAtom, useStyles } from '../lib/theme'
 import {
   draftSessionAtom,
   undoDraft,
@@ -31,6 +31,7 @@ export function ThemeDraftBar() {
   const dir = useDir()
   const t = useT()
   const session = useStore(draftSessionAtom)
+  const warnings = useStore(assetWarningsAtom)
   if (!session) return null
 
   const canUndo = session.cursor > 0
@@ -102,6 +103,11 @@ export function ThemeDraftBar() {
           onPress={() => run(() => cancelDraft(), 'selection')}
         />
       </View>
+      {warnings.length ? (
+        <Txt size={10.5} color={C.amber} numberOfLines={2} style={s.warning}>
+          {warnings[0]}
+        </Txt>
+      ) : null}
     </View>
   )
 }
@@ -189,4 +195,5 @@ const makeS = () => StyleSheet.create({
   },
   actionDisabled: { opacity: 0.4 },
   actionPressed: { opacity: 0.7 },
+  warning: { marginTop: 2 },
 })

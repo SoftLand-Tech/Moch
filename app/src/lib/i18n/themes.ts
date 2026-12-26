@@ -68,7 +68,7 @@ export const themes: Catalog = {
     'themes.customize.button': 'Customize appearance',
     'themes.customize.a11y': 'Customize appearance: fonts, wallpaper, and icons',
     'themes.customize.title': 'Customize appearance',
-    'themes.customize.liveHint': 'Changes apply live to the active theme.',
+    'themes.customize.liveHint': 'Changes apply live. If a theme draft is open, they join the draft and are kept when you tap Keep changes.',
     'themes.customize.errorTitle': 'Could not update theme',
 
     'themes.typography.section': 'Typography',
@@ -183,7 +183,7 @@ export const themes: Catalog = {
     'themes.customize.button': 'تخصيص المظهر',
     'themes.customize.a11y': 'تخصيص المظهر: الخطوط والخلفية والأيقونات',
     'themes.customize.title': 'تخصيص المظهر',
-    'themes.customize.liveHint': 'تُطبَّق التغييرات مباشرةً على السمة النشطة.',
+    'themes.customize.liveHint': 'تُطبَّق التغييرات مباشرة. إذا كانت هناك مسودة مفتوحة، تنضم إليها وتُحفظ عند الضغط على احتفظ بالتغييرات.',
     'themes.customize.errorTitle': 'تعذّر تحديث السمة',
 
     'themes.typography.section': 'الخطوط',
@@ -296,7 +296,7 @@ export const themes: Catalog = {
     'themes.customize.button': '自定义外观',
     'themes.customize.a11y': '自定义外观：字体、壁纸和图标',
     'themes.customize.title': '自定义外观',
-    'themes.customize.liveHint': '更改会实时应用到当前主题。',
+    'themes.customize.liveHint': '更改会实时应用。如果已有打开的主题草稿，更改会加入草稿，并在点击“保留更改”时保存。',
     'themes.customize.errorTitle': '无法更新主题',
 
     'themes.typography.section': '字体',
@@ -411,7 +411,7 @@ export const themes: Catalog = {
     'themes.customize.button': 'Personnaliser l’apparence',
     'themes.customize.a11y': 'Personnaliser l’apparence : polices, fond d’écran et icônes',
     'themes.customize.title': 'Personnaliser l’apparence',
-    'themes.customize.liveHint': 'Les modifications s’appliquent en direct au thème actif.',
+    'themes.customize.liveHint': 'Les modifications s’appliquent en direct. Si un brouillon est ouvert, elles le rejoignent et sont conservées quand vous touchez Garder les modifications.',
     'themes.customize.errorTitle': 'Impossible de mettre à jour le thème',
 
     'themes.typography.section': 'Typographie',

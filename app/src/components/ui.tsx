@@ -29,7 +29,7 @@ import {
   type LayoutChangeEvent,
   type ScrollViewProps,
 } from 'react-native'
-import { C, ease, FF, MOTION, S, useStyles, useThemeExtras } from '../lib/theme'
+import { C, ease, FF, MOTION, S, T, useStyles, useThemeExtras } from '../lib/theme'
 import { useDir, useT } from '../lib/strings'
 import { Icon, type IconName } from './Icon'
 import { BrandLogo, type BrandId } from './BrandLogo'
@@ -50,6 +50,8 @@ export const UI = {
   gap: 8,
   screenPadH: 12,
 } as const
+
+const ts = (n: number) => Math.round(n * T.fonts.scale * 100) / 100
 
 // ─── Press feedback ─────────────────────────────────────────────────────────
 
@@ -1484,7 +1486,7 @@ const makeS = () =>
     input: {
       color: C.text,
       fontFamily: FF.regular,
-      fontSize: 12.5,
+      fontSize: ts(12.5),
       paddingVertical: 8,
       paddingHorizontal: 10,
       minHeight: 36,

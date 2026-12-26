@@ -1182,6 +1182,8 @@ export const T: { fonts: ThemeFonts; wallpaper: ThemeWallpaper; icons: ThemeIcon
 
 /** Descriptive non-fatal warnings from loading custom workspace assets. */
 export const assetWarnings: string[] = []
+/** Reactive mirror of assetWarnings for UI consumers. */
+export const assetWarningsAtom = atom<string[]>([])
 
 /** Live custom icon pack map (pack ref + iconName -> file URI). */
 const customIconsState: { pack: string; icons: Record<string, string> } = {
@@ -1480,8 +1482,8 @@ const SHAPE_BOOLEAN_KEYS: (keyof Shape)[] = [
 const COLOR_FORMAT_HINT = '#RGB, #RRGGBB, #RRGGBBAA, rgb(r,g,b), rgba(r,g,b,a) or transparent'
 
 const BUILTIN_FONT_SET = new Set<string>(BUNDLED_FONT_IDS)
-const CUSTOM_FONT_RE = /^custom:fonts\/([A-Za-z0-9_-][A-Za-z0-9._-]{0,119})\.(ttf|otf)$/i
-const CUSTOM_IMAGE_RE = /^custom:images\/([A-Za-z0-9_-][A-Za-z0-9._-]{0,119})\.(png|jpg|jpeg|webp)$/i
+const CUSTOM_FONT_RE = /^custom:fonts\/([A-Za-z0-9_-][A-Za-z0-9._-]{0,119})\.(ttf|otf)$/
+const CUSTOM_IMAGE_RE = /^custom:images\/([A-Za-z0-9_-][A-Za-z0-9._-]{0,119})\.(png|jpg|jpeg|webp)$/
 const CUSTOM_ICON_RE = /^custom:icons\/([A-Za-z0-9_-]{1,64})$/
 
 function isValidCustomFontRef(value: string): boolean {
@@ -2830,6 +2832,7 @@ export const FF: {
 
 /** Resolved custom font refs currently loaded through expo-font, keyed by ref. */
 const loadedCustomFonts: Map<string, string> = new Map()
+const customFontLoads: Map<string, Promise<{ ok: boolean; warning?: string }>> = new Map()
 
 function customFontFileName(ref: string): string | null {
   if (!isValidCustomFontRef(ref)) return null
@@ -2890,7 +2893,17 @@ function errMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-async function ensureCustomFontLoaded(ref: string): Promise<{ ok: boolean; warning?: string }> {
+function ensureCustomFontLoaded(ref: string): Promise<{ ok: boolean; warning?: string }> {
+  const inFlight = customFontLoads.get(ref)
+  if (inFlight) return inFlight
+  const task = loadCustomFontOnce(ref).finally(() => {
+    customFontLoads.delete(ref)
+  })
+  customFontLoads.set(ref, task)
+  return task
+}
+
+async function loadCustomFontOnce(ref: string): Promise<{ ok: boolean; warning?: string }> {
   const fileName = customFontFileName(ref)
   if (!fileName) {
     return { ok: false, warning: `Invalid custom font reference "${ref}"; falling back to built-in fonts.` }
@@ -3090,6 +3103,7 @@ export async function syncThemeExtras(resolved: ResolvedTheme): Promise<void> {
     }
   }
   assetWarnings.splice(0, assetWarnings.length, ...warnings)
+  assetWarningsAtom.set([...warnings])
   if (fontsChanged || iconMapChanged) {
     if (fontsChanged) applyThemeFonts(T.fonts)
     themeVersion.set(themeVersion.get() + 1)

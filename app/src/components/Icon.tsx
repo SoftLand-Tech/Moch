@@ -198,9 +198,18 @@ export function Icon({
       }
     }
   }
-  const glyph = pack === 'ionicons' ? undefined : glyphFor(name)
+  const glyph = glyphFor(name)
+  if (pack !== 'ionicons' && glyph) {
+    return <Image source={glyph} style={[{ width: size, height: size, tintColor: color }, style]} />
+  }
+  const ionName = name as keyof typeof Ionicons.glyphMap
+  if (Object.prototype.hasOwnProperty.call(Ionicons.glyphMap, ionName)) {
+    return <Ionicons name={ionName} size={size} color={color} style={style as StyleProp<TextStyle>} />
+  }
+  // Ionicons is missing some Lucide names (x, plus, check, panel-left, ...):
+  // fall back to the Lucide glyph rather than rendering an empty box.
   if (glyph) {
     return <Image source={glyph} style={[{ width: size, height: size, tintColor: color }, style]} />
   }
-  return <Ionicons name={name as keyof typeof Ionicons.glyphMap} size={size} color={color} style={style as StyleProp<TextStyle>} />
+  return <Ionicons name="help-circle-outline" size={size} color={color} style={style as StyleProp<TextStyle>} />
 }

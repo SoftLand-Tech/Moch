@@ -16,9 +16,11 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
 import { themeWorkspaceDirs } from './theme'
 
 const FONT_EXT_RE = /\.(ttf|otf)$/i
-const SAFE_FONT_NAME_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,119}\.(ttf|otf)$/i
+const SAFE_FONT_NAME_RE = /^(?!.*\.\.)[A-Za-z0-9_-][A-Za-z0-9._-]{0,119}\.(ttf|otf)$/i
 const SAFE_ICON_FOLDER_RE = /^[A-Za-z0-9_-]{1,64}$/
 const MAX_WALLPAPER_WIDTH = 1280
+const MAX_FONT_BYTES = 20 * 1024 * 1024
+const MAX_WALLPAPER_BYTES = 10 * 1024 * 1024
 const WALLPAPER_COMPRESS = 0.85
 
 export interface ImportedThemeAsset {
@@ -39,6 +41,32 @@ function requireDocumentDirectory(): void {
 
 function withSlash(dir: string): string {
   return dir.endsWith('/') ? dir : `${dir}/`
+}
+
+async function assertFileSignature(uri: string, kind: 'font' | 'image'): Promise<void> {
+  const info = await FileSystem.getInfoAsync(uri)
+  const size = info.exists ? info.size : 0
+  const limit = kind === 'font' ? MAX_FONT_BYTES : MAX_WALLPAPER_BYTES
+  if (size > limit) {
+    throw new Error(
+      kind === 'font'
+        ? 'That font is larger than 20 MB. Choose a smaller .ttf/.otf file.'
+        : 'That image is larger than 10 MB. Choose a smaller PNG/JPEG/WebP image.',
+    )
+  }
+  const head = await FileSystem.readAsStringAsync(uri, { encoding: 'base64', position: 0, length: 16 })
+  const prefix = head.slice(0, 24)
+  const ok =
+    kind === 'font'
+      ? prefix.startsWith('AAEAAA') || prefix.startsWith('T1RUTw') || prefix.startsWith('OTTO')
+      : prefix.startsWith('iVBORw0KGgo') || prefix.startsWith('/9j/') || prefix.startsWith('UklGR')
+  if (!ok) {
+    throw new Error(
+      kind === 'font'
+        ? 'That file does not look like a TTF/OTF font.'
+        : 'That file does not look like a PNG/JPEG/WebP image.',
+    )
+  }
 }
 
 async function ensureDir(dir: string): Promise<void> {
@@ -72,6 +100,7 @@ function sanitizeFontFilename(originalName: string, kind: 'body' | 'mono'): stri
     .replace(/^[-._]+/, '')
     .replace(/[-._]+$/, '')
     .slice(0, 96)
+  stem = stem.replace(/\.:+$/, '')
   if (!stem) stem = kind === 'mono' ? 'mono-font' : 'font'
   if (!SAFE_FONT_NAME_RE.test(`${stem}.${ext}`)) {
     stem = stem.replace(/[^A-Za-z0-9_-]/g, '') || 'font'
@@ -129,6 +158,7 @@ export async function pickAndImportFont(
   const asset = result.assets[0]
   const originalName = asset.name || (kind === 'mono' ? 'mono-font.ttf' : 'font.ttf')
   const safeName = sanitizeFontFilename(originalName, kind)
+  await assertFileSignature(asset.uri, 'font')
   const dest = await uniqueDestination(dirs.fonts, safeName)
   try {
     await FileSystem.copyAsync({ from: asset.uri, to: dest.path })
@@ -179,6 +209,7 @@ export async function pickAndImportWallpaper(): Promise<ImportedThemeAsset | nul
     throw new Error(`Could not prepare the wallpaper image: ${errMessage(error)}`)
   }
 
+  await assertFileSignature(preparedUri, 'image')
   const dest = await uniqueDestination(dirs.images, `wallpaper-${Date.now()}.jpg`)
   try {
     await FileSystem.copyAsync({ from: preparedUri, to: dest.path })

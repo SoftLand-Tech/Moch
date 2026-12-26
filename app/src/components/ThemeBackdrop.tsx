@@ -13,6 +13,7 @@ import { Image, StyleSheet, View } from 'react-native'
 import { useStore } from '@nanostores/react'
 import {
   C,
+  themeVersion,
   WALLPAPER_DEFAULT_OPACITY,
   WALLPAPER_DEFAULT_SHADE,
   themeAppearance,
@@ -24,6 +25,7 @@ import { wallpaperImageSource } from '../lib/wallpaperAssets'
 export function ThemeBackdrop() {
   const { wallpaper } = useThemeExtras()
   const appearance = useStore(themeAppearance)
+  const themeVer = useStore(themeVersion)
   const [customExists, setCustomExists] = useState(false)
 
   const customFile =
@@ -61,7 +63,7 @@ export function ThemeBackdrop() {
     return () => {
       cancelled = true
     }
-  }, [customFile])
+  }, [customFile, themeVer])
 
   if (wallpaper.kind === 'none') return null
 
@@ -75,8 +77,15 @@ export function ThemeBackdrop() {
   if (!source) return null
 
   const opacity = wallpaper.opacity ?? WALLPAPER_DEFAULT_OPACITY
-  const shade = wallpaper.shade ?? WALLPAPER_DEFAULT_SHADE
-  const shadeColor = appearance === 'light' ? C.bg : C.scrim
+  const highKey =
+    wallpaper.kind === 'preset' && (wallpaper.preset === 'paper' || wallpaper.preset === 'sunrise')
+  const shade = Math.max(
+    wallpaper.shade ?? WALLPAPER_DEFAULT_SHADE,
+    highKey && appearance === 'dark' ? 0.6 : 0,
+  )
+  // Opaque base color, not a translucent scrim: the shade value is the actual
+  // attenuation, so light wallpapers stay readable in dark themes.
+  const shadeColor = C.bg
 
   return (
     <View pointerEvents="none" style={[styles.fill, styles.wrap]}>

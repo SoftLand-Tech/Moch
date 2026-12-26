@@ -95,7 +95,7 @@ import { ScreenShell, useScreenShell } from '../../src/components/ScreenShell'
 import { showAlert } from '../../src/components/AlertDialog'
 import { localeAtom, useDir, useT } from '../../src/lib/strings'
 import { countUnanswered } from '../../src/lib/clarifyGate'
-import { C, S, useStyles } from '../../src/lib/theme'
+import { C, S, useStyles, T } from '../../src/lib/theme'
 
 /** Empty-state prompts — the mockup's four starter rows (label from the chat
  *  catalog; `slash` focuses the composer so the palette opens, BUG-043). */
@@ -2338,6 +2338,8 @@ function ChatFloats() {
   )
 }
 
+const ts = (n: number) => Math.round(n * T.fonts.scale * 100) / 100
+
 const makeS = () => StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
   root: { flex: 1 },
@@ -2645,8 +2647,8 @@ const makeS = () => StyleSheet.create({
   },
   input: {
     color: C.text,
-    fontSize: 12.5,
-    lineHeight: 18,
+    fontSize: ts(12.5),
+    lineHeight: ts(18),
     maxHeight: 110,
     minHeight: 22,
     paddingVertical: 0,

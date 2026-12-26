@@ -352,10 +352,10 @@ function CustomizeSheet({ visible, onClose }: { visible: boolean; onClose: () =>
 
   if (!visible) return null
 
-  const apply = (patch: ExtrasPatch) => {
+  const apply = async (patch: ExtrasPatch) => {
     void Haptics.selectionAsync()
     try {
-      applyThemeExtrasPatch(patch)
+      await applyThemeExtrasPatch(patch)
     } catch (e) {
       void showAlert(t('themes.customize.errorTitle'), e instanceof Error ? e.message : String(e))
     }
