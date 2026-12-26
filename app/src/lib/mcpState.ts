@@ -108,6 +108,14 @@ export const mcpListError = atom<string | null>(null)
 export const mcpUnsupported = atom(false)
 export const mcpLoading = atom(false)
 export const catalogLoading = atom(false)
+/**
+ * True once BOTH the live server list and the live catalog have answered at
+ * least once for the current connector channel. Pack/research actions are
+ * gated on this: acting on cached atoms before the live load can re-install
+ * already-installed servers, re-enable disabled ones, or overwrite custom
+ * headers. Recomputed on every (re)connect — see connectorsOnline listeners.
+ */
+export const mcpLiveReady = atom(false)
 
 /**
  * Connectors backend reachability, independent of the chat transport.
@@ -141,6 +149,23 @@ let mcpCacheHydrated = false
 let mcpServersLiveLoaded = false
 let mcpCatalogLiveLoaded = false
 let mcpCacheSaveTimer: ReturnType<typeof setTimeout> | null = null
+
+/** Recompute the live-ready atom from the two one-shot live-load flags. */
+function updateLiveReady(): void {
+  mcpLiveReady.set(mcpServersLiveLoaded && mcpCatalogLiveLoaded)
+}
+
+// A (re)connect starts a fresh live channel: the previous process may have
+// changed config out from under us, so cached atoms are no longer "live"
+// until both lists answer again. This closes the cold-start / OpenCode
+// channel race where a tap acted on the disk snapshot (or an empty catalog).
+connectorsOnline.listen((online) => {
+  if (!online) {
+    mcpServersLiveLoaded = false
+    mcpCatalogLiveLoaded = false
+    mcpLiveReady.set(false)
+  }
+})
 
 function scheduleMcpCacheSave(): void {
   if (mcpCacheSaveTimer) clearTimeout(mcpCacheSaveTimer)
@@ -366,6 +391,7 @@ export async function loadMcpServers(): Promise<void> {
     mcpUnsupported.set(false)
     mcpListError.set(null)
     mcpServersLiveLoaded = true
+    updateLiveReady()
     scheduleMcpCacheSave()
   } catch (err) {
     if (isMethodNotFound(err)) {
@@ -405,6 +431,7 @@ export async function loadMcpCatalog(): Promise<void> {
     mcpCatalog.set(await fetchCatalog())
     mcpUnsupported.set(false)
     mcpCatalogLiveLoaded = true
+    updateLiveReady()
     scheduleMcpCacheSave()
   } catch (err) {
     if (isMethodNotFound(err)) mcpUnsupported.set(true)
@@ -469,20 +496,42 @@ export async function installCatalogServer(name: string): Promise<void> {
   })
 }
 
+/** Live server/catalog refresh used after a successful pack reload/retry. */
+async function refreshMcpPackState(): Promise<void> {
+  await Promise.all([loadMcpServers(), loadMcpCatalog()])
+}
+
 /**
  * Install only missing servers in a curated zero-login pack sequentially, then
  * reload the active thinker (Hermes `reload.mcp` or OpenCode hub sync +
  * restart) **once** at the end instead of once per connector.
+ *
+ * Before computing the missing set we force a live server + catalog refresh
+ * when the channel is online but the live snapshot isn't ready yet (cold
+ * start / OpenCode connector still coming up). Without that, the disk-cached
+ * atoms could make an already-installed or user-disabled server look missing,
+ * re-installing it with `enable: true` and overwriting custom headers/env.
  */
 export async function installMcpPack(packId: McpPackId): Promise<PackInstallResult> {
+  if (connectorsOnline.get() && !mcpLiveReady.get()) {
+    await refreshMcpPackState()
+  }
   return installMissingServersOnce(packId, {
     getInstalledNames: () => collectInstalledMcpNames(mcpServers.get(), mcpCatalog.get()),
     installServer: installCatalogServer,
     reloadAgent: reloadAgentMcp,
-    refreshAfter: async () => {
-      await Promise.all([loadMcpServers(), loadMcpCatalog()])
-    },
+    refreshAfter: refreshMcpPackState,
   })
+}
+
+/**
+ * Retry just the agent reload for a pack whose installs succeeded but whose
+ * initial reload failed (or was skipped). On success, refresh live state so
+ * the cards reconcile to Installed/Active; the caller surfaces any error.
+ */
+export async function retryPackReload(): Promise<void> {
+  await reloadAgentMcp()
+  await refreshMcpPackState()
 }
 
 export interface CustomServerInput {

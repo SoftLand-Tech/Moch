@@ -7,7 +7,9 @@ import {
   KEYLESS_RESEARCH_PACK,
   MCP_STARTER_PACKS,
   ZERO_LOGIN_MCPS,
+  classifyPackInstallResult,
   collectActiveMcpNames,
+  collectDisabledMcpNames,
   collectInstalledMcpNames,
   getKeylessResearchStatus,
   getMcpPack,
@@ -158,6 +160,30 @@ async function main() {
       sameList(partialState.missing, ['kiwi', 'alltrails']),
   )
 
+  // Disabled-but-installed servers are NOT missing: the pack flow must not
+  // re-install (and thus re-enable / overwrite headers for) them.
+  const disabledNameSet = collectDisabledMcpNames(disabledServers)
+  check(
+    'collectDisabledMcpNames captures only enabled===false rows',
+    disabledNameSet.size === 1 && disabledNameSet.has('deepwiki'),
+  )
+  const stateWithDisabled = getPackInstallState(
+    KEYLESS_RESEARCH_PACK.servers,
+    installedSet,
+    disabledNameSet,
+  )
+  check(
+    'disabled installed server is complete + listed disabled, not missing',
+    stateWithDisabled.complete === true &&
+      stateWithDisabled.missing.length === 0 &&
+      sameList(stateWithDisabled.disabled, ['deepwiki']),
+  )
+  const stateWithoutDisabledArg = getPackInstallState(KEYLESS_RESEARCH_PACK.servers, installedSet)
+  check(
+    'getPackInstallState defaults disabled set to empty (back-compat)',
+    stateWithoutDisabledArg.complete === true && stateWithoutDisabledArg.disabled.length === 0,
+  )
+
   // ── Batch install single-reload semantics ──────────────────────────────────
   {
     const installed: string[] = []
@@ -290,11 +316,84 @@ async function main() {
       },
     })
     check(
-      'reload failure is captured and refreshAfter still runs',
+      'reload failure is captured and refreshAfter is SKIPPED (no false ready state)',
       sameList(res.installed, ['wolfram']) &&
         res.reloaded === false &&
         res.reloadError === 'reload timeout' &&
-        refreshes === 1,
+        refreshes === 0,
+    )
+    const report = classifyPackInstallResult(res)
+    check(
+      'classifier marks install-only reload failure as reload-failed',
+      report.kind === 'reload-failed' &&
+        report.reloadFailed === true &&
+        report.failed.length === 0 &&
+        report.reloadError === 'reload timeout',
+    )
+  }
+
+  // P1 regression: partial install AND reload failure must both surface.
+  // The old UI branch order checked failed.length before reloadError, so the
+  // reload error was silently dropped. The classifier must carry both.
+  {
+    let reloads = 0
+    let refreshes = 0
+    const res = await installMissingServersOnce('cloud-oracle', {
+      getInstalledNames: () => [],
+      installServer: async (name) => {
+        // aws-knowledge + microsoft-learn install; twilio-docs fails.
+        if (name === 'twilio-docs') throw new Error('network down')
+      },
+      reloadAgent: async () => {
+        reloads++
+        throw new Error('agent busy')
+      },
+      refreshAfter: async () => {
+        refreshes++
+      },
+    })
+    check(
+      'partial install + failed reload: installs, failures, and reload error all present',
+      sameList(res.installed, ['aws-knowledge', 'microsoft-learn']) &&
+        res.failed.length === 1 &&
+        res.failed[0].name === 'twilio-docs' &&
+        reloads === 1 &&
+        res.reloaded === false &&
+        res.reloadError === 'agent busy' &&
+        refreshes === 0,
+    )
+    const report = classifyPackInstallResult(res)
+    check(
+      'classifier keeps BOTH partial failures and reload failure (combined kind)',
+      report.kind === 'partial-reload-failed' &&
+        report.reloadFailed === true &&
+        report.installed.length === 2 &&
+        report.failed.length === 1 &&
+        report.reloadError === 'agent busy',
+    )
+  }
+
+  // Classifier ordering/kind matrix for the pure result shapes.
+  {
+    const base = { packId: 'weekend-escape' as const, skipped: [] as string[] }
+    const allFailed = classifyPackInstallResult({
+      ...base, installed: [], failed: [{ name: 'kiwi', error: 'x' }], reloaded: false,
+    })
+    const partial = classifyPackInstallResult({
+      ...base, installed: ['kiwi'], failed: [{ name: 'trivago', error: 'x' }], reloaded: true,
+    })
+    const ready = classifyPackInstallResult({
+      ...base, installed: ['kiwi'], failed: [], reloaded: true,
+    })
+    const none = classifyPackInstallResult({
+      ...base, installed: [], failed: [], reloaded: false,
+    })
+    check(
+      'classifier kind matrix: all-failed / partial / ready / none',
+      allFailed.kind === 'all-failed' && allFailed.reloadFailed === false &&
+        partial.kind === 'partial' && partial.reloadFailed === false &&
+        ready.kind === 'ready' &&
+        none.kind === 'none',
     )
   }
 
@@ -304,6 +403,35 @@ async function main() {
     mcpStateSource.includes('export async function installMcpPack') &&
       mcpStateSource.includes('installMissingServersOnce(packId') &&
       mcpStateSource.includes('reloadAgent: reloadAgentMcp'),
+  )
+  check(
+    'mcpState gates pack install on live readiness and force-refreshes before snapshot',
+    mcpStateSource.includes('export const mcpLiveReady') &&
+      mcpStateSource.includes('mcpLiveReady.get()') &&
+      mcpStateSource.includes('refreshMcpPackState()'),
+  )
+  check(
+    'mcpState exposes retryPackReload that reloads then refreshes live state',
+    mcpStateSource.includes('export async function retryPackReload') &&
+      /retryPackReload[\s\S]*?reloadAgentMcp\(\)[\s\S]*?refreshMcpPackState\(\)/.test(mcpStateSource),
+  )
+
+  // connectors.tsx must surface partial failures + reload error together and
+  // keep a failed-reload pack out of the fully-ready card state.
+  const connectorsFile = path.join(APP_ROOT, 'app', '(tabs)', 'connectors.tsx')
+  const connectorsSource = fs.readFileSync(connectorsFile, 'utf8')
+  check(
+    'connectors installPack classifies result and handles combined partial-reload failure',
+    connectorsSource.includes('classifyPackInstallResult') &&
+      connectorsSource.includes("case 'partial-reload-failed'") &&
+      connectorsSource.includes('packPartialReloadFailed') &&
+      connectorsSource.includes('retryPackReloadAction'),
+  )
+  check(
+    'connectors gates pack actions until live state is ready',
+    connectorsSource.includes('mcpLiveReady') &&
+      connectorsSource.includes('packStateStale') &&
+      connectorsSource.includes('collectDisabledMcpNames'),
   )
 
   // ── Logo parity ────────────────────────────────────────────────────────────

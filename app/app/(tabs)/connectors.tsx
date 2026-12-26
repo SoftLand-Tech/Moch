@@ -42,9 +42,9 @@ import { disarmTabWatch, openInAppBrowserTab } from '../../src/lib/openInBrowser
 import { switchTab } from '../../src/lib/browserRelay'
 import {
   mcpServers, mcpRuntime, mcpCatalog, mcpUnsupported, mcpLoading, catalogLoading, mcpListError,
-  connectorsOnline, connectConnectorsBackend, initMcpCache,
+  connectorsOnline, connectConnectorsBackend, initMcpCache, mcpLiveReady,
   loadMcpServers, loadMcpCatalog, refreshMcpRuntime, installCatalogServer, installMcpPack, addCustomServer,
-  removeMcpServer, testMcpServer, saveMcpApiKey, reloadAgentMcp,
+  removeMcpServer, testMcpServer, saveMcpApiKey, reloadAgentMcp, retryPackReload,
   startMcpOauth, pollMcpOauth, cancelMcpOauth,
   type McpServer, type McpRuntime, type McpTestResult,
 } from '../../src/lib/mcpState'
@@ -52,7 +52,9 @@ import { MCP_LOGOS } from '../../src/lib/mcpLogos'
 import {
   KEYLESS_RESEARCH_PACK,
   MCP_STARTER_PACKS,
+  classifyPackInstallResult,
   collectActiveMcpNames,
+  collectDisabledMcpNames,
   collectInstalledMcpNames,
   getKeylessResearchStatus,
   getPackInstallState,
@@ -193,6 +195,7 @@ export default function Connectors() {
   const loading = useStore(mcpLoading)
   const catLoading = useStore(catalogLoading)
   const listError = useStore(mcpListError)
+  const liveReady = useStore(mcpLiveReady)
   const connCfg = useStore(connConfig)
   /** Loopback pairing → the embedded gateway runs on this phone's machine. */
   const loopbackHost = !!connCfg?.host && connCfg.host.startsWith('127.0.0.1')
@@ -207,6 +210,14 @@ export default function Connectors() {
   const [autoOAuthName, setAutoOAuthName] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null) // installing catalog entry name
   const [busyPack, setBusyPack] = useState<McpPackId | null>(null)
+  /**
+   * Packs whose servers installed but whose agent reload failed (or is still
+   * pending). Cards for these stay in a "reload needed / retry" state instead
+   * of painting Installed/Active, and the result dialog offers the same
+   * one-tap reload retry as the post-install prompt.
+   */
+  const [reloadPendingPacks, setReloadPendingPacks] = useState<Record<string, string>>({})
+  const [retryingPack, setRetryingPack] = useState<McpPackId | null>(null)
   const ocMcpSyncedRef = useRef(false)
 
   // BUG-118: mcpState has no fetch dedup, so collapse concurrent refresh()
@@ -294,13 +305,14 @@ export default function Connectors() {
     () => collectInstalledMcpNames(servers, catalog),
     [servers, catalog],
   )
+  const disabledNames = useMemo(() => collectDisabledMcpNames(servers), [servers])
   const activeNames = useMemo(
     () => collectActiveMcpNames(servers, catalog),
     [servers, catalog],
   )
   const researchState = useMemo(
-    () => getPackInstallState(KEYLESS_RESEARCH_PACK.servers, installedNames),
-    [installedNames],
+    () => getPackInstallState(KEYLESS_RESEARCH_PACK.servers, installedNames, disabledNames),
+    [installedNames, disabledNames],
   )
   const researchActiveCount = useMemo(
     () => KEYLESS_RESEARCH_PACK.servers.filter((name) => activeNames.has(name)).length,
@@ -324,6 +336,30 @@ export default function Connectors() {
       void loadMcpServers()
     } catch (err) {
       void showAlert(tr('connectors.alert.reloadFailed'), err instanceof Error ? err.message : String(err))
+    }
+  }, [])
+
+  /**
+   * Retry the agent reload for a pack whose servers installed but whose
+   * reload failed. On success clear the pending state and refresh; on failure
+   * keep the pack marked reload-pending and show the error again.
+   */
+  const retryPackReloadAction = useCallback(async (packId: McpPackId) => {
+    setRetryingPack(packId)
+    try {
+      await retryPackReload()
+      setReloadPendingPacks((prev) => {
+        if (!(packId in prev)) return prev
+        const next = { ...prev }
+        delete next[packId]
+        return next
+      })
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err)
+      setReloadPendingPacks((prev) => ({ ...prev, [packId]: why }))
+      void showAlert(tr('connectors.alert.reloadFailed'), why)
+    } finally {
+      setRetryingPack(null)
     }
   }, [])
 
@@ -390,35 +426,81 @@ export default function Connectors() {
     setBusyPack(packId)
     try {
       const res = await installMcpPack(packId)
-      const installedStr = res.installed.join(', ')
-      const failedStr = res.failed.map((f) => f.name).join(', ')
-      if (res.installed.length === 0 && res.failed.length > 0) {
-        void showAlert(
-          tr('connectors.alert.installFailed'),
-          tr('connectors.alert.packFailedBody', { failed: failedStr }),
-        )
-      } else if (res.failed.length > 0) {
-        void showAlert(
-          tr('connectors.alert.packPartial', { name: title }),
-          tr('connectors.alert.packPartialBody', { installed: installedStr, failed: failedStr }),
-        )
-      } else if (res.installed.length > 0 && res.reloadError) {
-        void showAlert(
-          tr('connectors.alert.reloadFailed'),
-          tr('connectors.alert.packReloadFailedBody', { installed: installedStr, why: res.reloadError }),
-        )
-      } else if (res.installed.length > 0) {
-        void showAlert(
-          tr('connectors.alert.packReady', { name: title }),
-          tr('connectors.alert.packReadyBody', { installed: installedStr }),
-        )
+      const report = classifyPackInstallResult(res)
+      const installedStr = report.installed.join(', ')
+      const failedStr = report.failed.map((f) => f.name).join(', ')
+
+      // Servers installed but the running agent did not reload: keep the pack
+      // in a failed-reload state so its card does not read Installed/Active,
+      // and offer a one-tap retry that reloads + refreshes.
+      if (report.reloadFailed) {
+        setReloadPendingPacks((prev) => ({ ...prev, [packId]: report.reloadError ?? 'reload failed' }))
+      }
+
+      const retryLabel = tr('connectors.alert.reload.reload')
+      const notNowLabel = tr('connectors.alert.reload.notNow')
+      const retryButtons = [
+        { text: notNowLabel, style: 'cancel' as const },
+        { text: retryLabel, style: 'default' as const },
+      ]
+
+      switch (report.kind) {
+        case 'all-failed':
+          void showAlert(
+            tr('connectors.alert.installFailed'),
+            tr('connectors.alert.packFailedBody', { failed: failedStr }),
+          )
+          break
+        case 'partial-reload-failed': {
+          // P1: partial install AND reload failure must surface together.
+          const body =
+            tr('connectors.alert.packPartialBody', { installed: installedStr, failed: failedStr }) +
+            '\n\n' +
+            tr('connectors.alert.packReloadFailedBody', { installed: installedStr, why: report.reloadError ?? '' })
+          const btn = await showAlert(
+            tr('connectors.alert.packPartialReloadFailed', { name: title }),
+            body,
+            retryButtons,
+          )
+          if (btn.text === retryLabel) void retryPackReloadAction(packId)
+          break
+        }
+        case 'partial':
+          void showAlert(
+            tr('connectors.alert.packPartial', { name: title }),
+            tr('connectors.alert.packPartialBody', { installed: installedStr, failed: failedStr }),
+          )
+          break
+        case 'reload-failed': {
+          const btn = await showAlert(
+            tr('connectors.alert.reloadFailed'),
+            tr('connectors.alert.packReloadFailedBody', { installed: installedStr, why: report.reloadError ?? '' }),
+            retryButtons,
+          )
+          if (btn.text === retryLabel) void retryPackReloadAction(packId)
+          break
+        }
+        case 'ready':
+          setReloadPendingPacks((prev) => {
+            if (!(packId in prev)) return prev
+            const next = { ...prev }
+            delete next[packId]
+            return next
+          })
+          void showAlert(
+            tr('connectors.alert.packReady', { name: title }),
+            tr('connectors.alert.packReadyBody', { installed: installedStr }),
+          )
+          break
+        default:
+          break
       }
     } catch (err) {
       void showAlert(tr('connectors.alert.installFailed'), err instanceof Error ? err.message : String(err))
     } finally {
       setBusyPack(null)
     }
-  }, [])
+  }, [retryPackReloadAction])
 
   const onRemoved = useCallback((name: string) => {
     setOpen(null)
@@ -446,13 +528,23 @@ export default function Connectors() {
   const contentOnline = online || thinker === 'opencode'
   const showCurated = !query.trim()
   const anyBusy = busy !== null || busyPack !== null
-  const packActionDisabled = anyBusy || (!online && thinker !== 'opencode')
+  // Pack/research taps are gated until the live server list + catalog have
+  // loaded for the current channel. Acting on the disk snapshot or the bundled
+  // catalog during cold start / OpenCode connector startup can re-install
+  // already-installed servers, re-enable a server the user disabled, or
+  // overwrite custom headers. mcpState also force-refreshes before install.
+  const packStateStale = contentOnline && !liveReady
+  const packActionDisabled = anyBusy || packStateStale || (!online && thinker !== 'opencode')
+  const researchReloadError = reloadPendingPacks[KEYLESS_RESEARCH_PACK.id]
+  const researchReloadPending = researchReloadError !== undefined
   const researchTitle = t(KEYLESS_RESEARCH_PACK.titleKey)
-  const researchBadge = researchStatus === 'active'
-    ? { kind: 'green' as const, label: t('connectors.research.statusActive') }
-    : researchStatus === 'partial'
-      ? { kind: 'amber' as const, label: t('connectors.research.statusPartial', { n: researchActiveCount }) }
-      : { kind: 'gray' as const, label: t('connectors.research.statusOff') }
+  const researchBadge = researchReloadPending
+    ? { kind: 'amber' as const, label: t('connectors.packs.reloadNeeded') }
+    : researchStatus === 'active'
+      ? { kind: 'green' as const, label: t('connectors.research.statusActive') }
+      : researchStatus === 'partial'
+        ? { kind: 'amber' as const, label: t('connectors.research.statusPartial', { n: researchActiveCount }) }
+        : { kind: 'gray' as const, label: t('connectors.research.statusOff') }
 
   const keylessResearchCard = showCurated ? (
     <Elev style={[s.researchCard, researchStatus === 'active' && s.researchCardActive]}>
@@ -469,16 +561,31 @@ export default function Connectors() {
       <View style={[s.researchFoot, { flexDirection: dir.row }]}>
         <PackIconStack servers={KEYLESS_RESEARCH_PACK.servers} size={26} />
         <Txt size={10.5} color={C.textFaint} numberOfLines={1} style={s.grow}>
-          {researchState.complete && researchStatus !== 'active'
-            ? t('connectors.research.disabledHint')
-            : t('connectors.packs.badge')}
+          {researchReloadPending
+            ? t('connectors.packs.reloadPendingHint')
+            : researchState.complete && researchStatus !== 'active'
+              ? t('connectors.research.disabledHint')
+              : t('connectors.packs.badge')}
         </Txt>
         {busyPack === KEYLESS_RESEARCH_PACK.id ? (
           <View style={[s.packBusyRow, { flexDirection: dir.row }]}>
             <Spinner size="small" color={C.accentText} />
             <Txt size={11} color={C.textDim}>{t('connectors.packs.installing')}</Txt>
           </View>
-        ) : researchStatus === 'active' ? (
+        ) : retryingPack === KEYLESS_RESEARCH_PACK.id ? (
+          <View style={[s.packBusyRow, { flexDirection: dir.row }]}>
+            <Spinner size="small" color={C.accentText} />
+            <Txt size={11} color={C.textDim}>{t('connectors.packs.reloading')}</Txt>
+          </View>
+        ) : researchReloadPending ? (
+          <PrimaryBtn
+            small
+            onPress={() => void retryPackReloadAction(KEYLESS_RESEARCH_PACK.id)}
+            accessibilityLabel={t('connectors.packs.reloadRetryA11y', { name: researchTitle })}
+          >
+            <Txt size={11} weight="600" color={C.onAccent}>{t('connectors.packs.reloadRetry')}</Txt>
+          </PrimaryBtn>
+        ) : researchStatus === 'active' && !packStateStale ? (
           <View style={[s.packDoneRow, { flexDirection: dir.row }]}>
             <Icon name="check" size={14} color={C.greenSoft} />
             <Txt size={11} weight="600" color={C.greenSoft}>{t('connectors.research.statusActive')}</Txt>
@@ -499,9 +606,11 @@ export default function Connectors() {
             accessibilityLabel={t('connectors.research.enableA11y')}
           >
             <Txt size={11} weight="600" color={C.onAccent}>
-              {researchState.installedCount > 0
-                ? t('connectors.research.finish', { n: researchState.missing.length })
-                : t('connectors.research.enable')}
+              {packStateStale
+                ? t('connectors.packs.loadingState')
+                : researchState.installedCount > 0
+                  ? t('connectors.research.finish', { n: researchState.missing.length })
+                  : t('connectors.research.enable')}
             </Txt>
           </PrimaryBtn>
         )}
@@ -520,15 +629,21 @@ export default function Connectors() {
         contentContainerStyle={[s.packStrip, { flexDirection: dir.row }]}
       >
         {MCP_STARTER_PACKS.map((pack) => {
-          const state = getPackInstallState(pack.servers, installedNames)
+          const state = getPackInstallState(pack.servers, installedNames, disabledNames)
           const title = t(pack.titleKey)
           const isBusy = busyPack === pack.id
+          const isRetrying = retryingPack === pack.id
+          const reloadError = reloadPendingPacks[pack.id]
+          const reloadPending = reloadError !== undefined
+          // A pack only reads fully done when every server is installed AND
+          // the agent reload succeeded. A failed reload keeps it in retry state.
+          const isDone = state.complete && !reloadPending && !packStateStale
           return (
-            <Elev key={pack.id} style={[s.packCard, state.complete && s.packCardDone]}>
+            <Elev key={pack.id} style={[s.packCard, isDone && s.packCardDone]}>
               <View style={[s.packTopRow, { flexDirection: dir.row }]}>
                 <PackIconStack servers={pack.servers} size={24} />
                 <View style={s.grow} />
-                {state.complete ? (
+                {isDone ? (
                   <View style={[s.packCheckCircle, { backgroundColor: C.greenTint }]}>
                     <Icon name="check" size={12} color={C.greenSoft} />
                   </View>
@@ -538,14 +653,30 @@ export default function Connectors() {
               </View>
               <Txt size={13} weight="700" numberOfLines={1}>{title}</Txt>
               <Txt size={11} color={C.textDim} numberOfLines={1}>{t(pack.subtitleKey)}</Txt>
-              <Txt size={10} color={C.textFaint} numberOfLines={1}>{t('connectors.packs.badge')}</Txt>
+              <Txt size={10} color={C.textFaint} numberOfLines={1}>
+                {reloadPending ? t('connectors.packs.reloadNeeded') : t('connectors.packs.badge')}
+              </Txt>
               <View style={s.packFoot}>
                 {isBusy ? (
                   <View style={[s.packBusyRow, { flexDirection: dir.row }]}>
                     <Spinner size="small" color={C.accentText} />
                     <Txt size={11} color={C.textDim}>{t('connectors.packs.installing')}</Txt>
                   </View>
-                ) : state.complete ? (
+                ) : isRetrying ? (
+                  <View style={[s.packBusyRow, { flexDirection: dir.row }]}>
+                    <Spinner size="small" color={C.accentText} />
+                    <Txt size={11} color={C.textDim}>{t('connectors.packs.reloading')}</Txt>
+                  </View>
+                ) : reloadPending ? (
+                  <PrimaryBtn
+                    small
+                    onPress={() => void retryPackReloadAction(pack.id)}
+                    accessibilityLabel={t('connectors.packs.reloadRetryA11y', { name: title })}
+                    style={s.packBtn}
+                  >
+                    <Txt size={11} weight="600" color={C.onAccent}>{t('connectors.packs.reloadRetry')}</Txt>
+                  </PrimaryBtn>
+                ) : isDone ? (
                   <View style={[s.packDoneRow, { flexDirection: dir.row }]}>
                     <Icon name="check" size={13} color={C.greenSoft} />
                     <Txt size={11} weight="600" color={C.greenSoft}>{t('connectors.packs.installed')}</Txt>
@@ -559,9 +690,11 @@ export default function Connectors() {
                     style={s.packBtn}
                   >
                     <Txt size={11} weight="600" color={C.onAccent}>
-                      {state.installedCount > 0
-                        ? t('connectors.packs.installCount', { n: state.missing.length })
-                        : t('common.install')}
+                      {packStateStale
+                        ? t('connectors.packs.loadingState')
+                        : state.installedCount > 0
+                          ? t('connectors.packs.installCount', { n: state.missing.length })
+                          : t('common.install')}
                     </Txt>
                   </PrimaryBtn>
                 )}

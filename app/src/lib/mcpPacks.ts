@@ -137,21 +137,107 @@ export interface PackInstallState {
   installedCount: number
   total: number
   missing: string[]
+  /** Pack servers that are configured but currently disabled (not missing). */
+  disabled: string[]
   complete: boolean
 }
 
 export function getPackInstallState(
   servers: readonly string[],
   installedNames: ReadonlySet<string>,
+  disabledNames: ReadonlySet<string> = new Set(),
 ): PackInstallState {
-  const missing = servers.filter((name) => !installedNames.has(name))
+  const missing: string[] = []
+  const disabled: string[] = []
+  for (const name of servers) {
+    if (installedNames.has(name)) {
+      if (disabledNames.has(name)) disabled.push(name)
+    } else {
+      missing.push(name)
+    }
+  }
   const installedCount = servers.length - missing.length
   return {
     installedCount,
     total: servers.length,
     missing,
+    disabled,
     complete: missing.length === 0,
   }
+}
+
+/**
+ * Names of pack servers that are installed but disabled, derived from the
+ * live server list. Disabled entries are NOT missing: re-installing them would
+ * re-enable the server and overwrite the user's custom headers/env, so the
+ * pack flow must leave them alone and point the user at Yours instead.
+ */
+export function collectDisabledMcpNames(
+  servers: readonly { name: string; enabled?: boolean }[],
+): Set<string> {
+  const disabled = new Set<string>()
+  for (const s of servers) {
+    if (s.enabled === false) disabled.add(s.name)
+  }
+  return disabled
+}
+
+/** Outcome of a pack install, classified for the result dialog + card state. */
+export type PackInstallReportKind =
+  | 'all-failed'
+  | 'partial-reload-failed'
+  | 'partial'
+  | 'reload-failed'
+  | 'ready'
+  | 'none'
+
+export interface PackInstallReport {
+  kind: PackInstallReportKind
+  /** Servers newly installed by this run. */
+  installed: string[]
+  /** Servers that failed to install. */
+  failed: { name: string; error: string }[]
+  /** True when at least one server was installed and the agent reload failed. */
+  reloadFailed: boolean
+  reloadError?: string
+}
+
+/**
+ * Classify a {@link PackInstallResult} into the single dialog/card outcome.
+ *
+ * Ordering matters (P1): install failures and a reload failure are NOT
+ * mutually exclusive. A partial install whose reload also fails must surface
+ * BOTH — the old UI checked `failed.length > 0` first and silently dropped
+ * `reloadError`, leaving the user believing the new servers were live. The
+ * combined `partial-reload-failed` / `reload-failed` kinds carry both signals.
+ */
+export function classifyPackInstallResult(res: PackInstallResult): PackInstallReport {
+  const installed = res.installed
+  const failed = res.failed
+  const reloadFailed = installed.length > 0 && !res.reloaded && !!res.reloadError
+  const base = {
+    installed,
+    failed,
+    reloadFailed,
+    reloadError: res.reloadError,
+  }
+
+  if (installed.length === 0 && failed.length > 0) {
+    return { ...base, kind: 'all-failed' }
+  }
+  if (failed.length > 0 && reloadFailed) {
+    return { ...base, kind: 'partial-reload-failed' }
+  }
+  if (failed.length > 0) {
+    return { ...base, kind: 'partial' }
+  }
+  if (installed.length > 0 && reloadFailed) {
+    return { ...base, kind: 'reload-failed' }
+  }
+  if (installed.length > 0) {
+    return { ...base, kind: 'ready' }
+  }
+  return { ...base, kind: 'none' }
 }
 
 /** Status of Keyless Research Mode (`exa` + `deepwiki` + `wolfram`). */
@@ -216,9 +302,12 @@ export async function installMissingServersOnce(
     try {
       await deps.reloadAgent()
       reloaded = true
-    } catch (err) {
-      reloadError = err instanceof Error ? err.message : String(err)
-    } finally {
+      // Refresh only after the running agent actually loaded the new servers.
+      // On a failed reload we deliberately do NOT refresh: loadMcpServers()
+      // would project the persisted config as Installed/Active even though the
+      // live agent never started the servers, painting a ready card that isn't
+      // live. The caller keeps the pack in a failed-reload state and retries;
+      // the retry path reloads and refreshes on success.
       if (deps.refreshAfter) {
         try {
           await deps.refreshAfter()
@@ -226,6 +315,8 @@ export async function installMissingServersOnce(
           // Non-fatal: the next focus/manual refresh reconciles state.
         }
       }
+    } catch (err) {
+      reloadError = err instanceof Error ? err.message : String(err)
     }
   }
 
