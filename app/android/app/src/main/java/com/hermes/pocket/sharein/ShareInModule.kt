@@ -1,5 +1,6 @@
 package com.hermes.pocket.sharein
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -21,15 +22,20 @@ import java.util.concurrent.TimeUnit
  * (share-to-Gemini / share-to-ChatGPT) that Moch lacked: share text, links,
  * images or files from any app straight into the chat composer.
  *
- * MainActivity forwards every ACTION_SEND / ACTION_SEND_MULTIPLE intent to
- * [ShareInRelay.capture] (onCreate = cold start, onNewIntent = app was
- * alive). Stream extras are content Uris owned by the SHARING app — they die
- * with its process — so ingestion copies the bytes into our own cacheDir on a
- * worker thread before JS ever sees them.
+ * MainActivity forwards every ACTION_SEND / ACTION_SEND_MULTIPLE /
+ * ACTION_PROCESS_TEXT intent to [ShareInRelay.capture] (onCreate = cold
+ * start, onNewIntent = app was alive). Stream extras are content Uris owned
+ * by the SHARING app — they die with its process — so ingestion copies the
+ * bytes into our own cacheDir on a worker thread before JS ever sees them.
  *
  * JS pulls with [take] (return-and-clear, bounded wait while a copy is in
  * flight) and additionally polls on mount and on AppState active; the
  * MochShareIn event is only a nudge, so a lost event costs nothing.
+ *
+ * For ACTION_PROCESS_TEXT, EXTRA_PROCESS_TEXT + EXTRA_PROCESS_TEXT_READONLY
+ * are captured with source="process_text". [ShareInModule.finishProcessText]
+ * returns RESULT_OK with EXTRA_PROCESS_TEXT only when explicitly invoked on
+ * editable text with an active caller result channel.
  *
  * Limits mirror the composer's own gates (media.ts): ≤4 files, ≤8 MB each,
  * text capped at 8000 chars. Over-cap files are counted in `skipped` and
@@ -40,14 +46,38 @@ object ShareInRelay {
 
   @Volatile private var payload: SharedData? = null
   @Volatile private var ingesting: CaptureJob? = null
+  @Volatile private var processTextActive: Boolean = false
+  @Volatile private var processTextReadOnly: Boolean = true
   @Volatile var module: ShareInModule? = null
+
+  fun isProcessTextReadOnly(): Boolean = !processTextActive || processTextReadOnly
+
+  fun clearProcessText() {
+    processTextActive = false
+    processTextReadOnly = true
+  }
 
   fun capture(appContext: Context, intent: Intent) {
     val action = intent.action ?: return
-    if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+    if (
+      action != Intent.ACTION_SEND &&
+      action != Intent.ACTION_SEND_MULTIPLE &&
+      action != Intent.ACTION_PROCESS_TEXT
+    ) return
     // A new share replaces a not-yet-consumed one — the newest intent is
     // what the user just meant.
     payload = null
+    if (action == Intent.ACTION_PROCESS_TEXT) {
+      processTextActive = true
+      processTextReadOnly =
+        if (intent.hasExtra(Intent.EXTRA_PROCESS_TEXT_READONLY)) {
+          intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+        } else {
+          true
+        }
+    } else {
+      clearProcessText()
+    }
     val job = CaptureJob(appContext, intent)
     ingesting = job
     Thread(job, "moch-share-in").start()
@@ -82,6 +112,8 @@ object ShareInRelay {
     val files: List<SharedFile>,
     val skipped: Int,
     val at: Long,
+    val source: String = "send",
+    val readOnly: Boolean = true,
   )
 
   class CaptureJob(private val ctx: Context, private val intent: Intent) : Runnable {
@@ -109,33 +141,53 @@ object ShareInRelay {
 
   private fun ingest(ctx: Context, intent: Intent): SharedData? {
     val extras = intent.extras
-    var text = extras?.getCharSequence(Intent.EXTRA_TEXT)?.toString() ?: ""
-    var subject = extras?.getCharSequence(Intent.EXTRA_SUBJECT)?.toString()
-      ?: extras?.getCharSequence(Intent.EXTRA_TITLE)?.toString() ?: ""
+    val isProcessText = intent.action == Intent.ACTION_PROCESS_TEXT
+    var text = if (isProcessText) {
+      extras?.getCharSequence(Intent.EXTRA_PROCESS_TEXT)?.toString() ?: ""
+    } else {
+      extras?.getCharSequence(Intent.EXTRA_TEXT)?.toString() ?: ""
+    }
+    var subject = if (isProcessText) {
+      ""
+    } else {
+      extras?.getCharSequence(Intent.EXTRA_SUBJECT)?.toString()
+        ?: extras?.getCharSequence(Intent.EXTRA_TITLE)?.toString() ?: ""
+    }
+    val readOnly = if (isProcessText) {
+      if (intent.hasExtra(Intent.EXTRA_PROCESS_TEXT_READONLY)) {
+        intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+      } else {
+        true
+      }
+    } else {
+      true
+    }
 
-    val dir = File(ctx.cacheDir, "share-in").apply { mkdirs() }
-    // Opportunistic sweep: consumed shares' copies never outlive a day.
-    val dayAgo = System.currentTimeMillis() - 24 * 3600_000L
-    dir.listFiles()?.forEach { if (it.lastModified() < dayAgo) it.delete() }
-
-    val mime = (intent.type ?: "").substringBefore(';').trim().lowercase()
     val files = ArrayList<SharedFile>()
     var skipped = 0
-    when (intent.action) {
-      Intent.ACTION_SEND -> {
-        @Suppress("DEPRECATION")
-        val stream = extras?.getParcelable<Uri>(Intent.EXTRA_STREAM)
-        if (stream != null) {
-          val r = copyShared(ctx, stream, mime, dir)
-          if (r.file != null) files.add(r.file) else if (r.skipped) skipped++
+    if (!isProcessText) {
+      val dir = File(ctx.cacheDir, "share-in").apply { mkdirs() }
+      // Opportunistic sweep: consumed shares' copies never outlive a day.
+      val dayAgo = System.currentTimeMillis() - 24 * 3600_000L
+      dir.listFiles()?.forEach { if (it.lastModified() < dayAgo) it.delete() }
+
+      val mime = (intent.type ?: "").substringBefore(';').trim().lowercase()
+      when (intent.action) {
+        Intent.ACTION_SEND -> {
+          @Suppress("DEPRECATION")
+          val stream = extras?.getParcelable<Uri>(Intent.EXTRA_STREAM)
+          if (stream != null) {
+            val r = copyShared(ctx, stream, mime, dir)
+            if (r.file != null) files.add(r.file) else if (r.skipped) skipped++
+          }
         }
-      }
-      Intent.ACTION_SEND_MULTIPLE -> {
-        @Suppress("DEPRECATION")
-        val streams = extras?.getParcelableArrayList<Uri>(Intent.EXTRA_STREAM)
-        streams?.take(ShareInModule.MAX_FILES)?.forEach { uri ->
-          val r = copyShared(ctx, uri, mime, dir)
-          if (r.file != null) files.add(r.file) else if (r.skipped) skipped++
+        Intent.ACTION_SEND_MULTIPLE -> {
+          @Suppress("DEPRECATION")
+          val streams = extras?.getParcelableArrayList<Uri>(Intent.EXTRA_STREAM)
+          streams?.take(ShareInModule.MAX_FILES)?.forEach { uri ->
+            val r = copyShared(ctx, uri, mime, dir)
+            if (r.file != null) files.add(r.file) else if (r.skipped) skipped++
+          }
         }
       }
     }
@@ -144,7 +196,8 @@ object ShareInRelay {
     text = text.trim()
     subject = subject.trim()
     if (text.isEmpty() && subject.isEmpty() && files.isEmpty() && skipped == 0) return null
-    return SharedData(text, subject, files, skipped, System.currentTimeMillis())
+    val source = if (isProcessText) "process_text" else "send"
+    return SharedData(text, subject, files, skipped, System.currentTimeMillis(), source, readOnly)
   }
 
   /** Copy one shared stream into cacheDir/share-in, enforcing the size cap.
@@ -222,6 +275,7 @@ object ShareInRelay {
     "image/webp" -> ".webp"
     "image/gif" -> ".gif"
     "image/bmp" -> ".bmp"
+    "image/heic", "image/heif" -> ".heic"
     "video/mp4" -> ".mp4"
     "video/webm" -> ".webm"
     "video/3gpp", "video/3gp" -> ".3gp"
@@ -233,6 +287,8 @@ object ShareInRelay {
     "audio/amr" -> ".amr"
     "audio/flac" -> ".flac"
     "application/pdf" -> ".pdf"
+    "text/csv", "application/csv", "text/comma-separated-values" -> ".csv"
+    "text/markdown", "text/x-markdown" -> ".md"
     "text/plain" -> ".txt"
     "text/html", "application/json" -> ".txt"
     else -> if (mime.startsWith("image/")) ".jpg"
@@ -285,7 +341,55 @@ class ShareInModule(reactContext: ReactApplicationContext) :
       arr.pushMap(fm)
     }
     m.putArray("files", arr)
+    m.putString("source", data.source)
+    if (data.source == "process_text") {
+      m.putBoolean("readOnly", data.readOnly)
+    }
     promise.resolve(m)
+  }
+
+  /**
+   * Return replacement text to an ACTION_PROCESS_TEXT caller when explicitly
+   * requested on editable text. Honors EXTRA_PROCESS_TEXT_READONLY and
+   * resolves false if no caller result channel is attached (e.g. singleTask
+   * reused an existing task without callingActivity) so JS can copy instead.
+   */
+  @ReactMethod
+  fun finishProcessText(text: String, promise: Promise) {
+    if (ShareInRelay.isProcessTextReadOnly()) {
+      promise.resolve(false)
+      return
+    }
+    val activity = reactApplicationContext.currentActivity
+    if (activity == null) {
+      promise.resolve(false)
+      return
+    }
+    val clipped = if (text.length > MAX_TEXT) text.take(MAX_TEXT) else text
+    activity.runOnUiThread {
+      try {
+        if (activity.callingActivity == null || activity.intent?.action != Intent.ACTION_PROCESS_TEXT) {
+          ShareInRelay.clearProcessText()
+          promise.resolve(false)
+          return@runOnUiThread
+        }
+        val out = Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, clipped)
+        ShareInRelay.clearProcessText()
+        activity.setResult(Activity.RESULT_OK, out)
+        activity.finish()
+        promise.resolve(true)
+      } catch (e: Exception) {
+        Log.w("MochShareIn", "finishProcessText failed: ${e.message}")
+        ShareInRelay.clearProcessText()
+        promise.resolve(false)
+      }
+    }
+  }
+
+  /** Clear any active ACTION_PROCESS_TEXT metadata when the sheet closes. */
+  @ReactMethod
+  fun clearProcessText() {
+    ShareInRelay.clearProcessText()
   }
 
   fun notifyJs() {

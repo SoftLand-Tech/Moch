@@ -78,7 +78,14 @@ import { draftFor, setDraft } from '../../src/lib/drafts'
 import { activeBotAtom, fleetProfiles, type FleetProfile } from '../../src/lib/fleet'
 import { openBotChat } from '../../src/lib/botChat'
 import { BotAvatar } from '../../src/components/BotAvatar'
-import { shareInInbox, ackShareIn, applySharedToDraft, type SharedFile } from '../../src/lib/shareIn'
+import { shareInInbox, ackShareIn, applySharedToDraft, clearProcessTextState, type SharedFile, type SharedPayload } from '../../src/lib/shareIn'
+import { findVoiceNotes, buildVoiceNotePrompt, speakVoiceReply, stopVoiceReply } from '../../src/lib/voiceNoteLaundromat'
+import { detectRecipeContext } from '../../src/lib/kitchenMode'
+import { matchGhostLinks } from '../../src/lib/ghostLinks'
+import { mcpServers } from '../../src/lib/mcpState'
+import { GhostLinkPill } from '../../src/components/GhostLinkPill'
+import { ProcessTextSheet } from '../../src/components/ProcessTextSheet'
+import { KitchenSheet } from '../../src/components/KitchenSheet'
 import { isConnected as isConnectedAtom, everConnected, connectionState, gatewayError, retryNow } from '../../src/lib/gateway'
 import { completeSlash, loadCatalog, runCommand, parseSlashCommand, canonicalName, interactiveTarget, describeCommand, subsFor, argumentModeFor, slashLabel, localCompleteSync, resolveSlashRoute, type CompletionItem, type SlashOutcome } from '../../src/lib/slash'
 import { liveModel, liveProvider, liveReasoning, liveReasoningDisplay, fetchReasoningDisplay } from '../../src/lib/modelState'
@@ -162,7 +169,8 @@ export default function Chat() {
   const dir = useDir()
   // The RETRY badge is mono/LTR ONLY for the English literal; translated
   // scripts (ar/zh/fr) must keep their natural direction and proportional font.
-  const englishRetry = useStore(localeAtom) === 'en'
+  const locale = useStore(localeAtom)
+  const englishRetry = locale === 'en'
   /** Single-button alert with the catalog's localized OK. */
   const alertOk = (title: string, message?: string) =>
     void showAlert(title, message, [{ text: t('chat.alert.ok') }])
@@ -193,6 +201,13 @@ export default function Chat() {
   const banner = useStore(chatBanner)
   const online = useStore(isConnectedAtom)
   const sharedIn = useStore(shareInInbox)
+  const configuredMcps = useStore(mcpServers)
+  const [processText, setProcessText] = useState<SharedPayload | null>(null)
+  const [kitchenOpen, setKitchenOpen] = useState(false)
+  const [kitchenSeed, setKitchenSeed] = useState<{ url?: string; text?: string } | null>(null)
+  const [voiceStripFiles, setVoiceStripFiles] = useState<SharedFile[]>([])
+  const [voiceReplyPlaying, setVoiceReplyPlaying] = useState(false)
+  const [dismissedGhostHosts, setDismissedGhostHosts] = useState<Record<string, boolean>>({})
   // ── OpenCode mode (OPENCODE-MODE contract) ── same transcript atoms, a
   // different wire. Everything hermes-specific on this screen (model chip,
   // bot chip, steer chip, gateway question cards) is gated off; the OpenCode
@@ -396,6 +411,8 @@ export default function Chat() {
     if (prev !== storedId) {
       if (prev) attachmentsByChat.current[prev] = pendingAttachments
       setPendingAttachments(attachmentsByChat.current[storedId] ?? [])
+      setVoiceStripFiles([])
+      setVoiceReplyPlaying(false)
       lastChatsRef.current = storedId
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -778,23 +795,38 @@ export default function Chat() {
     // text in the right draft. Files are deferred with it.
     if (!storedId) return
     ackShareIn()
+    if (sharedIn.source === 'process_text') {
+      setProcessText(sharedIn)
+      return
+    }
     const cur = draftFor(storedId)
     const merged = applySharedToDraft(cur, sharedIn)
     if (merged !== cur) updateInput(merged)
-    sharedIn.files.forEach((f: SharedFile, i: number) => {
-      const inferred = mediaKindForPath(f.name)
-      const kind: PendingAttachment['kind'] =
-        inferred === 'unknown' || inferred === 'file' ? 'file' : inferred
-      addAttachment({
-        id: `shr${sharedIn.at}_${i}_${Math.random().toString(36).slice(2, 8)}`,
-        kind,
-        uri: f.uri,
-        name: f.name,
-        size: f.size,
-        mime: f.mime,
-        state: 'pick',
-      })
-    })
+    if (sharedIn.files.length > 0) {
+      const voiceNotes = findVoiceNotes(sharedIn.files)
+      if (ocMode) {
+        alertOk(
+          t('chat.voiceNote.ocTitle'),
+          voiceNotes.length > 0 ? t('chat.voiceNote.ocAudioBody') : t('chat.voiceNote.ocFilesBody'),
+        )
+      } else {
+        sharedIn.files.forEach((f: SharedFile, i: number) => {
+          const inferred = mediaKindForPath(f.name)
+          const kind: PendingAttachment['kind'] =
+            inferred === 'unknown' || inferred === 'file' ? 'file' : inferred
+          addAttachment({
+            id: `shr${sharedIn.at}_${i}_${Math.random().toString(36).slice(2, 8)}`,
+            kind,
+            uri: f.uri,
+            name: f.name,
+            size: f.size,
+            mime: f.mime,
+            state: 'pick',
+          })
+        })
+        if (voiceNotes.length > 0) setVoiceStripFiles(voiceNotes)
+      }
+    }
     if (sharedIn.skipped > 0) {
       alertOk(
         t('chat.alert.shareSkippedTitle'),
@@ -1243,6 +1275,19 @@ export default function Chat() {
   // Text OR attachments — ChatGPT sends captionless photos.
   const canSend = !recording && (!!input.trim() || pendingAttachments.length > 0)
   const isSlashMode = slashQuery !== null
+  const ghostMatches = useMemo(() => {
+    const installed = configuredMcps.map((srv) => srv.name)
+    const enabled = configuredMcps.filter((srv) => srv.enabled !== false).map((srv) => srv.name)
+    return matchGhostLinks(input, { installed, enabled }).filter((m) => !dismissedGhostHosts[m.connector])
+  }, [input, configuredMcps, dismissedGhostHosts])
+  const recipeHint = useMemo(() => detectRecipeContext({ text: input }), [input])
+  const lastAssistantText = useMemo(() => {
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i]
+      if (m && m.role === 'assistant' && !m.cmd && m.text.trim()) return m.text.trim()
+    }
+    return ''
+  }, [msgs])
   const cmdCount = slashItems?.filter((i) => i.kind !== 'skill').length ?? 0
   const skillCount = slashItems?.filter((i) => i.kind === 'skill').length ?? 0
   // Collapsed tool-log label: "bash ×2, read ×4, edit" — the names are the
@@ -1945,6 +1990,99 @@ export default function Chat() {
               </ScrollView>
             ) : null}
 
+            {/* Voice Note Laundromat strip — 1-tap cleanup prompt & spoken reply */}
+            {voiceStripFiles.length > 0 && !recording ? (
+              <View style={[s.voiceStrip, { flexDirection: dir.row }]}>
+                <Icon name="headphones" size={15} color={C.accent} />
+                <View style={s.voiceStripText}>
+                  <Txt size={11.5} weight="700" numberOfLines={1}>{t('chat.voiceNote.title')}</Txt>
+                  <Txt size={10.5} color={C.textDim} numberOfLines={1}>
+                    {voiceStripFiles.length === 1
+                      ? t('chat.voiceNote.subtitleOne', { name: voiceStripFiles[0].name })
+                      : t('chat.voiceNote.subtitleMany', { n: voiceStripFiles.length })}
+                  </Txt>
+                </View>
+                <Pill
+                  kind="accent"
+                  onPress={() => {
+                    updateInput(buildVoiceNotePrompt(voiceStripFiles, locale))
+                    inputRef.current?.focus()
+                  }}
+                  accessibilityLabel={t('chat.voiceNote.cleanup')}
+                  style={s.voicePill}
+                >
+                  {t('chat.voiceNote.cleanup')}
+                </Pill>
+                {lastAssistantText ? (
+                  <Pill
+                    kind="neutral"
+                    onPress={() => {
+                      if (voiceReplyPlaying) {
+                        setVoiceReplyPlaying(false)
+                        void stopVoiceReply()
+                        return
+                      }
+                      setVoiceReplyPlaying(true)
+                      void speakVoiceReply(lastAssistantText, { locale }).then((mode) => {
+                        if (mode === 'none') setVoiceReplyPlaying(false)
+                      })
+                    }}
+                    accessibilityLabel={voiceReplyPlaying ? t('chat.voiceNote.stopSpeak') : t('chat.voiceNote.speakReply')}
+                    style={s.voicePill}
+                  >
+                    {voiceReplyPlaying ? t('chat.voiceNote.stopSpeak') : t('chat.voiceNote.speakReply')}
+                  </Pill>
+                ) : null}
+                <Pressable
+                  onPress={() => {
+                    setVoiceStripFiles([])
+                    if (voiceReplyPlaying) {
+                      setVoiceReplyPlaying(false)
+                      void stopVoiceReply()
+                    }
+                  }}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('chat.voiceNote.dismissA11y')}
+                  style={({ pressed }) => [s.queueAct, pressed && s.btnPressed]}
+                >
+                  <Icon name="x" size={13} color={C.textDim} />
+                </Pressable>
+              </View>
+            ) : null}
+
+            {/* Pocket Kitchen recipe hint chip */}
+            {recipeHint.detected && !recording && !isSlashMode ? (
+              <View style={[s.kitchenHintRow, { flexDirection: dir.row }]}>
+                <Pressable
+                  onPress={() => {
+                    setKitchenSeed({ url: recipeHint.url ?? undefined, text: input.trim() || undefined })
+                    setKitchenOpen(true)
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('chat.kitchen.chipLabel')}
+                  style={({ pressed }) => [s.kitchenChip, { flexDirection: dir.row }, pressed && s.btnPressed]}
+                >
+                  <Icon name="book-open" size={13} color={C.accent} />
+                  <Txt size={11} weight="600" color={C.accentText}>
+                    {t('chat.kitchen.chipLabel')}
+                  </Txt>
+                  <Txt size={10.5} color={C.textFaint}>
+                    {t('chat.kitchen.chipExtract')}
+                  </Txt>
+                </Pressable>
+              </View>
+            ) : null}
+
+            {/* Ghost-Link Magic Pills — works in both Hermes & OpenCode */}
+            {ghostMatches.length > 0 && !recording && !isSlashMode ? (
+              <GhostLinkPill
+                matches={ghostMatches}
+                onOpenConnectors={() => router.navigate('/(tabs)/connectors')}
+                onDismiss={(connector) => setDismissedGhostHosts((prev) => ({ ...prev, [connector]: true }))}
+              />
+            ) : null}
+
             {/* Run status line (mockup): what the agent is doing + the steer
                 lever. Hermes-only — session.redirect/steer are gateway RPCs an
                 OpenCode chat never speaks. */}
@@ -2097,6 +2235,35 @@ export default function Chat() {
             onCamera={() => void takePhoto()}
             onFile={() => void pickFile()}
           />
+          <ProcessTextSheet
+            visible={!!processText}
+            text={processText?.text ?? ''}
+            readOnly={processText?.readOnly !== false}
+            locale={locale}
+            lastAssistantText={lastAssistantText || undefined}
+            onStagePrompt={(prompt) => {
+              updateInput(prompt)
+              inputRef.current?.focus()
+            }}
+            onClose={() => {
+              setProcessText(null)
+              void clearProcessTextState()
+            }}
+          />
+          <KitchenSheet
+            visible={kitchenOpen}
+            locale={locale}
+            seedUrl={kitchenSeed?.url}
+            seedText={kitchenSeed?.text}
+            onStagePrompt={(prompt) => {
+              updateInput(prompt)
+              inputRef.current?.focus()
+            }}
+            onClose={() => {
+              setKitchenOpen(false)
+              setKitchenSeed(null)
+            }}
+          />
           {/* The add button's menu: attach sources and the microphone, so the
               showcase's single composer row still reaches both. Plain Modal —
               no TextInput inside, so no keyboard can rise. */}
@@ -2120,7 +2287,9 @@ export default function Chat() {
                       alertOk(
                         steerMode && busy
                           ? t('chat.composer.attachSteerLocked')
-                          : t('chat.composer.attachOffline'),
+                          : ocMode
+                            ? t('chat.voiceNote.ocFilesBody')
+                            : t('chat.composer.attachOffline'),
                       )
                       return
                     }
@@ -2135,6 +2304,15 @@ export default function Chat() {
                     onPress={() => { setAddMenuOpen(false); void toggleRecord() }}
                   />
                 ) : null}
+                <Row
+                  lead={<Icon name="book-open" size={18} color={C.accent} />}
+                  title={t('chat.kitchen.menuTitle')}
+                  onPress={() => {
+                    setAddMenuOpen(false)
+                    setKitchenSeed(recipeHint.detected ? { url: recipeHint.url ?? undefined, text: input.trim() || undefined } : null)
+                    setKitchenOpen(true)
+                  }}
+                />
               </SheetCard>
             </View>
           </Modal>
@@ -2745,4 +2923,29 @@ const makeS = () => StyleSheet.create({
   queueAct: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   queueSteerPill: { paddingVertical: 2, paddingHorizontal: 8 },
   queueMore: { color: C.textFaint, fontSize: 10.5, paddingHorizontal: 2 },
+  voiceStrip: {
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: C.bgElev,
+    borderWidth: 1,
+    borderColor: C.accentLine,
+    borderRadius: 12,
+    paddingStart: 10,
+    paddingEnd: 6,
+    paddingVertical: 7,
+    marginBottom: 6,
+  },
+  voiceStripText: { flex: 1, gap: 1 },
+  voicePill: { paddingVertical: 3, paddingHorizontal: 9 },
+  kitchenHintRow: { marginBottom: 6 },
+  kitchenChip: {
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: C.bgElev,
+    borderWidth: 1,
+    borderColor: C.borderStrong,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
 })
