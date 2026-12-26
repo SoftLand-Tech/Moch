@@ -1,9 +1,10 @@
 /**
  * Design tokens + theme system.
  *
- * Two themes ship: `mocheme` (default — Mochi's palette and the mochi shape
- * language) and `relay` (the classic cyan-on-teal palette with the flat
- * ChatGPT shapes this app shipped with).
+ * Six themes ship: `mocheme` (default — Mochi's palette and the mochi shape
+ * language), `relay` (the classic cyan-on-teal palette), and four Mochi flavor
+ * themes derived from `mochi-profiles/` (`matcha`, `sakura`, `espresso`, and
+ * the light `cream` theme).
  *
  * NAMING: Mochi is the assistant, Moch is the app, Mocheme is the theme.
  *
@@ -30,7 +31,20 @@ import { atom } from 'nanostores'
 import { useStore } from '@nanostores/react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 
-export type ThemeId = 'mocheme' | 'relay'
+export type ThemeId = 'mocheme' | 'relay' | 'matcha' | 'sakura' | 'espresso' | 'cream'
+
+export const THEME_IDS: readonly ThemeId[] = [
+  'mocheme',
+  'relay',
+  'matcha',
+  'sakura',
+  'espresso',
+  'cream',
+]
+
+function isThemeId(v: unknown): v is ThemeId {
+  return typeof v === 'string' && (THEME_IDS as readonly string[]).includes(v)
+}
 
 export interface Palette {
   // Surfaces
@@ -231,6 +245,194 @@ const RELAY_PALETTE: Palette = {
   btnTint: 'transparent',
 }
 
+// Derived from mochi-profiles/02-mocha.svg — deep moss + soft matcha mint.
+const MATCHA_PALETTE: Palette = {
+  bg: '#0B120E',
+  bgCard: '#14201A',
+  bgElev: '#1C2C24',
+  bgRaised: '#1C2C24',
+  bgHover: '#253A30',
+  bgWell: '#0D1611',
+  inputBg: '#0D1611',
+  scrim: 'rgba(0,0,0,0.55)',
+
+  text: '#F4FAEE',
+  textDim: '#B6CBBF',
+  textMuted: '#7B9486',
+  textFaint: '#91AB9C',
+
+  accent: '#74C69D',
+  accentDark: '#40916C',
+  onAccent: '#0C2117',
+  accentText: '#95D5B2',
+  accentLine: 'rgba(116,198,157,.5)',
+
+  green: '#10A37F',
+  greenSoft: '#4ADE80',
+  red: '#FF6B6B',
+  amber: '#F4A261',
+
+  accentSoft: 'rgba(116,198,157,.12)',
+  redSoft: 'rgba(255,107,107,0.12)',
+  amberSoft: 'rgba(244,162,97,0.12)',
+  greenTint: 'rgba(74,222,128,0.12)',
+
+  border: 'rgba(244,250,238,.09)',
+  borderSoft: 'rgba(244,250,238,.06)',
+  borderStrong: 'rgba(244,250,238,.16)',
+
+  userBubble: '#1C2C24',
+  userText: '#F4FAEE',
+  assistantBubble: 'transparent',
+
+  blush: '#F4A261',
+  lav: '#A8C9B8',
+  cyan: '#52B788',
+  thinkBorder: 'rgba(244,250,238,0.25)',
+  btnTint: 'rgba(244,250,238,0.06)',
+}
+
+// Derived from mochi-profiles/01-moko.svg — plum twilight + sakura blossom.
+const SAKURA_PALETTE: Palette = {
+  bg: '#130A14',
+  bgCard: '#201122',
+  bgElev: '#2B182E',
+  bgRaised: '#2B182E',
+  bgHover: '#38203B',
+  bgWell: '#160C18',
+  inputBg: '#160C18',
+  scrim: 'rgba(0,0,0,0.55)',
+
+  text: '#FFF5F8',
+  textDim: '#D4BAC5',
+  textMuted: '#987A88',
+  textFaint: '#B091A0',
+
+  accent: '#F8A5C2',
+  accentDark: '#C95B7E',
+  onAccent: '#2E1020',
+  accentText: '#FFC2D8',
+  accentLine: 'rgba(248,165,194,.5)',
+
+  green: '#10A37F',
+  greenSoft: '#4ADE80',
+  red: '#FF6B7A',
+  amber: '#F5A524',
+
+  accentSoft: 'rgba(248,165,194,.12)',
+  redSoft: 'rgba(255,107,122,0.12)',
+  amberSoft: 'rgba(245,165,36,0.12)',
+  greenTint: 'rgba(74,222,128,0.12)',
+
+  border: 'rgba(255,245,248,.09)',
+  borderSoft: 'rgba(255,245,248,.06)',
+  borderStrong: 'rgba(255,245,248,.16)',
+
+  userBubble: '#2B182E',
+  userText: '#FFF5F8',
+  assistantBubble: 'transparent',
+
+  blush: '#F8A5C2',
+  lav: '#C9A7EB',
+  cyan: '#74C69D',
+  thinkBorder: 'rgba(255,245,248,0.25)',
+  btnTint: 'rgba(255,245,248,0.06)',
+}
+
+// Derived from mochi-profiles/10-morin.svg — dark roast + warm crema amber.
+const ESPRESSO_PALETTE: Palette = {
+  bg: '#110A06',
+  bgCard: '#1D120C',
+  bgElev: '#291A12',
+  bgRaised: '#291A12',
+  bgHover: '#362319',
+  bgWell: '#140C08',
+  inputBg: '#140C08',
+  scrim: 'rgba(0,0,0,0.55)',
+
+  text: '#FFFBEB',
+  textDim: '#D1BEA8',
+  textMuted: '#99816A',
+  textFaint: '#B1987F',
+
+  accent: '#F59E0B',
+  accentDark: '#B45309',
+  onAccent: '#2A1302',
+  accentText: '#FCD34D',
+  accentLine: 'rgba(245,158,11,.5)',
+
+  green: '#10A37F',
+  greenSoft: '#4ADE80',
+  red: '#FF6B5A',
+  amber: '#FBBF24',
+
+  accentSoft: 'rgba(245,158,11,.12)',
+  redSoft: 'rgba(255,107,90,0.12)',
+  amberSoft: 'rgba(251,191,36,0.12)',
+  greenTint: 'rgba(74,222,128,0.12)',
+
+  border: 'rgba(255,251,235,.09)',
+  borderSoft: 'rgba(255,251,235,.06)',
+  borderStrong: 'rgba(255,251,235,.16)',
+
+  userBubble: '#291A12',
+  userText: '#FFFBEB',
+  assistantBubble: 'transparent',
+
+  blush: '#F97316',
+  lav: '#C8B09A',
+  cyan: '#5EEAD4',
+  thinkBorder: 'rgba(255,251,235,0.25)',
+  btnTint: 'rgba(255,251,235,0.06)',
+}
+
+// Cream Daylight — Mochi's cream body (#F8EFE5) with high-contrast visor-navy ink.
+const CREAM_PALETTE: Palette = {
+  bg: '#F8EFE5',
+  bgCard: '#FFFDFB',
+  bgElev: '#F2E6D9',
+  bgRaised: '#EDE0D2',
+  bgHover: '#E5D6C6',
+  bgWell: '#EFE3D6',
+  inputBg: '#FFFDFB',
+  scrim: 'rgba(33,31,45,0.45)',
+
+  text: '#211F2D',
+  textDim: '#4A455E',
+  textMuted: '#66607C',
+  textFaint: '#5E5873',
+
+  accent: '#F79236',
+  accentDark: '#C56F1F',
+  onAccent: '#231304',
+  accentText: '#9E4706',
+  accentLine: 'rgba(197,111,31,0.5)',
+
+  green: '#0B7A5E',
+  greenSoft: '#15803D',
+  red: '#C42B2B',
+  amber: '#B45309',
+
+  accentSoft: 'rgba(247,146,54,0.16)',
+  redSoft: 'rgba(196,43,43,0.12)',
+  amberSoft: 'rgba(180,83,9,0.12)',
+  greenTint: 'rgba(11,122,94,0.12)',
+
+  border: 'rgba(43,40,59,0.12)',
+  borderSoft: 'rgba(43,40,59,0.08)',
+  borderStrong: 'rgba(43,40,59,0.22)',
+
+  userBubble: '#EADCCB',
+  userText: '#211F2D',
+  assistantBubble: 'transparent',
+
+  blush: '#C85A2B',
+  lav: '#5E548E',
+  cyan: '#0E7490',
+  thinkBorder: 'rgba(43,40,59,0.22)',
+  btnTint: 'rgba(43,40,59,0.06)',
+}
+
 const MOHEME_SHAPE: Shape = {
   tileSize: 28,
   tileRadius: 5,
@@ -275,8 +477,22 @@ const RELAY_SHAPE: Shape = {
   askPlaceholder: 'Ask Mochi or enter a command…',
 }
 
-const PALETTES: Record<ThemeId, Palette> = { mocheme: MOHEME_PALETTE, relay: RELAY_PALETTE }
-const SHAPES: Record<ThemeId, Shape> = { mocheme: MOHEME_SHAPE, relay: RELAY_SHAPE }
+export const PALETTES: Record<ThemeId, Palette> = {
+  mocheme: MOHEME_PALETTE,
+  relay: RELAY_PALETTE,
+  matcha: MATCHA_PALETTE,
+  sakura: SAKURA_PALETTE,
+  espresso: ESPRESSO_PALETTE,
+  cream: CREAM_PALETTE,
+}
+const SHAPES: Record<ThemeId, Shape> = {
+  mocheme: MOHEME_SHAPE,
+  relay: RELAY_SHAPE,
+  matcha: MOHEME_SHAPE,
+  sakura: MOHEME_SHAPE,
+  espresso: MOHEME_SHAPE,
+  cream: MOHEME_SHAPE,
+}
 
 /** Live token objects — mutated in place by applyTheme, read by style factories. */
 export const C = { ...MOHEME_PALETTE }
@@ -300,7 +516,7 @@ const THEME_KEY = 'hermes.theme.v1'
 export async function loadTheme() {
   try {
     const saved = await AsyncStorage.getItem(THEME_KEY)
-    if (saved === 'mocheme' || saved === 'relay') applyTheme(saved)
+    if (isThemeId(saved)) applyTheme(saved)
   } catch {
     // Storage failure keeps the default.
   }
@@ -351,6 +567,30 @@ export const THEME_OPTIONS: { id: ThemeId; name: string; desc: string; swatches:
     name: 'Relay',
     desc: 'The classic cyan-on-teal look',
     swatches: [RELAY_PALETTE.bg, RELAY_PALETTE.accent, RELAY_PALETTE.userBubble, RELAY_PALETTE.bgElev],
+  },
+  {
+    id: 'matcha',
+    name: 'Matcha Mocha',
+    desc: 'Mossy green calm with mint highlights',
+    swatches: [MATCHA_PALETTE.bg, MATCHA_PALETTE.accent, MATCHA_PALETTE.userBubble, MATCHA_PALETTE.blush],
+  },
+  {
+    id: 'sakura',
+    name: 'Sakura Moko',
+    desc: 'Plum twilight with blossom pink accents',
+    swatches: [SAKURA_PALETTE.bg, SAKURA_PALETTE.accent, SAKURA_PALETTE.userBubble, SAKURA_PALETTE.lav],
+  },
+  {
+    id: 'espresso',
+    name: 'Espresso Morin',
+    desc: 'Dark roast warmth with crema amber',
+    swatches: [ESPRESSO_PALETTE.bg, ESPRESSO_PALETTE.accent, ESPRESSO_PALETTE.userBubble, ESPRESSO_PALETTE.blush],
+  },
+  {
+    id: 'cream',
+    name: 'Cream Daylight',
+    desc: 'Light cream canvas with visor-navy ink',
+    swatches: [CREAM_PALETTE.bg, CREAM_PALETTE.accent, CREAM_PALETTE.userBubble, CREAM_PALETTE.text],
   },
 ]
 

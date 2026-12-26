@@ -10,6 +10,8 @@ import * as Haptics from 'expo-haptics'
 import { router } from 'expo-router'
 import { Icon } from '../../src/components/Icon'
 import { MochiMark } from '../../src/components/MochiMark'
+import { MochiTheaterModal } from '../../src/components/MochiTheaterModal'
+import { MOCHI_STATE_NAMES } from '../../src/components/mochi/mochiStates.gen'
 import { ScreenShell } from '../../src/components/ScreenShell'
 import { showAlert } from '../../src/components/AlertDialog'
 import {
@@ -34,7 +36,7 @@ import {
   Txt,
   ValueChip,
 } from '../../src/components/ui'
-import { C, useStyles, setTheme, THEME_OPTIONS, themeId } from '../../src/lib/theme'
+import { C, useStyles, setTheme, THEME_OPTIONS, themeId, type ThemeId } from '../../src/lib/theme'
 import { runtimeLogTail } from '../../src/lib/mochiRuntime'
 import { LOCALE_OPTIONS, localeAtom, setLocale, useDir, useT, tr } from '../../src/lib/strings'
 import {
@@ -261,6 +263,7 @@ function SettingsInner() {
   const activeTheme = useStore(themeId)
   const [aboutBusy, setAboutBusy] = React.useState(false)
   const [langOpen, setLangOpen] = React.useState(false)
+  const [theaterOpen, setTheaterOpen] = React.useState(false)
   const [thinkerOpen, setThinkerOpen] = React.useState(false)
   const [thinkerBusy, setThinkerBusy] = React.useState(false)
   const [reconnecting, setReconnecting] = React.useState(false)
@@ -589,6 +592,23 @@ function SettingsInner() {
     setLangOpen(false)
   }
 
+  const themeCaption = (id: ThemeId): string => {
+    switch (id) {
+      case 'mocheme':
+        return t('settings.theme.mocheme.caption')
+      case 'relay':
+        return t('settings.theme.relay.caption')
+      case 'matcha':
+        return t('settings.theme.matcha.caption')
+      case 'sakura':
+        return t('settings.theme.sakura.caption')
+      case 'espresso':
+        return t('settings.theme.espresso.caption')
+      case 'cream':
+        return t('settings.theme.cream.caption')
+    }
+  }
+
   const openExternal = (url: string) => {
     void Linking.openURL(url).catch(() => {})
   }
@@ -629,7 +649,7 @@ function SettingsInner() {
 
         {/* ── Appearance ────────────────────────────────────────────────── */}
         <SectionLabel icon="palette">{t('settings.section.appearance')}</SectionLabel>
-        <View style={[s.themeRow, { flexDirection: dir.row }]}>
+        <View style={[s.themeGrid, { flexDirection: dir.row }]}>
           {THEME_OPTIONS.map((opt) => {
             const active = activeTheme === opt.id
             return (
@@ -646,9 +666,22 @@ function SettingsInner() {
                 style={[s.themeCard, active && s.themeCardOn]}
               >
                 <View style={[s.themeHead, { flexDirection: dir.row }]}>
-                  <View style={[s.themeSwatch, { backgroundColor: opt.swatches[1] }]} />
-                  <Txt size={12} weight="700">{opt.name}</Txt>
+                  <View style={[s.themeSwatches, { flexDirection: dir.row }]}>
+                    {opt.swatches.map((hex, i) => (
+                      <View
+                        key={`${opt.id}-${i}`}
+                        style={[s.themeSwatch, { backgroundColor: hex }]}
+                      />
+                    ))}
+                  </View>
+                  {active ? <Icon name="check" size={13} color={C.accentText} /> : null}
                 </View>
+                <Txt size={12.5} weight="700" numberOfLines={1} style={[s.themeName, { textAlign: dir.textAlign }]}>
+                  {opt.name}
+                </Txt>
+                <Txt size={10.5} color={C.textDim} numberOfLines={1} style={{ textAlign: dir.textAlign }}>
+                  {themeCaption(opt.id)}
+                </Txt>
               </Card>
             )
           })}
@@ -662,6 +695,15 @@ function SettingsInner() {
             chevron
             onPress={() => setLangOpen(true)}
             accessibilityLabel={t('settings.language.rowA11y', { name: currentNative })}
+          />
+          <Row
+            style={s.rowTall}
+            lead={<IconTile name="sparkles" size="md" />}
+            title={t('settings.theater.row')}
+            end={<DataChip>{t('settings.theater.count', { n: MOCHI_STATE_NAMES.length })}</DataChip>}
+            chevron
+            onPress={() => setTheaterOpen(true)}
+            accessibilityLabel={t('settings.theater.title')}
           />
         </ListGroup>
 
@@ -1135,6 +1177,7 @@ function SettingsInner() {
           </SheetCard>
         </KeyboardAvoidingView>
       </Modal>
+      <MochiTheaterModal visible={theaterOpen} onClose={() => setTheaterOpen(false)} />
     </ScreenShell>
   )
 }
@@ -1160,12 +1203,14 @@ const makeS = () => StyleSheet.create({
   heroActions: { marginTop: 10 },
   heroBtn: { flex: 1 },
 
-  // Appearance cards
-  themeRow: { gap: 8, marginBottom: 10 },
-  themeCard: { flex: 1, marginBottom: 0, padding: 10 },
+  // Appearance cards (2-column swatch grid)
+  themeGrid: { flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+  themeCard: { flexBasis: '47%', flexGrow: 1, marginBottom: 0, padding: 10, gap: 4 },
   themeCardOn: { borderColor: C.accent },
-  themeHead: { alignItems: 'center', gap: 6 },
-  themeSwatch: { width: 12, height: 12, borderRadius: 6 },
+  themeHead: { alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 2 },
+  themeSwatches: { alignItems: 'center', gap: 4 },
+  themeSwatch: { width: 12, height: 12, borderRadius: 6, borderWidth: 1, borderColor: C.borderStrong },
+  themeName: { marginTop: 1 },
 
   aboutCounts: { marginTop: 8, marginHorizontal: 6 },
 
