@@ -466,8 +466,429 @@ async function main() {
       m.formatTerminalPathRef({ path: 'app.py', line: 18, raw: 'app.py:18' }) === 'app.py:18',
   )
 
+  // ── Ask Moch draft merge (P1: never silently lose an existing draft) ──────
+  const CAP = m.ASK_MOCH_DRAFT_CAP
+  check('mergeAskMochDraft cap constant matches drafts.ts slice (8000)', CAP === 8000)
+  check(
+    'merge: empty draft uses the prompt as-is',
+    (() => {
+      const r = m.mergeAskMochDraft('', 'tail text')
+      return r.merged === 'tail text' && r.truncated === false
+    })(),
+  )
+  check(
+    'merge: null/undefined draft treated as empty',
+    m.mergeAskMochDraft(null, 'p').merged === 'p' && m.mergeAskMochDraft(undefined, 'p').merged === 'p',
+  )
+  check(
+    'merge: empty draft with overlong prompt is truncated to cap',
+    (() => {
+      const r = m.mergeAskMochDraft('', 'x'.repeat(CAP + 500))
+      return r.merged.length === CAP && r.merged === 'x'.repeat(CAP) && r.truncated === true
+    })(),
+  )
+  check(
+    'merge: fitting append joins with a blank line and is not truncated',
+    (() => {
+      const r = m.mergeAskMochDraft('existing', 'prompt')
+      return r.merged === 'existing\n\nprompt' && r.truncated === false
+    })(),
+  )
+  check(
+    'merge: overflowing append preserves the existing draft verbatim',
+    (() => {
+      const existing = 'E'.repeat(CAP - 10)
+      const prompt = 'P'.repeat(5000)
+      const r = m.mergeAskMochDraft(existing, prompt)
+      return (
+        r.merged.startsWith(existing) &&
+        r.merged.length <= CAP &&
+        r.merged.slice(0, existing.length) === existing &&
+        r.truncated === true
+      )
+    })(),
+  )
+  check(
+    'merge: overflow truncates only the appended prompt, with separator',
+    (() => {
+      const existing = 'E'.repeat(100)
+      const prompt = 'P'.repeat(9000)
+      const r = m.mergeAskMochDraft(existing, prompt)
+      const roomForPrompt = CAP - existing.length - 2
+      return (
+        r.merged === existing + '\n\n' + 'P'.repeat(roomForPrompt) &&
+        r.merged.length === CAP &&
+        r.truncated === true
+      )
+    })(),
+  )
+  check(
+    'merge: draft already at the cap is returned untouched (no room for separator)',
+    (() => {
+      const existing = 'D'.repeat(CAP)
+      const r = m.mergeAskMochDraft(existing, 'anything')
+      return r.merged === existing && r.merged.length === CAP && r.truncated === true
+    })(),
+  )
+  check(
+    'merge: existing text is never a sliced prompt replacement (the P1 regression)',
+    (() => {
+      const existing = 'USER_UNSENT_TEXT_' + 'u'.repeat(200)
+      const r = m.mergeAskMochDraft(existing, 'x'.repeat(CAP))
+      return r.merged.includes('USER_UNSENT_TEXT_') && r.merged.startsWith(existing.slice(0, 50))
+    })(),
+  )
+
+  // ── browserTask local-preview detection + prompt note wiring ─────────────
+  // browserTask.ts pulls ./chat → react-native at module scope, so it cannot
+  // be imported in plain node. The three functions under test are pure and
+  // self-contained (isLocalPreviewUrl / localPreviewContextNote /
+  // buildBrowserTaskPrompt); extract their source and eval in a vm instead.
+  const bt = loadBrowserTaskPure()
+  const localUrls = [
+    'http://localhost:3000',
+    'https://localhost:5173/app',
+    'http://127.0.0.1:8080/',
+    'http://0.0.0.0:4173',
+    'http://[::1]:3000/',
+    'https://[::1]:8443/x?y=1',
+    '  http://localhost:3000  ',
+  ]
+  for (const u of localUrls) {
+    check(`isLocalPreviewUrl accepts loopback: ${u.trim()}`, bt.isLocalPreviewUrl(u) === true)
+  }
+  const remoteUrls = [
+    'https://example.com/',
+    'http://foo.localhost:3000/',
+    'http://localhost.evil.com/',
+    'http://127.0.0.1.nip.io:3000/',
+    'http://[::2]:3000/',
+    'ftp://localhost:3000/',
+    'localhost:3000',
+    '',
+  ]
+  for (const u of remoteUrls) {
+    check(`isLocalPreviewUrl rejects non-loopback: ${JSON.stringify(u)}`, bt.isLocalPreviewUrl(u) === false)
+  }
+  check(
+    'localPreviewContextNote returns guidance for local tabs',
+    (() => {
+      const note = bt.localPreviewContextNote('http://localhost:3000')
+      return typeof note === 'string' && note.includes('browser_console') && note.includes('browser_eval')
+    })(),
+  )
+  check('localPreviewContextNote is null for remote tabs', bt.localPreviewContextNote('https://example.com') === null)
+  check(
+    'buildBrowserTaskPrompt includes the local note only for preview tabs',
+    (() => {
+      const tab = { id: 't1', url: 'http://localhost:5173/', title: 'Vite' }
+      const localPrompt = bt.buildBrowserTaskPrompt('fix the error', tab)
+      const remotePrompt = bt.buildBrowserTaskPrompt('fix the error', { ...tab, url: 'https://example.com' })
+      return (
+        localPrompt.includes('local preview tab') &&
+        localPrompt.includes('browser_console') &&
+        !remotePrompt.includes('local preview tab') &&
+        !remotePrompt.includes('browser_console') &&
+        remotePrompt.includes('fix the error')
+      )
+    })(),
+  )
+
+  // ── inline xterm asset parity (index.html __normUrl / __findPathAt) ───────
+  await checkInlineTermParity(m)
+
   console.log(`\n${pass} passed, ${fail} failed`)
   if (fail > 0) process.exit(1)
+}
+
+/**
+ * Extract a top-level `function name(...) { ... }` (or `export function ...`)
+ * declaration from JS/TS source using balanced-brace scanning. Regex can't
+ * reliably find a function's closing brace when its body contains braces,
+ * strings, template literals, comments, or regex literals. Returns null when
+ * the declaration or its body can't be located.
+ */
+function extractFunctionSource(src: string, name: string): string | null {
+  const startRe = new RegExp(`(?:export\\s+)?function\\s+${name}\\s*\\(`)
+  const hit = startRe.exec(src)
+  if (!hit) return null
+  const parenStart = src.indexOf('(', hit.index + hit[0].length - 1)
+  // Find the opening brace of the body by scanning past the parameter list
+  // (which may contain default-object braces) — track paren depth first.
+  let searchFrom = hit.index + hit[0].length
+  if (parenStart >= 0) {
+    let pDepth = 0
+    let i = parenStart
+    for (; i < src.length; i++) {
+      const c = src[i]
+      if (c === '(') pDepth++
+      else if (c === ')') {
+        pDepth--
+        if (pDepth === 0) break
+      }
+    }
+    searchFrom = i + 1
+  }
+  const braceStart = src.indexOf('{', searchFrom)
+  if (braceStart < 0) return null
+
+  let depth = 0
+  let inStr: string | null = null
+  let inRegex = false
+  let inLineComment = false
+  let inBlockComment = false
+  for (let i = braceStart; i < src.length; i++) {
+    const ch = src[i] as string
+    const next = src[i + 1] ?? ''
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false
+      continue
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false
+        i++
+      }
+      continue
+    }
+    if (inStr) {
+      if (ch === '\\') {
+        i++
+        continue
+      }
+      if (ch === inStr) inStr = null
+      continue
+    }
+    if (inRegex) {
+      if (ch === '\\') {
+        i++
+        continue
+      }
+      if (ch === '/') inRegex = false
+      continue
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true
+      i++
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true
+      i++
+      continue
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inStr = ch
+      continue
+    }
+    // A `/` not after an expression-continuing token starts a regex literal.
+    if (ch === '/' && !/[A-Za-z0-9_$)\]]/.test(src[i - 1] ?? '')) {
+      inRegex = true
+      continue
+    }
+    if (ch === '{') depth++
+    else if (ch === '}') {
+      depth--
+      if (depth === 0) return src.slice(hit.index, i + 1)
+    }
+  }
+  return null
+}
+
+/**
+ * Load the pure local-preview helpers from src/lib/browserTask.ts without
+ * importing its react-native-backed module graph. Reads the source, extracts
+ * the three self-contained functions, and evals them in a Node vm.
+ */
+function loadBrowserTaskPure(): {
+  isLocalPreviewUrl: (url: string) => boolean
+  localPreviewContextNote: (url: string) => string | null
+  buildBrowserTaskPrompt: (task: string, tab: { id: string; url: string; title: string }) => string
+} {
+  const fs = require('node:fs') as typeof import('node:fs')
+  const path = require('node:path') as typeof import('node:path')
+  const vm = require('node:vm') as typeof import('node:vm')
+  const file = path.resolve(__dirname, '../src/lib/browserTask.ts')
+  const src = fs.readFileSync(file, 'utf8')
+
+  const names = ['isLocalPreviewUrl', 'localPreviewContextNote', 'buildBrowserTaskPrompt']
+  const parts: string[] = []
+  const missing: string[] = []
+  for (const name of names) {
+    const fnSrc = extractFunctionSource(src, name)
+    if (fnSrc) parts.push(fnSrc.replace(/^export\s+/m, ''))
+    else missing.push(name)
+  }
+  if (missing.length) {
+    throw new Error(`browserTask pure extraction missing: ${missing.join(', ')}`)
+  }
+
+  // The extracted source is TypeScript (param/return annotations); transpile
+  // just this self-contained snippet to CommonJS-free JS before vm eval.
+  const ts = require('typescript') as typeof import('typescript')
+  const source = `${parts.join('\n')}\n;globalThis.__bt = { isLocalPreviewUrl, localPreviewContextNote, buildBrowserTaskPrompt };`
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2020 },
+    fileName: 'browserTask-pure.ts',
+  })
+  if (!transpiled.outputText) {
+    throw new Error('browserTask pure transpile produced no output')
+  }
+
+  const sandbox: Record<string, unknown> = { RegExp, String, Array, Object, JSON }
+  vm.createContext(sandbox)
+  vm.runInContext(transpiled.outputText, sandbox, { filename: 'browserTask-pure.js', timeout: 5000 })
+  return (sandbox as { __bt: ReturnType<typeof loadBrowserTaskPure> }).__bt
+}
+
+/**
+ * The xterm WebView asset (android/.../term/index.html) maintains an inline,
+ * dependency-free COPY of the URL normalizer + path/traceback hit-test. It
+ * cannot import terminal.ts, so instead of fragile whitespace equality we
+ * extract the inline <script>, run the pure helpers in a Node vm with minimal
+ * stubs, and assert the same BEHAVIOR as the TS copy on shared cases.
+ */
+async function checkInlineTermParity(m: TermMod) {
+  const fs = await import('node:fs')
+  const path = await import('node:path')
+  const vm = await import('node:vm')
+
+  const assetPath = path.resolve(__dirname, '../android/app/src/main/assets/term/index.html')
+  let html = ''
+  try {
+    html = fs.readFileSync(assetPath, 'utf8')
+  } catch (e) {
+    check(`inline asset readable at ${assetPath}`, false, (e as Error).message)
+    return
+  }
+
+  const scriptBlocks = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((x) => x[1] ?? '')
+  // The asset inlines xterm.js in a large library block plus a smaller app
+  // block; pick the block that actually defines the hit-test helpers rather
+  // than assuming the largest <script> is the app code.
+  const body = scriptBlocks.find((b) => b.includes('__normUrl') && b.includes('__findPathAt')) ?? ''
+  check(
+    'inline asset has an extractable app script block',
+    body.includes('__normUrl') && body.includes('__findPathAt'),
+    `blocks=${scriptBlocks.length} sizes=${scriptBlocks.map((b) => b.length).join(',')}`,
+  )
+
+  const names = ['__countChar', '__isValidPort', '__isBareLocalPrefixOk', '__normUrl', '__findPathAt']
+  const parts: string[] = []
+  const missing: string[] = []
+  for (const name of names) {
+    const fnSrc = extractFunctionSource(body, name)
+    if (fnSrc) parts.push(fnSrc)
+    else missing.push(name)
+  }
+  check(
+    'inline pure helpers extracted from asset script',
+    parts.length === names.length,
+    missing.length ? `missing: ${missing.join(', ')}` : '',
+  )
+  if (parts.length !== names.length) return
+
+  // Evaluate ONLY the extracted pure helpers in a minimal vm context — no
+  // xterm/DOM boot, so the parity check is independent of the WebView runtime.
+  const sandbox: Record<string, unknown> = { isFinite, Number, RegExp, Math, String, Array, Object, Error, JSON }
+  vm.createContext(sandbox)
+  const factory = `${parts.join('\n')}\n;globalThis.__api = { __normUrl, __findPathAt };`
+  let api: { __normUrl: (s: string) => string | null; __findPathAt: (s: string, c: number) => unknown }
+  try {
+    vm.runInContext(factory, sandbox, { filename: 'term-inline-helpers.js', timeout: 5000 })
+    api = (sandbox as { __api: typeof api }).__api
+  } catch (e) {
+    check('inline helpers eval in vm', false, (e as Error).message)
+    return
+  }
+  check('inline helpers eval in vm', typeof api.__normUrl === 'function' && typeof api.__findPathAt === 'function')
+
+  const norm = api.__normUrl as (raw: string) => string | null
+  const findPath = api.__findPathAt as (line: string, col: number) => { path: string; line: number; col?: number } | null
+
+  // URL normalization parity: same cases as the TS suite.
+  const normCases: [string, string | null][] = [
+    ['https://example.com/x', 'https://example.com/x'],
+    ['https://example.com/x,.:', 'https://example.com/x'],
+    ['https://en.wikipedia.org/wiki/A_(b)', 'https://en.wikipedia.org/wiki/A_(b)'],
+    ['https://example.com/a).', 'https://example.com/a'],
+    ['www.example.com/x', 'https://www.example.com/x'],
+    ['<https://example.com/>', 'https://example.com/'],
+    ['mailto:foo@bar.com', null],
+    ['ftp://example.com', null],
+    ['localhost:3000', 'http://127.0.0.1:3000'],
+    ['localhost:5173/app?tab=1', 'http://127.0.0.1:5173/app?tab=1'],
+    ['127.0.0.1:8080/health', 'http://127.0.0.1:8080/health'],
+    ['0.0.0.0:8000/docs', 'http://127.0.0.1:8000/docs'],
+    ['http://0.0.0.0:3000/', 'http://127.0.0.1:3000/'],
+    ['https://0.0.0.0:8443/api', 'https://127.0.0.1:8443/api'],
+    ['http://localhost:5173/x', 'http://127.0.0.1:5173/x'],
+    ['localhost:99999', null],
+    ['0.0.0.0:0', null],
+  ]
+  let normMismatches = 0
+  for (const [input, expected] of normCases) {
+    const inlineOut = norm(input)
+    const tsOut = m.normalizeTerminalUrl(input)
+    if (inlineOut !== expected || inlineOut !== tsOut) {
+      normMismatches++
+      console.log(`    inline norm mismatch: ${JSON.stringify(input)} inline=${inlineOut} ts=${tsOut} expected=${expected}`)
+    }
+  }
+  check(`inline __normUrl matches TS normalizeTerminalUrl on ${normCases.length} cases`, normMismatches === 0)
+
+  // Path/traceback hit-test parity.
+  const pathCases: { line: string; needle: string; wantPath: string; wantLine: number; wantCol?: number }[] = [
+    { line: '  at render (src/components/Foo.tsx:42:5)', needle: 'Foo.tsx', wantPath: 'src/components/Foo.tsx', wantLine: 42, wantCol: 5 },
+    { line: '  File "/workspace/app.py", line 18, in main', needle: 'app.py', wantPath: '/workspace/app.py', wantLine: 18 },
+    { line: 'failed at app.py:18', needle: 'app.py', wantPath: 'app.py', wantLine: 18 },
+  ]
+  let pathMismatches = 0
+  for (const c of pathCases) {
+    const col = c.line.indexOf(c.needle)
+    const inlineHit = findPath(c.line, col)
+    const tsHit = m.findTerminalPathAt(c.line, col)
+    const inlineOk =
+      inlineHit &&
+      inlineHit.path === c.wantPath &&
+      inlineHit.line === c.wantLine &&
+      (c.wantCol === undefined ? inlineHit.col === undefined : inlineHit.col === c.wantCol)
+    const tsOk =
+      tsHit && tsHit.path === c.wantPath && tsHit.line === c.wantLine && (c.wantCol === undefined ? tsHit.col === undefined : tsHit.col === c.wantCol)
+    if (!inlineOk || !tsOk) {
+      pathMismatches++
+      console.log(`    inline path mismatch: ${c.line} inline=${JSON.stringify(inlineHit)} ts=${JSON.stringify(tsHit)}`)
+    }
+  }
+  check(`inline __findPathAt matches TS hit-test on ${pathCases.length} cases`, pathMismatches === 0)
+
+  // Negative path cases shared with the TS suite.
+  const negCases: [string, number][] = [
+    ['at 12:34:56 done', 4],
+    ['server 127.0.0.1:8080', 10],
+    ['file:///app/main.py:12', 12],
+  ]
+  let negMismatches = 0
+  for (const [line, col] of negCases) {
+    const inlineHit = findPath(line, col)
+    const tsHit = m.findTerminalPathAt(line, col)
+    if (inlineHit !== null || tsHit !== null) {
+      negMismatches++
+      console.log(`    inline negative path mismatch: ${line} inline=${JSON.stringify(inlineHit)} ts=${JSON.stringify(tsHit)}`)
+    }
+  }
+  check(`inline __findPathAt rejects ${negCases.length} non-path lines like the TS copy`, negMismatches === 0)
+
+  // URL regex parity: the inline TERM_URL_RE should hit the same bare-local
+  // cases. Exercise via __linkAt is hard (xterm stubs), so assert the regex
+  // source behavior indirectly through normalization + prefix guard cases.
+  const bareLocalLine = 'Ready at localhost:3000/dashboard.'
+  const bareCol = bareLocalLine.indexOf('localhost')
+  const inlineBare = norm('localhost:3000/dashboard')
+  check(
+    'inline bare-local URL normalizes for the tap seam',
+    inlineBare === 'http://127.0.0.1:3000/dashboard' && m.findTerminalUrlAt(bareLocalLine, bareCol) === inlineBare,
+  )
 }
 
 // Module scope (this `export` keeps the helpers from colliding with the

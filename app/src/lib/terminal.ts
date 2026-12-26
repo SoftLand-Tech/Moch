@@ -333,6 +333,68 @@ export function buildAskMochPathPrompt(ref: TerminalPathRef, tail: string, cwd?:
   return `${head}\n\nRecent terminal output:\n\`\`\`\n${tail}\n\`\`\``
 }
 
+/**
+ * Composer draft character cap shared with drafts.ts (`setDraft` slices to
+ * 8000). Kept local so the terminal seam can budget a merge before writing.
+ */
+export const ASK_MOCH_DRAFT_CAP = 8000
+const ASK_MOCH_SEPARATOR = '\n\n'
+
+export interface AskMochDraftMerge {
+  /** Text to persist + navigate with (always ≤ cap, existing text preserved). */
+  merged: string
+  /**
+   * True when the prompt had to be truncated (or could not be appended at
+   * all) to protect an existing draft. The caller can surface a notice.
+   */
+  truncated: boolean
+}
+
+/**
+ * Merge an Ask Moch prompt into the chat's existing composer draft WITHOUT
+ * ever silently discarding unsent user text.
+ *
+ *  - empty draft: the prompt (truncated to the cap only if the prompt itself
+ *    is overlong);
+ *  - existing draft + separator + prompt fits: appended with a blank line;
+ *  - it does not fit: the existing draft is kept verbatim and the prompt is
+ *    truncated to the remaining room after the separator; if there is not
+ *    even room for the separator (draft already at the cap), the existing
+ *    draft is returned untouched and the prompt is not appended.
+ */
+export function mergeAskMochDraft(
+  existing: string | null | undefined,
+  prompt: string,
+  cap: number = ASK_MOCH_DRAFT_CAP,
+): AskMochDraftMerge {
+  const draft = existing ?? ''
+  if (!draft) {
+    return prompt.length <= cap
+      ? { merged: prompt, truncated: false }
+      : { merged: prompt.slice(0, cap), truncated: true }
+  }
+
+  const roomForAppend = cap - draft.length
+  // No room for even one separator char: leave the existing draft intact.
+  if (roomForAppend <= ASK_MOCH_SEPARATOR.length) {
+    return { merged: draft, truncated: true }
+  }
+
+  const appendBudget = roomForAppend - ASK_MOCH_SEPARATOR.length
+  if (prompt.length <= appendBudget) {
+    return { merged: `${draft}${ASK_MOCH_SEPARATOR}${prompt}`, truncated: false }
+  }
+
+  if (appendBudget <= 0) {
+    return { merged: draft, truncated: true }
+  }
+
+  return {
+    merged: `${draft}${ASK_MOCH_SEPARATOR}${prompt.slice(0, appendBudget)}`,
+    truncated: true,
+  }
+}
+
 // ── URL & error-path hit-test for the link seam (BUG-135 + S3) ───────────────
 
 /**

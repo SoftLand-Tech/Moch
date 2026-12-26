@@ -39,6 +39,7 @@ import {
   extractTerminalTail,
   findLatestLocalServer,
   formatTerminalPathRef,
+  mergeAskMochDraft,
   newTermSessionId,
   type FieldState,
   type LocalServerUrl,
@@ -62,8 +63,15 @@ type Gate = 'checking' | 'noprobe' | 'noguest' | 'nopty' | 'ready' | 'failed'
  */
 const REFOCUS_DELAY_MS = 140
 
-/** Draft character cap mirrored from drafts.ts so error tails are never truncated mid-trace. */
-const CHAT_DRAFT_CAP = 8000
+/**
+ * Monotonic nonce for Ask Moch → chat draft navigations. The chat screen
+ * stays mounted and dedupes identical `draft` strings via lastDraft; a fresh
+ * nonce on every tap lets the same terminal content re-apply after the user
+ * cleared or edited the composer. Module scope (not state) is enough: it only
+ * has to be unique within a process.
+ */
+let askMochNavSeq = 0
+
 /** Trailing debounce for scanning live PTY output for local server URLs. */
 const SERVER_SCAN_DEBOUNCE_MS = 250
 /** xterm font bounds — 13 is the renderer's default, 9/20 keep it legible. */
@@ -435,12 +443,16 @@ function TerminalInner() {
       cancelPendingRefocus()
       const sid = activeStoredId.get()
       const existing = draftFor(sid)
-      const merged =
-        existing && existing.length + 2 + prompt.length <= CHAT_DRAFT_CAP
-          ? `${existing}\n\n${prompt}`
-          : prompt.slice(0, CHAT_DRAFT_CAP)
+      // Never overwrite an existing draft with a sliced prompt: mergeAskMochDraft
+      // preserves unsent text and truncates only the appended prompt (or leaves
+      // the draft untouched when it is already at the cap).
+      const { merged } = mergeAskMochDraft(existing, prompt)
       if (sid) setDraft(sid, merged)
-      router.navigate({ pathname: '/(tabs)/chat', params: { draft: merged } } as never)
+      askMochNavSeq += 1
+      router.navigate({
+        pathname: '/(tabs)/chat',
+        params: { draft: merged, draftNonce: String(askMochNavSeq) },
+      } as never)
     },
     [cancelPendingRefocus, router],
   )
