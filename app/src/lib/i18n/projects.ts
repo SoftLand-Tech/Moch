@@ -17,6 +17,29 @@ export const projects: Catalog = {
     'projects.open': 'Open {name}',
     'projects.offline.retry': 'Offline — tap to retry',
     'projects.error.retry': 'Could not load projects — tap to retry',
+    'projects.goals.title': 'Start with a goal',
+    'projects.goals.note': 'Opens a draft chat · Uses internet · Keeps your current thinker',
+    'projects.goal.forThinker': 'Built for {thinker}',
+    'projects.goal.bestWith': 'Best with {thinker}',
+    'projects.goal.thinker.moch': 'Moch',
+    'projects.goal.thinker.opencode': 'OpenCode',
+    'projects.goal.a11y': '{title}. {sub}. {thinkerNote}. Uses internet.',
+    'projects.goal.planTrip.title': 'Plan a trip',
+    'projects.goal.planTrip.sub': 'Flights, stays, and weekend trails',
+    'projects.goal.planTrip.prompt':
+      'Help me plan a weekend trip. Ask where I am leaving from, my dates, my budget, and what kind of vibe I want, then suggest flights, stays, and a simple day-by-day itinerary.',
+    'projects.goal.aceExam.title': 'Ace an exam',
+    'projects.goal.aceExam.sub': 'Study plan, drills, and quick checks',
+    'projects.goal.aceExam.prompt':
+      'Help me get ready for an upcoming exam. Ask for the subject, exam date, and toughest topics, then build a realistic study plan and quiz me one question at a time.',
+    'projects.goal.runShop.title': 'Run a shop',
+    'projects.goal.runShop.sub': 'Pricing, stock notes, and promos',
+    'projects.goal.runShop.prompt':
+      'Help me run my small shop. Ask what I sell, my main channels, and my biggest bottleneck this week, then help draft product copy, pricing ideas, and a simple checklist.',
+    'projects.goal.buildApp.title': 'Build an app',
+    'projects.goal.buildApp.sub': 'Scaffold code and preview on phone',
+    'projects.goal.buildApp.prompt':
+      'Help me build a small working app inside my workspace. Ask what it should do, pick the simplest stack that runs locally here, create the first version, and show me how to preview it.',
   },
   ar: {
     'projects.title': 'المشاريع',
@@ -33,6 +56,29 @@ export const projects: Catalog = {
     'projects.open': 'افتح {name}',
     'projects.offline.retry': 'غير متصل — اضغط لإعادة المحاولة',
     'projects.error.retry': 'تعذّر تحميل المشاريع — اضغط لإعادة المحاولة',
+    'projects.goals.title': 'ابدأ بهدف',
+    'projects.goals.note': 'يفتح مسودة محادثة · يستخدم الإنترنت · يُبقي المفكّر الحالي',
+    'projects.goal.forThinker': 'مصمّم لـ {thinker}',
+    'projects.goal.bestWith': 'الأفضل مع {thinker}',
+    'projects.goal.thinker.moch': 'Moch',
+    'projects.goal.thinker.opencode': 'OpenCode',
+    'projects.goal.a11y': '{title}. {sub}. {thinkerNote}. يستخدم الإنترنت.',
+    'projects.goal.planTrip.title': 'خطّط لرحلة',
+    'projects.goal.planTrip.sub': 'رحلات وفنادق ومسارات عطلة نهاية الأسبوع',
+    'projects.goal.planTrip.prompt':
+      'ساعدني في تخطيط رحلة لعطلة نهاية الأسبوع. اسألني من أين سأسافر، والتواريخ، والميزانية، والأجواء التي أفضلها، ثم اقترح رحلات وإقامة وبرنامجًا يوميًا بسيطًا.',
+    'projects.goal.aceExam.title': 'استعدّ لامتحان',
+    'projects.goal.aceExam.sub': 'خطة مذاكرة وتمارين ومراجعات سريعة',
+    'projects.goal.aceExam.prompt':
+      'ساعدني في الاستعداد لامتحان قريب. اسألني عن المادة وموعد الامتحان وأصعب الموضوعات، ثم ضع خطة مذاكرة واقعية واختبرني سؤالًا تلو الآخر.',
+    'projects.goal.runShop.title': 'أدر متجرًا',
+    'projects.goal.runShop.sub': 'تسعير وملاحظات مخزون وعروض',
+    'projects.goal.runShop.prompt':
+      'ساعدني في إدارة متجري الصغير. اسألني عمّا أبيعه وقنوات البيع الأساسية وأكبر عقبة هذا الأسبوع، ثم ساعدني في صياغة أوصاف المنتجات وأفكار التسعير وقائمة مهام بسيطة.',
+    'projects.goal.buildApp.title': 'ابنِ تطبيقًا',
+    'projects.goal.buildApp.sub': 'أنشئ الكود وعاينه على الهاتف',
+    'projects.goal.buildApp.prompt':
+      'ساعدني في بناء تطبيق عملي صغير داخل مساحة العمل. اسألني عمّا يجب أن يفعله، واختر أبسط حزمة تعمل محليًا هنا، وأنشئ النسخة الأولى، وأرني كيف أعاينه.',
   },
   zh: {
     'projects.title': '项目',
@@ -49,6 +95,29 @@ export const projects: Catalog = {
     'projects.open': '打开 {name}',
     'projects.offline.retry': '离线 — 点击重试',
     'projects.error.retry': '无法加载项目 — 点击重试',
+    'projects.goals.title': '从一个目标开始',
+    'projects.goals.note': '打开对话草稿 · 需要联网 · 保留当前思考器',
+    'projects.goal.forThinker': '适合 {thinker}',
+    'projects.goal.bestWith': '推荐 {thinker}',
+    'projects.goal.thinker.moch': 'Moch',
+    'projects.goal.thinker.opencode': 'OpenCode',
+    'projects.goal.a11y': '{title}。{sub}。{thinkerNote}。需要联网。',
+    'projects.goal.planTrip.title': '规划旅行',
+    'projects.goal.planTrip.sub': '航班、住宿与周末路线',
+    'projects.goal.planTrip.prompt':
+      '帮我规划一次周末旅行。先问我的出发地、日期、预算和喜欢的风格，然后推荐航班、住宿和一份简洁的每日行程。',
+    'projects.goal.aceExam.title': '备战考试',
+    'projects.goal.aceExam.sub': '学习计划、练习与自测',
+    'projects.goal.aceExam.prompt':
+      '帮我准备即将到来的考试。先问我科目、考试日期和最难的知识点，然后制定切合实际的复习计划，并逐题测验我。',
+    'projects.goal.runShop.title': '经营小店',
+    'projects.goal.runShop.sub': '定价、库存笔记与促销',
+    'projects.goal.runShop.prompt':
+      '帮我经营我的小店。先问我卖什么、主要渠道和本周最大的卡点，然后帮我起草商品文案、定价思路和一份简单清单。',
+    'projects.goal.buildApp.title': '构建应用',
+    'projects.goal.buildApp.sub': '搭建代码并在手机上预览',
+    'projects.goal.buildApp.prompt':
+      '帮我在工作区里构建一个可运行的小应用。先问我要做什么，选择这里能本地运行的最简技术栈，做出第一版，并教我如何预览。',
   },
   fr: {
     'projects.title': 'Projets',
@@ -65,5 +134,28 @@ export const projects: Catalog = {
     'projects.open': 'Ouvrir {name}',
     'projects.offline.retry': 'Hors ligne — appuyez pour réessayer',
     'projects.error.retry': 'Impossible de charger les projets — appuyez pour réessayer',
+    'projects.goals.title': 'Commencer par un objectif',
+    'projects.goals.note': 'Ouvre un brouillon · Utilise Internet · Garde votre penseur actuel',
+    'projects.goal.forThinker': 'Conçu pour {thinker}',
+    'projects.goal.bestWith': 'Idéal avec {thinker}',
+    'projects.goal.thinker.moch': 'Moch',
+    'projects.goal.thinker.opencode': 'OpenCode',
+    'projects.goal.a11y': '{title}. {sub}. {thinkerNote}. Utilise Internet.',
+    'projects.goal.planTrip.title': 'Planifier un voyage',
+    'projects.goal.planTrip.sub': 'Vols, séjours et balades',
+    'projects.goal.planTrip.prompt':
+      "Aide-moi à planifier un week-end. Demande-moi ma ville de départ, mes dates, mon budget et l'ambiance recherchée, puis propose des vols, un hébergement et un itinéraire simple jour par jour.",
+    'projects.goal.aceExam.title': 'Réussir un examen',
+    'projects.goal.aceExam.sub': 'Plan de révision, exercices et quiz',
+    'projects.goal.aceExam.prompt':
+      'Aide-moi à préparer un examen. Demande-moi la matière, la date et les chapitres les plus difficiles, puis construis un plan réaliste et interroge-moi une question à la fois.',
+    'projects.goal.runShop.title': 'Gérer une boutique',
+    'projects.goal.runShop.sub': 'Prix, suivi de stock et promos',
+    'projects.goal.runShop.prompt':
+      'Aide-moi à gérer ma petite boutique. Demande-moi ce que je vends, mes canaux principaux et mon principal blocage cette semaine, puis rédige des fiches produits, des pistes de prix et une liste simple.',
+    'projects.goal.buildApp.title': 'Créer une app',
+    'projects.goal.buildApp.sub': 'Créer le code et tester sur mobile',
+    'projects.goal.buildApp.prompt':
+      "Aide-moi à créer une petite app fonctionnelle dans mon espace de travail. Demande-moi ce qu'elle doit faire, choisis la pile la plus simple ici, crée la première version et montre-moi comment la prévisualiser.",
   },
 }
