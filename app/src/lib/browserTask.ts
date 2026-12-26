@@ -73,12 +73,32 @@ function isActiveStatus(status: BrowserTaskStatus): boolean {
 }
 
 /**
+ * True for loopback/local preview URLs (`localhost`, `127.0.0.1`, `0.0.0.0`,
+ * or `[::1]` over http/https). Pure and node-safe.
+ */
+export function isLocalPreviewUrl(url: string): boolean {
+  const trimmed = url.trim()
+  return /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{1,5})?(?:[/?#]|$)/i.test(trimmed)
+}
+
+/**
+ * Context note encouraging live error inspection via `moch-browser`'s
+ * `browser_console`, `browser_eval`, and `browser_screenshot` tools when the
+ * task targets a local preview server tab.
+ */
+export function localPreviewContextNote(url: string): string | null {
+  if (!isLocalPreviewUrl(url)) return null
+  return 'This is a local preview tab (localhost/loopback). To inspect and fix errors live, call browser_console (the first call starts collection; call again after reloading or interacting) to read runtime/console errors, browser_eval to inspect DOM or app state precisely, and browser_screenshot to verify the rendered layout visually.'
+}
+
+/**
  * The prompt is model-facing (not UI) and deliberately names the current page
  * plus the exact handoff tool the model must use when a human is required.
  */
 export function buildBrowserTaskPrompt(task: string, tab: BrowserTaskTab): string {
   const title = tab.title || tab.url
-  return [
+  const localNote = localPreviewContextNote(tab.url)
+  const lines = [
     'You are running a background browser task inside the Moch app. The user stays on the web page while you work; do not ask them to open the chat screen.',
     '',
     `Page title: ${title}`,
@@ -86,10 +106,14 @@ export function buildBrowserTaskPrompt(task: string, tab: BrowserTaskTab): strin
     `Task: ${task}`,
     '',
     'Drive the CURRENT Moch Browser tab with the browser tools (browser_snapshot, browser_click, browser_type, browser_navigate). Stay on this tab: do not open, close, or switch tabs, and do not navigate away unless the task truly requires it.',
+  ]
+  if (localNote) lines.push(localNote)
+  lines.push(
     'When you hit a login wall, a CAPTCHA, a payment step, or any destructive/irreversible confirmation that needs the human, call browser_request_handoff with a short reason instead of forcing it.',
     'If the handoff is accepted, the human now owns the browser: stop driving it and wait for a new instruction. If it is declined or times out, control was not handed over — continue only when it is safe, otherwise say what is blocked.',
     'Report the outcome in this conversation when you are done.',
-  ].join('\n')
+  )
+  return lines.join('\n')
 }
 
 /**
