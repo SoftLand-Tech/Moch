@@ -185,7 +185,11 @@ export function parseRecipeDraft(
 
   const ingredientHeaderRe = /^(?:#+\s*)?(?:ingredients?|المقادير|مكونات|ingrédients?|配料|食材)\s*:?$/i
   const stepHeaderRe = /^(?:#+\s*)?(?:steps?|instructions?|directions?|method|preparation|الخطوات|طريقة التحضير|étapes?|préparation|步骤|做法)\s*:?$/i
-  const servingsRe = /(\d{1,2})\s*(?:servings?|portions?|portions?|أشخاص|حصة|份)/i
+  // Number-first: "6 servings", "4 portions", "8 أشخاص", "2 份".
+  const servingsRe = /(\d{1,2})\s*(?:servings?|portions?|أشخاص|حصة|份)/i
+  // Keyword-first: "Serves 6", "Makes 4 servings", "Serves: 6". The number is
+  // captured after the keyword so the common recipe phrasing infers too.
+  const servesKeywordRe = /(?:serves?|makes?|yield|yields?|يكفي|تكفي)\s*:?\s*(\d{1,2})\b/i
 
   let inferredServings = opts?.servings
 
@@ -204,7 +208,7 @@ export function parseRecipeDraft(
       continue
     }
     if (!inferredServings) {
-      const sm = line.match(servingsRe)
+      const sm = line.match(servingsRe) ?? line.match(servesKeywordRe)
       if (sm) inferredServings = Number(sm[1])
     }
     const strippedBullet = line.replace(/^[-*•]\s+/, '').trim()

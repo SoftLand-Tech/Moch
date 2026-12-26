@@ -12,6 +12,7 @@ const check = (name: string, ok: boolean, detail = '') => {
 async function main() {
   const gl = await import('../src/lib/ghostLinks')
   const km = await import('../src/lib/kitchenMode')
+  const drafts = await import('../src/lib/drafts')
 
   // ── MCP_SUGGEST_HOSTS sanity ────────────────────────────────────────────
   const entries = Object.entries(gl.MCP_SUGGEST_HOSTS)
@@ -96,6 +97,87 @@ async function main() {
   const afterDelete = await km.deleteRecipe('r1')
   check('deleteRecipe removes entry', afterDelete.length === 0 && (await km.loadSavedRecipes()).length === 0)
   km._useStorageForTests(null)
+
+  // ── Servings inference (P2: default 4 must not pin pasted recipes) ───────
+  // When the caller does NOT pass an explicit servings value, a "Serves N" /
+  // "N servings" / "N portions" / "N أشخاص" line in the recipe text wins.
+  const inferred = km.parseRecipeDraft(
+    'Pasta\n\nServes 6\n\nIngredients:\n- 200g pasta\n\nSteps:\n1. Boil.',
+  )
+  check('infers servings from text when not explicitly set', inferred.servings === 6, JSON.stringify(inferred.servings))
+
+  const inferredPortions = km.parseRecipeDraft(
+    'Soup\n\n4 portions\n\nIngredients:\n- water\n\nSteps:\n1. Simmer.',
+  )
+  check('infers "N portions" servings', inferredPortions.servings === 4, JSON.stringify(inferredPortions.servings))
+
+  // An explicit servings value (user touched the stepper) overrides inference.
+  const explicit = km.parseRecipeDraft(
+    'Pasta\n\nServes 6\n\nIngredients:\n- x\n\nSteps:\n1. Boil.',
+    { servings: 2 },
+  )
+  check('explicit servings override inferred text servings', explicit.servings === 2, JSON.stringify(explicit.servings))
+
+  // No cue and no explicit value → servings omitted (not a phantom default 4).
+  const noServings = km.parseRecipeDraft(
+    'Salad\n\nIngredients:\n- lettuce\n\nSteps:\n1. Toss.',
+  )
+  check('omits servings when neither text nor explicit value provides one', noServings.servings === undefined, JSON.stringify(noServings.servings))
+
+  // ── Draft append/merge helper (P2: onStagePrompt must not discard draft) ──
+  const merge = drafts.mergePromptIntoDraft
+  check('mergePromptIntoDraft: empty draft takes the prompt', merge('', 'Translate this') === 'Translate this')
+  check('mergePromptIntoDraft: blank draft takes the prompt', merge('   \n  ', 'Translate this') === 'Translate this')
+  check(
+    'mergePromptIntoDraft: appends to existing unsent draft with blank line',
+    merge('half-typed thought', 'Summarize the selection') === 'half-typed thought\n\nSummarize the selection',
+  )
+  check(
+    'mergePromptIntoDraft: trims trailing whitespace on existing draft',
+    merge('half-typed thought\n\n', 'Summarize') === 'half-typed thought\n\nSummarize',
+  )
+  check('mergePromptIntoDraft: empty prompt leaves draft untouched', merge('keep me', '   ') === 'keep me')
+
+  const longDraft = 'x'.repeat(drafts.DRAFT_TEXT_MAX - 10)
+  const mergedLong = merge(longDraft, 'PROMPT')
+  check(
+    'mergePromptIntoDraft: caps combined length at DRAFT_TEXT_MAX',
+    mergedLong.length <= drafts.DRAFT_TEXT_MAX,
+    `len=${mergedLong.length}`,
+  )
+  check(
+    'mergePromptIntoDraft: preserves existing draft when at cap',
+    mergedLong.startsWith(longDraft.slice(0, 100)),
+  )
+  const fullDraft = 'y'.repeat(drafts.DRAFT_TEXT_MAX)
+  check(
+    'mergePromptIntoDraft: full draft is not replaced/discarded',
+    merge(fullDraft, 'new prompt').startsWith(fullDraft.slice(0, 100)) && merge(fullDraft, 'new prompt').length <= drafts.DRAFT_TEXT_MAX,
+  )
+
+  // ── Ghost host parity: every manifest-derived host is well-formed and the
+  //    matcher resolves each registered host back to its connector (no
+  //    suffix-collision / stale-entry drift). ───────────────────────────────
+  let parityOk = true
+  const parityFailures: string[] = []
+  for (const [connector, hosts] of entries) {
+    for (const host of hosts) {
+      const m = gl.matchGhostLinks(`https://${host}/some/path`)
+      const hit = m.find((r) => r.connector === connector)
+      if (!hit) {
+        parityOk = false
+        parityFailures.push(`${connector}:${host} did not match (got ${m.map((r) => r.connector).join(',') || 'none'})`)
+      }
+    }
+  }
+  check('every registered ghost host matches its own connector', parityOk, parityFailures.slice(0, 5).join('; '))
+
+  // Longest-pattern-wins: a subdomain shared by two connectors resolves to the
+  // more specific (longer) pattern, e.g. docs.aws.amazon.com → aws-knowledge.
+  check(
+    'longest host pattern wins for overlapping subdomains',
+    gl.matchGhostLinks('https://docs.aws.amazon.com/x')[0]?.connector === 'aws-knowledge',
+  )
 
   console.log(`\n${pass} passed, ${fail} failed`)
   if (fail > 0) process.exit(1)

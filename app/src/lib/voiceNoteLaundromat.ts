@@ -8,7 +8,23 @@
  * pure helpers in plain Node.
  */
 
+import { atom } from 'nanostores'
+
 export type VoiceNoteLocale = 'en' | 'ar' | 'zh' | 'fr'
+
+/**
+ * True while a spoken reply (gateway TTS or on-device expo-speech) is actually
+ * audible. Driven by playback completion/stop events instead of optimistic
+ * "we called speak" state, so the UI never sticks on Stop after audio ends.
+ * Gateway playback also flips the shared `ttsPlaying` atom; this atom covers
+ * BOTH paths for the voice-reply surfaces (chat strip, KitchenSheet).
+ */
+export const voiceReplyPlaying = atom(false)
+
+// Monotonic token guarding overlapping speak calls. playUri stops any prior
+// playback when a new clip starts, so an older call's completion continuation
+// must not reset the atom while the newer clip is still speaking.
+let speakGeneration = 0
 
 export const VOICE_NOTE_EXTS = new Set([
   '.ogg',
@@ -116,6 +132,12 @@ export function speechLocaleTag(locale: VoiceNoteLocale = 'en', text = ''): stri
  * Trigger a spoken reply respecting localeAtom: tries the gateway TTS first
  * (when available) and falls back cleanly to on-device expo-speech with a
  * BCP-47 language tag.
+ *
+ * Resolves when playback has actually FINISHED (or was stopped / failed), not
+ * when it starts. Also owns the shared {@link voiceReplyPlaying} atom: set true
+ * as soon as audio starts and reset on every terminal path, so callers can
+ * render Stop/Play from state without getting stuck. `'none'` means nothing
+ * could be spoken (empty text or both engines unavailable).
  */
 export async function speakVoiceReply(
   rawText: string,
@@ -123,6 +145,12 @@ export async function speakVoiceReply(
 ): Promise<'gateway' | 'device' | 'none'> {
   const text = rawText.trim()
   if (!text) return 'none'
+
+  // Claim the current generation; any older in-flight speak becomes stale and
+  // must not touch the shared playing atom when its (interrupted) playback
+  // settles.
+  const gen = ++speakGeneration
+  const isCurrent = () => gen === speakGeneration
 
   let locale: VoiceNoteLocale = opts?.locale ?? 'en'
   if (!opts?.locale) {
@@ -137,26 +165,77 @@ export async function speakVoiceReply(
   if (!opts?.preferDevice) {
     try {
       const voice = await import('./voice')
+      if (isCurrent()) voiceReplyPlaying.set(true)
       await voice.speakText(text.slice(0, 3000))
+      // playUri resolves once playback has STARTED (expo-audio), not when the
+      // clip ends. Wait for the shared ttsPlaying atom to flip back to false
+      // (playbackStatusUpdate didJustFinish, or a stopTts from a newer play).
+      await waitForGatewayPlaybackEnd(voice.ttsPlaying)
+      if (isCurrent()) voiceReplyPlaying.set(false)
       return 'gateway'
     } catch {
-      // Fall through to on-device TTS so spoken playback still works offline
-      // or in OpenCode mode without the Hermes TTS route.
+      // Gateway TTS/playback unavailable — reset and fall through to on-device
+      // speech so spoken playback still works offline or in OpenCode mode
+      // without the Hermes TTS route.
+      if (isCurrent()) voiceReplyPlaying.set(false)
     }
   }
 
   try {
     const Speech = await import('expo-speech')
     Speech.stop()
-    Speech.speak(text.slice(0, 2000), { language: speechLocaleTag(locale, text) })
+    if (isCurrent()) voiceReplyPlaying.set(true)
+    await new Promise<void>((resolve) => {
+      let settled = false
+      const finish = () => {
+        if (settled) return
+        settled = true
+        resolve()
+      }
+      try {
+        Speech.speak(text.slice(0, 2000), {
+          language: speechLocaleTag(locale, text),
+          onDone: finish,
+          onStopped: finish,
+          onError: finish,
+        })
+      } catch {
+        finish()
+      }
+    })
+    if (isCurrent()) voiceReplyPlaying.set(false)
     return 'device'
   } catch {
+    if (isCurrent()) voiceReplyPlaying.set(false)
     return 'none'
   }
 }
 
+/**
+ * Wait until the gateway `ttsPlaying` atom is false. speakText's playUri sets
+ * it true synchronously before resolving, but the player can in theory end in
+ * the same tick, so re-check immediately after subscribing to avoid hanging.
+ */
+async function waitForGatewayPlaybackEnd(ttsPlaying: { get(): boolean; listen(cb: (v: boolean) => void): () => void }): Promise<void> {
+  if (!ttsPlaying.get()) return
+  await new Promise<void>((resolve) => {
+    let unsub: (() => void) | null = null
+    const check = (playing: boolean) => {
+      if (!playing) {
+        unsub?.()
+        resolve()
+      }
+    }
+    unsub = ttsPlaying.listen(check)
+    check(ttsPlaying.get())
+  })
+}
+
 /** Stop any active gateway or on-device speech playback. */
 export async function stopVoiceReply(): Promise<void> {
+  // Invalidate any in-flight speak continuation so its settled callback can't
+  // flip the atom back to true after the user explicitly stopped playback.
+  speakGeneration++
   try {
     const voice = await import('./voice')
     voice.stopTts()
@@ -169,4 +248,5 @@ export async function stopVoiceReply(): Promise<void> {
   } catch {
     // non-fatal
   }
+  voiceReplyPlaying.set(false)
 }

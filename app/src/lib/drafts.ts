@@ -108,6 +108,35 @@ export function clearDraft(storedId: string): void {
   setDraft(storedId, '')
 }
 
+/** Hard composer ceiling — mirrors setDraft's persisted slice and the gateway. */
+export const DRAFT_TEXT_MAX = 8000
+
+/**
+ * Merge a staged prompt (Highlight-to-Moch action, Pocket Kitchen extraction,
+ * etc.) into the current composer draft WITHOUT discarding unsent text the
+ * user already typed. Mirrors the share-in merge (`applySharedToDraft`):
+ * blank-line join when both sides are non-empty, otherwise the non-empty side.
+ *
+ * The combined result is capped at {@link DRAFT_TEXT_MAX} to match what
+ * setDraft/gateway accept; when the existing draft already fills the cap, the
+ * new prompt is truncated to the remaining room rather than silently
+ * replacing the user's words. Pure and Node-testable.
+ */
+export function mergePromptIntoDraft(existing: string, prompt: string): string {
+  const cur = existing ?? ''
+  const add = (prompt ?? '').trim()
+  if (!add) return cur
+  if (!cur.trim()) return add.slice(0, DRAFT_TEXT_MAX)
+  const joined = `${cur.replace(/\s+$/, '')}\n\n${add}`
+  if (joined.length <= DRAFT_TEXT_MAX) return joined
+  // Preserve the user's existing draft; fit as much of the staged prompt as
+  // the remaining budget allows (with the separating blank lines).
+  const sep = '\n\n'
+  const room = DRAFT_TEXT_MAX - cur.length - sep.length
+  if (room <= 0) return cur.slice(0, DRAFT_TEXT_MAX)
+  return `${cur}${sep}${add.slice(0, room)}`
+}
+
 /** Drop every draft at once (backend switch — backendIdentity.ts). Drafts are
  *  keyed by stored ids that mean nothing to a different machine. Storage
  *  removal is the identity sync's job; here we only empty the atom and cancel

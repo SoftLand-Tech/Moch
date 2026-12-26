@@ -106,7 +106,18 @@ export function ProcessTextSheet({
         onClose()
         return
       }
-      await Clipboard.setStringAsync(candidate).catch(() => {})
+      // In-place replace refused by the source app / OS — fall back to the
+      // clipboard, but only claim "Copied" if the write actually succeeded.
+      try {
+        await Clipboard.setStringAsync(candidate)
+      } catch {
+        void showAlert(
+          t('chat.processText.clipboardFailedTitle'),
+          t('chat.processText.clipboardFailedBody'),
+          [{ text: t('chat.alert.ok') }],
+        )
+        return
+      }
       void showAlert(
         t('chat.processText.copiedFallbackTitle'),
         t('chat.processText.copiedFallbackBody'),

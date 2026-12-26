@@ -8,6 +8,7 @@ import {
   TextInput,
   View,
 } from 'react-native'
+import { useStore } from '@nanostores/react'
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
 import { Icon } from './Icon'
 import { GhostBtn, HeaderButton, Pill, PrimaryBtn, SheetBackdrop, SheetCard, SheetGrabber, Txt } from './ui'
@@ -22,7 +23,7 @@ import {
   saveRecipe,
   type SavedRecipe,
 } from '../lib/kitchenMode'
-import { speakVoiceReply, stopVoiceReply } from '../lib/voiceNoteLaundromat'
+import { speakVoiceReply, stopVoiceReply, voiceReplyPlaying } from '../lib/voiceNoteLaundromat'
 import { C, useStyles } from '../lib/theme'
 import { useDir, useT, type Locale } from '../lib/strings'
 
@@ -66,8 +67,14 @@ export function KitchenSheet({
   const [active, setActive] = useState<SavedRecipe | null>(null)
   const [stepIdx, setStepIdx] = useState(0)
   const [targetServings, setTargetServings] = useState(4)
+  // Whether the user has manually overridden servings for the current recipe /
+  // draft. Until they do, parseRecipeDraft may infer servings from pasted text
+  // instead of being pinned to the default 4.
+  const [servingsTouched, setServingsTouched] = useState(false)
   const [autoRead, setAutoRead] = useState(false)
-  const [speaking, setSpeaking] = useState(false)
+  // Driven by real playback state (gateway ttsPlaying / expo-speech onDone), so
+  // the button never sticks on "Stop" after audio ends.
+  const speaking = useStore(voiceReplyPlaying)
   const [showIngredients, setShowIngredients] = useState(false)
 
   // Save/extract form state
@@ -82,7 +89,6 @@ export function KitchenSheet({
     if (!visible) {
       setTimerRunning(false)
       void stopVoiceReply()
-      setSpeaking(false)
       return
     }
     let alive = true
@@ -92,6 +98,7 @@ export function KitchenSheet({
       if (!active && list.length > 0 && !seedUrl && !seedText) {
         setActive(list[0])
         setTargetServings(list[0].servings ?? 4)
+        setServingsTouched(false)
         setStepIdx(0)
         setTab('cook')
       }
@@ -99,11 +106,21 @@ export function KitchenSheet({
     if (seedUrl || seedText) {
       setTab('saved')
       setDraftBody((seedText || seedUrl || '').trim())
+      // A fresh paste/seed re-enables text inference until the user touches
+      // the servings stepper.
+      setServingsTouched(false)
     }
     return () => { alive = false }
     // Refresh on open or new seed only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, seedUrl, seedText])
+
+  // Closing the sheet (or unmounting) must stop any active narration. The
+  // atom reset happens inside stopVoiceReply so the button can't stick.
+  useEffect(() => {
+    if (!visible) return
+    return () => { void stopVoiceReply() }
+  }, [visible])
 
   useEffect(() => {
     if (!timerRunning || timerSecs === null) return
@@ -133,18 +150,14 @@ export function KitchenSheet({
 
   const readText = async (line: string) => {
     if (!line.trim()) return
-    setSpeaking(true)
-    try {
-      const mode = await speakVoiceReply(line, { locale })
-      if (mode === 'none') setSpeaking(false)
-    } catch {
-      setSpeaking(false)
-    }
+    // The voice lib drives the shared playing atom from actual playback
+    // completion/stop, so no optimistic local flag is needed (and there is
+    // no stuck "Stop" state when the clip ends).
+    await speakVoiceReply(line, { locale })
   }
 
   const stopReading = async () => {
     await stopVoiceReply()
-    setSpeaking(false)
   }
 
   const goStep = (nextIdx: number) => {
@@ -161,27 +174,41 @@ export function KitchenSheet({
   const handleSaveOffline = async () => {
     const body = draftBody.trim()
     if (!body) return
+    // Only pin the stepper's 4 (or a user choice) when the user actually set
+    // servings; otherwise let the parser infer "Serves N" from the pasted text.
+    const explicitServings = servingsTouched ? targetServings : undefined
     const parsed = parseRecipeDraft(body, {
       title: draftTitle.trim() || undefined,
       sourceUrl: seedUrl || undefined,
-      servings: targetServings,
+      servings: explicitServings,
       locale,
     })
-    const nextList = await saveRecipe(parsed)
-    setRecipes(nextList)
-    const created = nextList[0] ?? null
-    setActive(created)
-    setStepIdx(0)
-    setTargetServings(created?.servings ?? 4)
-    setDraftTitle('')
-    setDraftBody('')
-    resetTimer()
-    setTab('cook')
-    void showAlert(
-      t('chat.kitchen.savedAlertTitle'),
-      t('chat.kitchen.savedAlertBody', { title: parsed.title }),
-      [{ text: t('chat.alert.ok') }],
-    )
+    try {
+      const nextList = await saveRecipe(parsed)
+      setRecipes(nextList)
+      const created = nextList[0] ?? null
+      setActive(created)
+      setStepIdx(0)
+      setTargetServings(created?.servings ?? parsed.servings ?? 4)
+      setServingsTouched(false)
+      setDraftTitle('')
+      setDraftBody('')
+      resetTimer()
+      setTab('cook')
+      void showAlert(
+        t('chat.kitchen.savedAlertTitle'),
+        t('chat.kitchen.savedAlertBody', { title: parsed.title }),
+        [{ text: t('chat.alert.ok') }],
+      )
+    } catch (e) {
+      // AsyncStorage write failed (disk full / native error) — don't blow away
+      // the user's pasted draft or pretend the save succeeded.
+      void showAlert(
+        t('chat.kitchen.saveErrorTitle'),
+        t('chat.kitchen.saveErrorBody', { message: e instanceof Error ? e.message : String(e) }),
+        [{ text: t('chat.alert.ok') }],
+      )
+    }
   }
 
   const handleExtractInChat = () => {
@@ -189,21 +216,46 @@ export function KitchenSheet({
     const prompt = buildRecipeStepPrompt({
       url: seedUrl && !raw ? seedUrl : undefined,
       text: raw || seedText || seedUrl || undefined,
-      servings: targetServings,
+      servings: servingsTouched ? targetServings : undefined,
       locale,
     })
     onStagePrompt(prompt)
     onClose()
   }
 
-  const handleDelete = async (id: string) => {
-    const nextList = await deleteRecipe(id)
-    setRecipes(nextList)
-    if (active?.id === id) {
-      setActive(nextList[0] ?? null)
-      setStepIdx(0)
-      resetTimer()
+  const performDelete = async (id: string) => {
+    try {
+      const nextList = await deleteRecipe(id)
+      setRecipes(nextList)
+      if (active?.id === id) {
+        setActive(nextList[0] ?? null)
+        setStepIdx(0)
+        resetTimer()
+      }
+    } catch (e) {
+      void showAlert(
+        t('chat.kitchen.deleteErrorTitle'),
+        t('chat.kitchen.deleteErrorBody', { message: e instanceof Error ? e.message : String(e) }),
+        [{ text: t('chat.alert.ok') }],
+      )
     }
+  }
+
+  const handleDelete = (recipe: SavedRecipe) => {
+    // One-tap trash used to delete instantly with no undo. Confirm first; the
+    // destructive button is red in the themed dialog.
+    void showAlert(
+      t('chat.kitchen.deleteConfirmTitle'),
+      t('chat.kitchen.deleteConfirmBody', { title: recipe.title }),
+      [
+        { text: t('chat.alert.cancel'), style: 'cancel' },
+        {
+          text: t('chat.kitchen.deleteConfirmAction'),
+          style: 'destructive',
+          onPress: () => { void performDelete(recipe.id) },
+        },
+      ],
+    )
   }
 
   const rtlText = { textAlign: dir.textAlign, writingDirection: dir.writingDirection } as const
@@ -267,7 +319,10 @@ export function KitchenSheet({
                   <View style={[s.scaleRow, { flexDirection: dir.row }]}>
                     <View style={[s.stepper, { flexDirection: dir.row }]}>
                       <HeaderButton
-                        onPress={() => setTargetServings((n) => Math.max(1, n - 1))}
+                        onPress={() => {
+                          setServingsTouched(true)
+                          setTargetServings((n) => Math.max(1, n - 1))
+                        }}
                         accessibilityLabel="-"
                         style={s.stepMiniBtn}
                       >
@@ -277,7 +332,10 @@ export function KitchenSheet({
                         {t('chat.kitchen.servings', { n: targetServings })}
                       </Txt>
                       <HeaderButton
-                        onPress={() => setTargetServings((n) => Math.min(24, n + 1))}
+                        onPress={() => {
+                          setServingsTouched(true)
+                          setTargetServings((n) => Math.min(24, n + 1))
+                        }}
                         accessibilityLabel="+"
                         style={s.stepMiniBtn}
                       >
@@ -464,6 +522,9 @@ export function KitchenSheet({
                         onPress={() => {
                           setActive(rcp)
                           setTargetServings(rcp.servings ?? 4)
+                          // Opening a saved recipe uses its stored servings;
+                          // text inference no longer applies to this cook view.
+                          setServingsTouched(true)
                           setStepIdx(0)
                           resetTimer()
                           setTab('cook')
@@ -477,7 +538,7 @@ export function KitchenSheet({
                         </Txt>
                       </Pressable>
                       <HeaderButton
-                        onPress={() => { void handleDelete(rcp.id) }}
+                        onPress={() => { handleDelete(rcp) }}
                         accessibilityLabel={t('chat.kitchen.deleteA11y', { title: rcp.title })}
                         style={s.delBtn}
                       >

@@ -267,15 +267,21 @@ object ShareInRelay {
   /** The composer classifies attachments by file extension (media.ts
    *  mediaKindForPath), so a name without one must gain one. Image mimes map
    *  to .jpg — every image attachment is re-encoded to JPEG by the upload
-   *  ladder anyway (mediaSend.ts). Anything unrecognized falls back to .bin,
-   *  which classifies as a plain file — a correct, if lossy, ride. */
+   *  ladder anyway (mediaSend.ts), and the gateway's image allowlist excludes
+   *  HEIC, so image/heic & image/heif must NOT get a .heic extension (that
+   *  would classify as a generic file and skip the JPEG ladder). Anything
+   *  unrecognized falls back to .bin, which classifies as a plain file — a
+   *  correct, if lossy, ride. */
   private fun extensionFor(mime: String): String = when (mime) {
     "image/jpeg", "image/jpg", "image/pjpeg" -> ".jpg"
     "image/png" -> ".png"
     "image/webp" -> ".webp"
     "image/gif" -> ".gif"
     "image/bmp" -> ".bmp"
-    "image/heic", "image/heif" -> ".heic"
+    // HEIC/HEIF are re-encoded to JPEG by the send ladder; label the shared
+    // copy .jpg so JS classifies it as an image and routes it through that
+    // ladder rather than treating it as an unsupported .heic file.
+    "image/heic", "image/heif" -> ".jpg"
     "video/mp4" -> ".mp4"
     "video/webm" -> ".webm"
     "video/3gpp", "video/3gp" -> ".3gp"

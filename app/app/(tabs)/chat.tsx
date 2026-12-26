@@ -74,12 +74,12 @@ import type { PendingAttachment } from '../../src/lib/mediaSend'
 import { AttachmentChip } from '../../src/components/media/AttachmentChip'
 import { AttachSheet } from '../../src/components/media/AttachSheet'
 import { chatTabFocused } from '../../src/lib/attention'
-import { draftFor, setDraft } from '../../src/lib/drafts'
+import { draftFor, setDraft, mergePromptIntoDraft } from '../../src/lib/drafts'
 import { activeBotAtom, fleetProfiles, type FleetProfile } from '../../src/lib/fleet'
 import { openBotChat } from '../../src/lib/botChat'
 import { BotAvatar } from '../../src/components/BotAvatar'
 import { shareInInbox, ackShareIn, applySharedToDraft, clearProcessTextState, type SharedFile, type SharedPayload } from '../../src/lib/shareIn'
-import { findVoiceNotes, buildVoiceNotePrompt, speakVoiceReply, stopVoiceReply } from '../../src/lib/voiceNoteLaundromat'
+import { findVoiceNotes, buildVoiceNotePrompt, speakVoiceReply, stopVoiceReply, voiceReplyPlaying as voiceReplyPlayingAtom } from '../../src/lib/voiceNoteLaundromat'
 import { detectRecipeContext } from '../../src/lib/kitchenMode'
 import { matchGhostLinks } from '../../src/lib/ghostLinks'
 import { mcpServers } from '../../src/lib/mcpState'
@@ -206,7 +206,10 @@ export default function Chat() {
   const [kitchenOpen, setKitchenOpen] = useState(false)
   const [kitchenSeed, setKitchenSeed] = useState<{ url?: string; text?: string } | null>(null)
   const [voiceStripFiles, setVoiceStripFiles] = useState<SharedFile[]>([])
-  const [voiceReplyPlaying, setVoiceReplyPlaying] = useState(false)
+  // Playback state is owned by the voice lib (voiceReplyPlaying atom) and
+  // flips on real completion/stop — not an optimistic local flag that could
+  // stick on "Stop" after the audio ends.
+  const voiceReplyPlaying = useStore(voiceReplyPlayingAtom)
   const [dismissedGhostHosts, setDismissedGhostHosts] = useState<Record<string, boolean>>({})
   // ── OpenCode mode (OPENCODE-MODE contract) ── same transcript atoms, a
   // different wire. Everything hermes-specific on this screen (model chip,
@@ -412,11 +415,20 @@ export default function Chat() {
       if (prev) attachmentsByChat.current[prev] = pendingAttachments
       setPendingAttachments(attachmentsByChat.current[storedId] ?? [])
       setVoiceStripFiles([])
-      setVoiceReplyPlaying(false)
+      // Stop any spoken reply from the outgoing chat — merely clearing the
+      // flag left the old audio playing over the new conversation.
+      if (voiceReplyPlayingAtom.get()) void stopVoiceReply()
       lastChatsRef.current = storedId
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storedId])
+
+  // Leaving the chat screen entirely must also cut spoken-reply audio.
+  useEffect(() => {
+    return () => {
+      if (voiceReplyPlayingAtom.get()) void stopVoiceReply()
+    }
+  }, [])
 
   // Reset per-chat state before first paint. The FlatList is inverted and
   // keyed by storedId, so offset 0 IS the latest message on frame 1 — no
@@ -2018,14 +2030,13 @@ export default function Chat() {
                     kind="neutral"
                     onPress={() => {
                       if (voiceReplyPlaying) {
-                        setVoiceReplyPlaying(false)
                         void stopVoiceReply()
                         return
                       }
-                      setVoiceReplyPlaying(true)
-                      void speakVoiceReply(lastAssistantText, { locale }).then((mode) => {
-                        if (mode === 'none') setVoiceReplyPlaying(false)
-                      })
+                      // speakVoiceReply owns the playing atom from start
+                      // through real completion/stop; 'none' (no engine) also
+                      // resets it internally.
+                      void speakVoiceReply(lastAssistantText, { locale })
                     }}
                     accessibilityLabel={voiceReplyPlaying ? t('chat.voiceNote.stopSpeak') : t('chat.voiceNote.speakReply')}
                     style={s.voicePill}
@@ -2036,10 +2047,7 @@ export default function Chat() {
                 <Pressable
                   onPress={() => {
                     setVoiceStripFiles([])
-                    if (voiceReplyPlaying) {
-                      setVoiceReplyPlaying(false)
-                      void stopVoiceReply()
-                    }
+                    if (voiceReplyPlaying) void stopVoiceReply()
                   }}
                   hitSlop={8}
                   accessibilityRole="button"
@@ -2242,7 +2250,9 @@ export default function Chat() {
             locale={locale}
             lastAssistantText={lastAssistantText || undefined}
             onStagePrompt={(prompt) => {
-              updateInput(prompt)
+              // Preserve any unsent draft the user already typed instead of
+              // replacing the whole composer (share path merges the same way).
+              updateInput(mergePromptIntoDraft(input, prompt))
               inputRef.current?.focus()
             }}
             onClose={() => {
@@ -2256,7 +2266,7 @@ export default function Chat() {
             seedUrl={kitchenSeed?.url}
             seedText={kitchenSeed?.text}
             onStagePrompt={(prompt) => {
-              updateInput(prompt)
+              updateInput(mergePromptIntoDraft(input, prompt))
               inputRef.current?.focus()
             }}
             onClose={() => {

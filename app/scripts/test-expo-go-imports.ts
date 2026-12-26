@@ -105,6 +105,11 @@ stub('react-native', {
       stopAnimation() {}
     },
     View: () => null,
+    Image: () => null,
+    Text: () => null,
+    ScrollView: () => null,
+    FlatList: () => null,
+    createAnimatedComponent: () => (props: unknown) => props,
     timing: () => ({ start() {}, stop() {} }),
     loop: () => ({ start() {}, stop() {} }),
     sequence: () => ({ start() {}, stop() {} }),

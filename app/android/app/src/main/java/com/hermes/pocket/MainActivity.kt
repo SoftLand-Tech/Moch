@@ -53,6 +53,12 @@ class MainActivity : ReactActivity() {
   // ACTION_SEND from the system sheet lands here instead of recreating us.
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    // singleTask keeps activity.intent at the ORIGINAL launch intent until we
+    // replace it. ShareInModule.finishProcessText reads activity.intent.action
+    // to decide whether an ACTION_PROCESS_TEXT result can be set; without this
+    // the warm-launch leg keeps ACTION_MAIN/deeplink and replace-in-place always
+    // falls back to clipboard. setIntent first, then capture the new share.
+    setIntent(intent)
     ShareInRelay.capture(applicationContext, intent)
   }
 
