@@ -244,6 +244,13 @@ export interface WolfpackShieldState {
   shieldReady: boolean
   shieldActiveUntil: number | null
   totalCheckIns: number
+  /**
+   * Set when an active 24h shield has expired locally but @roastbot may still
+   * be frozen on the gateway. The UI must reconcile this (unfreeze + clear) or
+   * show a persistent CTA/prompt; it is never silently dropped so the gateway
+   * freeze state cannot drift from the local shield state.
+   */
+  needsUnfreeze: boolean
 }
 
 export const EMPTY_WOLFPACK_STATE: WolfpackShieldState = {
@@ -251,6 +258,7 @@ export const EMPTY_WOLFPACK_STATE: WolfpackShieldState = {
   shieldReady: false,
   shieldActiveUntil: null,
   totalCheckIns: 0,
+  needsUnfreeze: false,
 }
 
 function nonNegInt(value: unknown): number {
@@ -272,12 +280,18 @@ export function reconcileWolfpackShield(
   const ready =
     nextActiveUntil === null && (Boolean(state.shieldReady) || clampedCheckIns >= WOLFPACK_CHECKIN_TARGET)
   const checkIns = ready ? WOLFPACK_CHECKIN_TARGET : clampedCheckIns
+  // Expiry of an active shield means @roastbot is still frozen on the gateway
+  // (activation froze it; expiry only clears the local timer). Latch a pending
+  // unfreeze so the UI reconciles the gateway state or shows a persistent CTA.
+  // An already-pending flag is preserved until reconcileWolfpackUnfreeze clears it.
+  const needsUnfreeze = Boolean(state.needsUnfreeze) || expired
   return {
     state: {
       checkIns,
       shieldReady: ready,
       shieldActiveUntil: nextActiveUntil,
       totalCheckIns: nonNegInt(state.totalCheckIns),
+      needsUnfreeze,
     },
     expired,
   }
@@ -295,6 +309,7 @@ export function normalizeWolfpackState(raw: unknown, now = Date.now()): Wolfpack
           ? obj.shieldActiveUntil
           : null,
       totalCheckIns: nonNegInt(obj.totalCheckIns),
+      needsUnfreeze: Boolean(obj.needsUnfreeze),
     },
     now,
   ).state
@@ -347,6 +362,10 @@ export function consumeShieldForActivation(
       shieldReady: false,
       shieldActiveUntil: now + WOLFPACK_SHIELD_DURATION_MS,
       totalCheckIns: clean.totalCheckIns,
+      // A pending unfreeze from a prior expired shield is superseded by this
+      // new active shield (roastbot is frozen again intentionally); the flag
+      // re-latches when the new shield expires.
+      needsUnfreeze: false,
     },
   }
 }
@@ -355,69 +374,141 @@ export async function loadWolfpackState(
   storage: StorageLike = defaultStorage(),
   now = Date.now(),
 ): Promise<WolfpackShieldState> {
-  try {
-    const raw = await storage.getItem(WOLFPACK_SHIELD_STORAGE_KEY)
-    if (!raw) return { ...EMPTY_WOLFPACK_STATE }
-    return normalizeWolfpackState(JSON.parse(raw), now)
-  } catch {
-    return { ...EMPTY_WOLFPACK_STATE }
-  }
+  const raw = await storage.getItem(WOLFPACK_SHIELD_STORAGE_KEY)
+  if (!raw) return { ...EMPTY_WOLFPACK_STATE }
+  return normalizeWolfpackState(JSON.parse(raw), now)
 }
 
+/**
+ * Persist shield state. Storage failures PROPAGATE (rather than being silently
+ * swallowed) so the UI can tell the user their check-in/activation did not
+ * stick — losing a check-in to a failed write must be visible, not silent.
+ */
 export async function saveWolfpackState(
   state: WolfpackShieldState,
   storage: StorageLike = defaultStorage(),
 ): Promise<void> {
-  try {
-    await storage.setItem(WOLFPACK_SHIELD_STORAGE_KEY, JSON.stringify(state))
-  } catch {
-    // best-effort local persistence
-  }
+  await storage.setItem(WOLFPACK_SHIELD_STORAGE_KEY, JSON.stringify(state))
 }
 
-/** Reconcile and persist expiry without silently unfreezing the bot on the gateway. */
+function stateFromParsed(parsed: Partial<WolfpackShieldState>, now: number) {
+  return reconcileWolfpackShield(
+    {
+      checkIns: nonNegInt(parsed.checkIns),
+      shieldReady: Boolean(parsed.shieldReady),
+      shieldActiveUntil:
+        typeof parsed.shieldActiveUntil === 'number' && Number.isFinite(parsed.shieldActiveUntil)
+          ? parsed.shieldActiveUntil
+          : null,
+      totalCheckIns: nonNegInt(parsed.totalCheckIns),
+      needsUnfreeze: Boolean(parsed.needsUnfreeze),
+    },
+    now,
+  )
+}
+
+export interface ClearExpiredResult {
+  state: WolfpackShieldState
+  expired: boolean
+  /** Set when local storage could not be read/written; state is a best-effort view. */
+  storageError?: string
+}
+
+/**
+ * Reconcile and persist expiry. When an active shield expires, @roastbot is
+ * still frozen on the gateway; the returned state carries `needsUnfreeze` so
+ * the caller can run {@link reconcileWolfpackUnfreeze} or show a persistent
+ * unfreeze CTA. Storage failures are reported via `storageError` instead of
+ * being swallowed into a fake empty/clean state.
+ */
 export async function clearExpiredWolfpackShield(
   storage: StorageLike = defaultStorage(),
   now = Date.now(),
-): Promise<{ state: WolfpackShieldState; expired: boolean }> {
+): Promise<ClearExpiredResult> {
+  let raw: string | null
   try {
-    const raw = await storage.getItem(WOLFPACK_SHIELD_STORAGE_KEY)
-    if (!raw) return { state: { ...EMPTY_WOLFPACK_STATE }, expired: false }
-    const parsed = JSON.parse(raw) as Partial<WolfpackShieldState>
-    const result = reconcileWolfpackShield(
-      {
-        checkIns: nonNegInt(parsed.checkIns),
-        shieldReady: Boolean(parsed.shieldReady),
-        shieldActiveUntil:
-          typeof parsed.shieldActiveUntil === 'number' && Number.isFinite(parsed.shieldActiveUntil)
-            ? parsed.shieldActiveUntil
-            : null,
-        totalCheckIns: nonNegInt(parsed.totalCheckIns),
-      },
-      now,
-    )
-    if (result.expired) await saveWolfpackState(result.state, storage)
-    return result
-  } catch {
-    return { state: { ...EMPTY_WOLFPACK_STATE }, expired: false }
+    raw = await storage.getItem(WOLFPACK_SHIELD_STORAGE_KEY)
+  } catch (e) {
+    return {
+      state: { ...EMPTY_WOLFPACK_STATE },
+      expired: false,
+      storageError: e instanceof Error ? e.message : String(e),
+    }
   }
+  if (!raw) return { state: { ...EMPTY_WOLFPACK_STATE }, expired: false }
+
+  let parsed: Partial<WolfpackShieldState>
+  try {
+    parsed = JSON.parse(raw) as Partial<WolfpackShieldState>
+  } catch (e) {
+    // Corrupt payload: do not destroy it silently; surface the error and keep
+    // an empty in-memory view without overwriting the bad bytes.
+    return {
+      state: { ...EMPTY_WOLFPACK_STATE },
+      expired: false,
+      storageError: e instanceof Error ? e.message : String(e),
+    }
+  }
+
+  const result = stateFromParsed(parsed, now)
+  if (result.expired) {
+    try {
+      await saveWolfpackState(result.state, storage)
+    } catch (e) {
+      return {
+        state: result.state,
+        expired: result.expired,
+        storageError: e instanceof Error ? e.message : String(e),
+      }
+    }
+  }
+  return result
 }
 
-export async function recordWolfpackCheckIn(
+// Serializes read-modify-write check-in transactions so rapid taps cannot lose
+// increments: each queued call runs only after the previous write settles, and
+// re-reads the latest persisted state.
+let checkInChain: Promise<unknown> = Promise.resolve()
+
+export function _resetCheckInQueueForTests(): void {
+  checkInChain = Promise.resolve()
+}
+
+export interface RecordCheckInResult {
+  state: WolfpackShieldState
+  /** Set when the increment was computed but persistence failed. */
+  storageError?: string
+}
+
+export function recordWolfpackCheckIn(
   storage: StorageLike = defaultStorage(),
-  now = Date.now(),
+  now: number | (() => number) = Date.now,
 ): Promise<WolfpackShieldState> {
-  const current = await loadWolfpackState(storage, now)
-  const next = applyWolfpackCheckIn(current, now)
-  await saveWolfpackState(next, storage)
-  return next
+  const run = checkInChain.then(async (): Promise<WolfpackShieldState> => {
+    const current = await loadWolfpackState(storage, typeof now === 'function' ? now() : now)
+    const next = applyWolfpackCheckIn(current, typeof now === 'function' ? now() : now)
+    await saveWolfpackState(next, storage)
+    return next
+  })
+  // Keep the chain alive regardless of individual failures; the returned
+  // promise still rejects so callers can surface the error.
+  checkInChain = run.catch(() => undefined)
+  return run
+}
+
+export interface ActivateShieldResult {
+  ok: boolean
+  state: WolfpackShieldState
+  error?: string
+  /** Set when freeze succeeded but persisting the active shield state failed. */
+  storageError?: string
 }
 
 export async function activateWolfpackShield(
   freezeFn: (profile: string, frozen: boolean) => Promise<void>,
   storage: StorageLike = defaultStorage(),
   now = Date.now(),
-): Promise<{ ok: boolean; state: WolfpackShieldState; error?: string }> {
+): Promise<ActivateShieldResult> {
   const current = await loadWolfpackState(storage, now)
   const consumed = consumeShieldForActivation(current, now)
   if (!consumed.ok) {
@@ -428,6 +519,74 @@ export async function activateWolfpackShield(
   } catch (e) {
     return { ok: false, state: current, error: e instanceof Error ? e.message : String(e) }
   }
-  await saveWolfpackState(consumed.state, storage)
+  try {
+    await saveWolfpackState(consumed.state, storage)
+  } catch (e) {
+    // Freeze already happened on the gateway; report both the active state and
+    // the persistence failure so the UI can warn without losing the shield.
+    return {
+      ok: true,
+      state: consumed.state,
+      storageError: e instanceof Error ? e.message : String(e),
+    }
+  }
   return { ok: true, state: consumed.state }
+}
+
+export interface ReconcileUnfreezeResult {
+  state: WolfpackShieldState
+  /** True when a pending unfreeze was attempted and succeeded. */
+  unfrozen: boolean
+  /** Set when the gateway unfreeze or persistence failed; flag is retained. */
+  error?: string
+}
+
+/**
+ * Reconcile gateway freeze state after a shield expires.
+ *
+ * When `state.needsUnfreeze` is set, attempt to unfreeze @roastbot via the
+ * gateway. On success clear the pending flag and persist. On failure retain
+ * the flag (and the local expired view) and return an error so the UI can keep
+ * showing a manual unfreeze CTA — the bot must not be left frozen with no
+ * record of why.
+ */
+export async function reconcileWolfpackUnfreeze(
+  unfreezeFn: (profile: string, frozen: boolean) => Promise<void>,
+  storage: StorageLike = defaultStorage(),
+  now = Date.now(),
+): Promise<ReconcileUnfreezeResult> {
+  const loaded = await clearExpiredWolfpackShield(storage, now)
+  let state = loaded.state
+  if (loaded.storageError) {
+    return { state, unfrozen: false, error: loaded.storageError }
+  }
+  if (!state.needsUnfreeze) {
+    return { state, unfrozen: false }
+  }
+  try {
+    await unfreezeFn(WOLFPACK_ROAST_PROFILE, false)
+  } catch (e) {
+    return {
+      state,
+      unfrozen: false,
+      error: e instanceof Error ? e.message : String(e),
+    }
+  }
+  const cleared = reconcileWolfpackShield(
+    { ...state, needsUnfreeze: false },
+    now,
+  ).state
+  try {
+    await saveWolfpackState(cleared, storage)
+  } catch (e) {
+    // Gateway unfreeze succeeded but the flag-clear did not persist. The bot is
+    // actually unfrozen now; keep the in-memory cleared state but warn that a
+    // stale pending flag may re-prompt after restart.
+    return {
+      state: cleared,
+      unfrozen: true,
+      error: e instanceof Error ? e.message : String(e),
+    }
+  }
+  return { state: cleared, unfrozen: true }
 }

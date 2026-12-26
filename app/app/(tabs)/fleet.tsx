@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { AppState, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useStore } from '@nanostores/react'
@@ -66,6 +66,7 @@ import {
   clearExpiredWolfpackShield,
   createSquadProfiles,
   isWolfpackShieldActive,
+  reconcileWolfpackUnfreeze,
   recordWolfpackCheckIn,
   remainingShieldHours,
   squadMembership,
@@ -116,16 +117,59 @@ export default function Fleet() {
   const [squadFeedback, setSquadFeedback] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null)
   const [shield, setShield] = useState<WolfpackShieldState>(EMPTY_WOLFPACK_STATE)
   const [shieldExpiredNote, setShieldExpiredNote] = useState(false)
+  // Guards the expiry/unfreeze reconciliation so AppState + timer + mount
+  // cannot run it concurrently and double-unfreeze or lose the pending flag.
+  const shieldReconciling = useRef(false)
+
+  const reconcileShield = useCallback(async (opts?: { unfreeze?: boolean }) => {
+    if (shieldReconciling.current) return
+    shieldReconciling.current = true
+    try {
+      if (opts?.unfreeze) {
+        const res = await reconcileWolfpackUnfreeze(freezeProfile)
+        setShield(res.state)
+        if (res.unfrozen) {
+          setShieldExpiredNote(true)
+        }
+        if (res.error) {
+          // Gateway unfreeze or persistence failed: keep the pending CTA and
+          // tell the user rather than leaving roastbot silently frozen.
+          showAlert(t('fleet.wolfpack.unfreezeFailed', { why: res.error }))
+        }
+        return
+      }
+      const cleared = await clearExpiredWolfpackShield()
+      setShield(cleared.state)
+      if (cleared.expired) setShieldExpiredNote(true)
+      if (cleared.storageError) {
+        showAlert(t('fleet.wolfpack.storageFailed', { why: cleared.storageError }))
+      }
+    } finally {
+      shieldReconciling.current = false
+    }
+  }, [t])
 
   useEffect(() => {
-    let active = true
-    void clearExpiredWolfpackShield().then(({ state, expired }) => {
-      if (!active) return
-      setShield(state)
-      if (expired) setShieldExpiredNote(true)
+    void reconcileShield()
+  }, [reconcileShield])
+
+  // Reconcile on foreground (AppState change) and with a bounded timer while a
+  // shield is active, so a 24h expiry is noticed without an app restart.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void reconcileShield({ unfreeze: true })
     })
-    return () => { active = false }
-  }, [])
+    return () => sub.remove()
+  }, [reconcileShield])
+
+  useEffect(() => {
+    if (!shield.shieldActiveUntil) return
+    const delay = Math.max(1000, shield.shieldActiveUntil - Date.now())
+    const timer = setTimeout(() => {
+      void reconcileShield({ unfreeze: true })
+    }, delay)
+    return () => clearTimeout(timer)
+  }, [shield.shieldActiveUntil, reconcileShield])
 
   const refresh = useCallback(() => {
     if (!online) return
@@ -250,8 +294,42 @@ export default function Fleet() {
   const checkInWolfpack = async () => {
     if (busy) return
     setShieldExpiredNote(false)
-    const next = await recordWolfpackCheckIn()
-    setShield(next)
+    setBusy('wolfpack-checkin')
+    try {
+      // Serialized read-modify-write: rapid taps queue inside the storage
+      // layer, so each increment is computed from the latest persisted state
+      // and none are lost to an overlapping load/save race.
+      const next = await recordWolfpackCheckIn()
+      setShield(next)
+    } catch (e) {
+      // Storage write failed: the increment may not have stuck. Surface it
+      // instead of silently dropping the tap.
+      showAlert(t('fleet.wolfpack.storageFailed', {
+        why: e instanceof Error ? e.message : String(e),
+      }))
+      // Re-read whatever did persist so the UI matches storage.
+      void reconcileShield()
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const unfreezeRoastbot = async () => {
+    if (busy) return
+    setBusy('wolfpack-unfreeze')
+    try {
+      const res = await reconcileWolfpackUnfreeze(freezeProfile)
+      setShield(res.state)
+      if (res.unfrozen) {
+        setShieldExpiredNote(true)
+        setSquadFeedback({ kind: 'ok', text: t('fleet.wolfpack.unfrozen') })
+      }
+      if (res.error) {
+        showAlert(t('fleet.wolfpack.unfreezeFailed', { why: res.error }))
+      }
+    } finally {
+      setBusy(null)
+    }
   }
 
   const activateShield = async () => {
@@ -267,6 +345,11 @@ export default function Fleet() {
       if (res.ok) {
         setShieldExpiredNote(false)
         setSquadFeedback({ kind: 'ok', text: t('fleet.wolfpack.activated') })
+        if (res.storageError) {
+          // Freeze succeeded but the active-until timestamp did not persist;
+          // warn honestly that the 24h timer may not survive a restart.
+          showAlert(t('fleet.wolfpack.storageFailed', { why: res.storageError }))
+        }
       } else if (res.error !== 'shield_not_ready') {
         showAlert(t('fleet.wolfpack.failed', { why: res.error ?? 'error' }))
       }
@@ -582,11 +665,13 @@ export default function Fleet() {
                     </>
                   }
                   subtitle={
-                    shieldActive
-                      ? t('fleet.wolfpack.activated')
-                      : shieldExpiredNote
-                        ? t('fleet.wolfpack.expired', { target: WOLFPACK_CHECKIN_TARGET })
-                        : t('fleet.wolfpack.hint', { target: WOLFPACK_CHECKIN_TARGET })
+                    shield.needsUnfreeze
+                      ? t('fleet.wolfpack.needsUnfreeze')
+                      : shieldActive
+                        ? t('fleet.wolfpack.activated')
+                        : shieldExpiredNote
+                          ? t('fleet.wolfpack.expired', { target: WOLFPACK_CHECKIN_TARGET })
+                          : t('fleet.wolfpack.hint', { target: WOLFPACK_CHECKIN_TARGET })
                   }
                   foot={
                     <View style={s.shieldFoot}>
@@ -602,23 +687,42 @@ export default function Fleet() {
                         />
                       </View>
                       <View style={[s.shieldFootRow, { flexDirection: dir.row }]}>
-                        <Tag kind={shieldActive ? 'green' : shield.shieldReady ? 'amber' : 'gray'}>
+                        <Tag kind={shieldActive ? 'green' : shield.needsUnfreeze ? 'amber' : shield.shieldReady ? 'amber' : 'gray'}>
                           {shieldActive
                             ? t('fleet.wolfpack.active', { h: shieldHoursLeft })
-                            : shield.shieldReady
-                              ? t('fleet.wolfpack.ready')
-                              : `${shield.checkIns}/${WOLFPACK_CHECKIN_TARGET}`}
+                            : shield.needsUnfreeze
+                              ? t('fleet.wolfpack.needsUnfreezeTag')
+                              : shield.shieldReady
+                                ? t('fleet.wolfpack.ready')
+                                : `${shield.checkIns}/${WOLFPACK_CHECKIN_TARGET}`}
                         </Tag>
                         <View style={s.spacer} />
+                        {shield.needsUnfreeze ? (
+                          busy === 'wolfpack-unfreeze' ? (
+                            <View style={s.busyPill}>
+                              <Spinner size="small" color={C.accentText} />
+                            </View>
+                          ) : (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={t('fleet.wolfpack.unfreeze')}
+                              disabled={!online || busy !== null}
+                              style={!online ? s.disabledAction : undefined}
+                              onPress={() => { void unfreezeRoastbot() }}
+                            >
+                              <PillBtn label={t('fleet.wolfpack.unfreeze')} icon="play" />
+                            </Pressable>
+                          )
+                        ) : null}
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={t('fleet.wolfpack.checkin')}
-                          disabled={busy !== null}
+                          disabled={busy !== null || shield.needsUnfreeze}
                           onPress={() => { void checkInWolfpack() }}
                         >
                           <PillBtn label={t('fleet.wolfpack.checkin')} icon="check" />
                         </Pressable>
-                        {shield.shieldReady && !shieldActive ? (
+                        {shield.shieldReady && !shieldActive && !shield.needsUnfreeze ? (
                           busy === 'wolfpack-shield' ? (
                             <View style={s.busyPill}>
                               <Spinner size="small" color={C.accentText} />

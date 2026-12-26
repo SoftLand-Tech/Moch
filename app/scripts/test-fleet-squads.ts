@@ -18,11 +18,17 @@ import {
   isValidSquadSlug,
   isWolfpackShieldActive,
   loadWolfpackState,
+  normalizeWolfpackState,
+  reconcileWolfpackShield,
+  reconcileWolfpackUnfreeze,
   recordWolfpackCheckIn,
   remainingShieldHours,
   remainingShieldMs,
+  saveWolfpackState,
   squadMembership,
+  _resetCheckInQueueForTests,
   type StorageLike,
+  type WolfpackShieldState,
 } from '../src/lib/fleetSquads'
 
 const DEFAULT_CHECKLIST = { copyUserMemory: true, copyMemory: false, skills: [] as string[] }
@@ -42,6 +48,32 @@ function makeMemoryStorage(): StorageLike & { data: Map<string, string> } {
       return data.has(key) ? (data.get(key) ?? null) : null
     },
     async setItem(key, value) {
+      data.set(key, value)
+    },
+  }
+}
+
+interface FlakyStorage extends StorageLike {
+  data: Map<string, string>
+  failWrites: boolean
+  failReads: boolean
+  writeCalls: number
+}
+
+function makeFlakyStorage(): FlakyStorage {
+  const data = new Map<string, string>()
+  return {
+    data,
+    failWrites: false,
+    failReads: false,
+    writeCalls: 0,
+    async getItem(key) {
+      if (this.failReads) throw new Error('read disk offline')
+      return data.has(key) ? (data.get(key) ?? null) : null
+    },
+    async setItem(key, value) {
+      this.writeCalls++
+      if (this.failWrites) throw new Error('write disk full')
       data.set(key, value)
     },
   }
@@ -219,6 +251,178 @@ async function main() {
 
   const afterReload = await clearExpiredWolfpackShield(store, tActivate + WOLFPACK_SHIELD_DURATION_MS + 1000)
   check('second reconcile after expiry is a clean no-op', !afterReload.expired && afterReload.state.shieldActiveUntil === null)
+
+  // ── 4. Expiry latches needsUnfreeze + gateway unfreeze reconciliation ───
+  // The earlier expiry (section 3) persisted needsUnfreeze=true because
+  // activation froze @roastbot and expiry alone never unfreezes it.
+  check(
+    'expiry latches needsUnfreeze so the frozen bot is not orphaned',
+    expired.state.needsUnfreeze === true && afterReload.state.needsUnfreeze === true,
+  )
+
+  // A fresh shield lifecycle to test unfreeze reconcile end-to-end.
+  const store2 = makeMemoryStorage()
+  const freezeCalls2: { profile: string; frozen: boolean }[] = []
+  const freezeOk2 = async (profile: string, frozen: boolean) => {
+    freezeCalls2.push({ profile, frozen })
+  }
+  for (let i = 0; i < WOLFPACK_CHECKIN_TARGET; i++) {
+    await recordWolfpackCheckIn(store2, t0 + i * 1000)
+  }
+  const act2 = await activateWolfpackShield(freezeOk2, store2, tActivate)
+  check('second lifecycle: activation freezes roastbot', act2.ok && freezeCalls2.length === 1 && freezeCalls2[0].frozen === true)
+
+  // While the shield is still active (no expiry), reconcile must NOT unfreeze.
+  const activeUnfreeze = await reconcileWolfpackUnfreeze(
+    freezeOk2,
+    store2,
+    tActivate + 60_000,
+  )
+  check(
+    'reconcile while shield active does not unfreeze and has no pending flag',
+    activeUnfreeze.unfrozen === false &&
+      activeUnfreeze.state.needsUnfreeze === false &&
+      freezeCalls2.length === 1,
+  )
+
+  const exp2 = await clearExpiredWolfpackShield(store2, tActivate + WOLFPACK_SHIELD_DURATION_MS)
+  check('second lifecycle: expiry marks needsUnfreeze', exp2.expired && exp2.state.needsUnfreeze === true)
+
+  // Successful unfreeze clears the flag and persists.
+  const unfreezeOk = await reconcileWolfpackUnfreeze(
+    async (profile, frozen) => {
+      freezeCalls2.push({ profile, frozen })
+    },
+    store2,
+    tActivate + WOLFPACK_SHIELD_DURATION_MS + 5000,
+  )
+  check(
+    'reconcileWolfpackUnfreeze unfreezes roastbot and clears needsUnfreeze',
+    unfreezeOk.unfrozen === true &&
+      unfreezeOk.error === undefined &&
+      unfreezeOk.state.needsUnfreeze === false &&
+      freezeCalls2.length === 2 &&
+      freezeCalls2[1].profile === WOLFPACK_ROAST_PROFILE &&
+      freezeCalls2[1].frozen === false,
+  )
+  const persistedAfterUnfreeze = await loadWolfpackState(store2, tActivate + WOLFPACK_SHIELD_DURATION_MS + 6000)
+  check('cleared needsUnfreeze persists to storage', persistedAfterUnfreeze.needsUnfreeze === false)
+
+  // Idempotent: a further reconcile with no pending flag does nothing.
+  const unfreezeAgain = await reconcileWolfpackUnfreeze(freezeOk2, store2, tActivate + WOLFPACK_SHIELD_DURATION_MS + 7000)
+  check('reconcile after successful unfreeze is a no-op (no double unfreeze)', unfreezeAgain.unfrozen === false && freezeCalls2.length === 2)
+
+  // Gateway unfreeze failure retains the flag and surfaces an error.
+  const store3 = makeMemoryStorage()
+  for (let i = 0; i < WOLFPACK_CHECKIN_TARGET; i++) {
+    await recordWolfpackCheckIn(store3, t0 + i * 1000)
+  }
+  await activateWolfpackShield(freezeOk, store3, tActivate)
+  await clearExpiredWolfpackShield(store3, tActivate + WOLFPACK_SHIELD_DURATION_MS)
+  const failUnfreeze = await reconcileWolfpackUnfreeze(
+    async () => {
+      throw new Error('gateway offline')
+    },
+    store3,
+    tActivate + WOLFPACK_SHIELD_DURATION_MS + 1000,
+  )
+  check(
+    'failed unfreeze retains needsUnfreeze and returns error',
+    failUnfreeze.unfrozen === false &&
+      failUnfreeze.error === 'gateway offline' &&
+      failUnfreeze.state.needsUnfreeze === true,
+  )
+  const persistedPending = await loadWolfpackState(store3, tActivate + WOLFPACK_SHIELD_DURATION_MS + 2000)
+  check('retained needsUnfreeze survives reload for persistent CTA', persistedPending.needsUnfreeze === true)
+
+  // ── 5. Check-in serialization: rapid concurrent taps lose no increments ──
+  _resetCheckInQueueForTests()
+  const raceStore = makeMemoryStorage()
+  const raceNow = 5_000_000_000_000
+  // Fire many check-ins concurrently without awaiting between them.
+  const raceResults = await Promise.all(
+    Array.from({ length: 12 }, (_, i) =>
+      recordWolfpackCheckIn(raceStore, raceNow + i).catch((e) => ({ __error: String(e) })),
+    ),
+  )
+  const finalRace = await loadWolfpackState(raceStore, raceNow + 100)
+  // 12 increments, but checkIns clamps at target and totalCheckIns counts all.
+  check(
+    'rapid concurrent check-ins are serialized: all 12 increments counted',
+    finalRace.totalCheckIns === 12 &&
+      finalRace.checkIns === WOLFPACK_CHECKIN_TARGET &&
+      finalRace.shieldReady === true &&
+      raceResults.every((r) => !('__error' in (r as object))),
+    `total=${finalRace.totalCheckIns}`,
+  )
+
+  // ── 6. Storage failures surface instead of being swallowed ───────────────
+  const flaky = makeFlakyStorage()
+  flaky.failWrites = true
+  let saveThrew = false
+  try {
+    await saveWolfpackState({ ...EMPTY_WOLFPACK_STATE, totalCheckIns: 1 }, flaky)
+  } catch (e) {
+    saveThrew = e instanceof Error && e.message === 'write disk full'
+  }
+  check('saveWolfpackState propagates write failures', saveThrew)
+
+  _resetCheckInQueueForTests()
+  flaky.failWrites = false
+  await recordWolfpackCheckIn(flaky, raceNow) // seed one good state
+  flaky.failWrites = true
+  let checkInThrew = false
+  try {
+    await recordWolfpackCheckIn(flaky, raceNow + 1000)
+  } catch (e) {
+    checkInThrew = e instanceof Error && e.message === 'write disk full'
+  }
+  check('recordWolfpackCheckIn rejects when the write fails (no silent loss)', checkInThrew)
+
+  // clearExpiredWolfpackShield reports read/write storage errors.
+  const readFlaky = makeFlakyStorage()
+  readFlaky.failReads = true
+  const readErr = await clearExpiredWolfpackShield(readFlaky, raceNow)
+  check(
+    'clearExpiredWolfpackShield reports read storageError instead of fake empty',
+    readErr.storageError === 'read disk offline' && readErr.expired === false,
+  )
+
+  const writeFlaky = makeFlakyStorage()
+  // Seed an expired active shield directly.
+  const expiredState: WolfpackShieldState = {
+    checkIns: 0,
+    shieldReady: false,
+    shieldActiveUntil: raceNow - 1000,
+    totalCheckIns: 3,
+    needsUnfreeze: false,
+  }
+  writeFlaky.data.set('hermes.fleet.wolfpackShield.v1', JSON.stringify(expiredState))
+  writeFlaky.failWrites = true
+  const writeErr = await clearExpiredWolfpackShield(writeFlaky, raceNow)
+  check(
+    'clearExpiredWolfpackShield reports persist storageError on expiry write failure',
+    writeErr.expired === true && writeErr.storageError === 'write disk full',
+  )
+
+  // ── 7. normalize/reconcile preserves needsUnfreeze across bad/missing data ─
+  const preserved = normalizeWolfpackState(
+    { checkIns: 1, shieldReady: false, shieldActiveUntil: null, totalCheckIns: 4, needsUnfreeze: true },
+    raceNow,
+  )
+  check('normalize preserves an existing needsUnfreeze flag', preserved.needsUnfreeze === true)
+
+  const reconciledExpire = reconcileWolfpackShield(
+    { ...EMPTY_WOLFPACK_STATE, shieldActiveUntil: raceNow - 1, needsUnfreeze: false },
+    raceNow,
+  )
+  check('reconcile latches needsUnfreeze exactly on expiry', reconciledExpire.expired && reconciledExpire.state.needsUnfreeze === true)
+
+  const noExpire = reconcileWolfpackShield(
+    { ...EMPTY_WOLFPACK_STATE, shieldActiveUntil: raceNow + 10_000, needsUnfreeze: false },
+    raceNow,
+  )
+  check('reconcile does not latch needsUnfreeze while shield active', !noExpire.expired && noExpire.state.needsUnfreeze === false)
 
   console.log(`\n${pass} passed, ${fail} failed`)
   if (fail > 0) process.exit(1)

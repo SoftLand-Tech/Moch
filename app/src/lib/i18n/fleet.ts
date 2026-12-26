@@ -88,6 +88,13 @@ export const fleet: Catalog = {
       'Add the Accountability Wolfpack squad first to shield @roastbot.',
     'fleet.wolfpack.activated': 'Freeze shield activated for @roastbot (24h).',
     'fleet.wolfpack.failed': 'Could not activate freeze shield: {why}',
+    'fleet.wolfpack.needsUnfreeze':
+      'The 24h shield ended, but @roastbot is still frozen. Unfreeze to bring the bot back.',
+    'fleet.wolfpack.needsUnfreezeTag': 'Shield ended — unfreeze @roastbot',
+    'fleet.wolfpack.unfreeze': 'Unfreeze @roastbot',
+    'fleet.wolfpack.unfrozen': '@roastbot is unfrozen and back online.',
+    'fleet.wolfpack.unfreezeFailed': 'Could not unfreeze @roastbot: {why}',
+    'fleet.wolfpack.storageFailed': 'Wolfpack shield state was not saved: {why}',
   },
   ar: {
     'fleet.section.bots': 'البوتات',
@@ -161,6 +168,13 @@ export const fleet: Catalog = {
       'أضف فريق المساءلة أولًا لتتمكن من تجميد @roastbot.',
     'fleet.wolfpack.activated': 'تم تفعيل درع التجميد لـ @roastbot لمدة 24 ساعة.',
     'fleet.wolfpack.failed': 'تعذّر تفعيل درع التجميد: {why}',
+    'fleet.wolfpack.needsUnfreeze':
+      'انتهى درع الـ24 ساعة، لكن @roastbot لا يزال مجمّدًا. ألغِ التجميد لإعادة البوت للعمل.',
+    'fleet.wolfpack.needsUnfreezeTag': 'انتهى الدرع — ألغِ تجميد @roastbot',
+    'fleet.wolfpack.unfreeze': 'إلغاء تجميد @roastbot',
+    'fleet.wolfpack.unfrozen': 'تم إلغاء تجميد @roastbot وعاد متصلًا.',
+    'fleet.wolfpack.unfreezeFailed': 'تعذّر إلغاء تجميد @roastbot: {why}',
+    'fleet.wolfpack.storageFailed': 'لم يُحفَظ حالة درع الذئاب: {why}',
   },
   zh: {
     'fleet.section.bots': '机器人',
@@ -231,6 +245,13 @@ export const fleet: Catalog = {
       '请先添加自律狼群小队，再为 @roastbot 启用护盾。',
     'fleet.wolfpack.activated': '已为 @roastbot 启用 24 小时冻结护盾。',
     'fleet.wolfpack.failed': '无法启用冻结护盾：{why}',
+    'fleet.wolfpack.needsUnfreeze':
+      '24 小时护盾已结束，但 @roastbot 仍处于冻结状态。请解冻以恢复该机器人。',
+    'fleet.wolfpack.needsUnfreezeTag': '护盾已结束 — 解冻 @roastbot',
+    'fleet.wolfpack.unfreeze': '解冻 @roastbot',
+    'fleet.wolfpack.unfrozen': '@roastbot 已解冻并恢复在线。',
+    'fleet.wolfpack.unfreezeFailed': '无法解冻 @roastbot：{why}',
+    'fleet.wolfpack.storageFailed': '狼群护盾状态未能保存：{why}',
   },
   fr: {
     'fleet.section.bots': 'Bots',
@@ -304,5 +325,12 @@ export const fleet: Catalog = {
       'Ajoutez d’abord la Meute de discipline pour protéger @roastbot.',
     'fleet.wolfpack.activated': 'Bouclier de gel activé pour @roastbot (24 h).',
     'fleet.wolfpack.failed': 'Impossible d’activer le bouclier : {why}',
+    'fleet.wolfpack.needsUnfreeze':
+      'Le bouclier de 24 h est terminé, mais @roastbot est encore gelé. Dégelez-le pour le rallumer.',
+    'fleet.wolfpack.needsUnfreezeTag': 'Bouclier terminé — dégeler @roastbot',
+    'fleet.wolfpack.unfreeze': 'Dégeler @roastbot',
+    'fleet.wolfpack.unfrozen': '@roastbot est dégelé et de nouveau en ligne.',
+    'fleet.wolfpack.unfreezeFailed': 'Impossible de dégeler @roastbot : {why}',
+    'fleet.wolfpack.storageFailed': 'L’état du bouclier de la meute n’a pas été enregistré : {why}',
   },
 }
