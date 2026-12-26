@@ -1665,6 +1665,61 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
+/** Soft fill / scrim tokens that are required to be translucent (or explicit transparent). */
+const ALPHA_REQUIRED_TOKENS: readonly string[] = [
+  'accentSoft',
+  'redSoft',
+  'amberSoft',
+  'greenTint',
+  'scrim',
+  'scrimSoft',
+  'scrimModal',
+]
+
+/**
+ * Border / line / tint / bubble tokens that are intentionally rgba or
+ * transparent in the built-in palettes. They may be translucent or opaque;
+ * they are never part of a readable text/background contrast pair.
+ */
+const ALPHA_OPTIONAL_TOKENS: readonly string[] = [
+  'accentLine',
+  'border',
+  'borderSoft',
+  'borderStrong',
+  'assistantBubble',
+  'thinkBorder',
+  'btnTint',
+  'amberBorder',
+  'greenBorder',
+  'redBorder',
+  'terminalBorder',
+  'terminalHairline',
+]
+
+/**
+ * Readable text and surface tokens that must stay fully opaque. Transparency
+ * here makes contrast unmeasurable and can bypass the catastrophic-patch
+ * guard (null ratios), leaving text unreadable over wallpaper.
+ */
+const OPAQUE_REQUIRED_TOKENS: readonly string[] = [
+  'bg',
+  'bgCard',
+  'bgElev',
+  'bgRaised',
+  'bgHover',
+  'bgWell',
+  'inputBg',
+  'text',
+  'textDim',
+  'textMuted',
+  'textFaint',
+  'userBubble',
+  'userText',
+  'accentText',
+  'onAccent',
+  'onDanger',
+]
+
 /**
  * Validate and clamp a theme patch. Throws a descriptive Error naming the bad
  * token (or listing unknown tokens) before any live token can be corrupted.
@@ -1700,14 +1755,21 @@ export function validateThemePatch(patch: {
       }
       const trimmed = raw.trim()
       const normalized = trimmed.toLowerCase() === 'transparent' ? 'transparent' : trimmed
-      const alphaOnly = ['accentSoft', 'redSoft', 'amberSoft', 'greenTint', 'scrim', 'scrimSoft', 'scrimModal']
-      if (alphaOnly.includes(key) && normalized !== 'transparent') {
-        const parsed = parseColor(normalized)
-        if (!parsed || parsed.a >= 1) {
+      const parsedColor = normalized === 'transparent' ? null : parseColor(normalized)
+      const isTransparent = normalized === 'transparent'
+      const isTranslucent = isTransparent || (parsedColor ? parsedColor.a < 1 : false)
+      const isAlphaRequired = ALPHA_REQUIRED_TOKENS.includes(key)
+      const isAlphaAllowed = isAlphaRequired || ALPHA_OPTIONAL_TOKENS.includes(key)
+      if (isAlphaRequired) {
+        if (!isTransparent && (!parsedColor || parsedColor.a >= 1)) {
           throw new Error(
             `Invalid color for "${key}": soft/scrim tokens must be translucent (for example rgba(...,0.12) or transparent), got ${JSON.stringify(raw)}.`,
           )
         }
+      } else if (isTranslucent && !isAlphaAllowed && OPAQUE_REQUIRED_TOKENS.includes(key)) {
+        throw new Error(
+          `Invalid color for "${key}": ${JSON.stringify(raw)} is transparent or translucent, but this readable text/surface token must be opaque. Use a solid color (#RGB, #RRGGBB, or rgb() with alpha 1); translucency is reserved for soft fills, scrims, borders, lines and tints.`,
+        )
       }
       ;(colors as Record<string, string>)[key] = normalized
     }
@@ -2692,6 +2754,11 @@ export function contrastReport(resolved: ResolvedTheme): ContrastReport {
       }
     } else {
       pairs.push({ label: spec.label, fg: spec.fg, bg: spec.bg, ratio: null, aa: false, aaa: false })
+      if (spec.kind === 'text') {
+        warnings.push(
+          `${spec.label} contrast cannot be measured because the text or background is transparent/translucent. Use opaque colors for readable text and surfaces.`,
+        )
+      }
     }
   }
   return { pairs, warnings }

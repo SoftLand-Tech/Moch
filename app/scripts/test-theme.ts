@@ -2187,6 +2187,39 @@ async function main() {
   // Expanded contrast surfaces + catastrophic-patch guard.
   expectThrow(() => th.validateThemePatch({ colors: { accentSoft: '#FFFFFF' } }), /translucent/)
   expectThrow(() => th.validateThemePatch({ colors: { scrim: '#000000' } }), /translucent/)
+  // Transparent/translucent readable tokens must be rejected (contrast-safety bypass P1).
+  expectThrow(() => th.validateThemePatch({ colors: { text: 'transparent' } }), /must be opaque/)
+  expectThrow(() => th.validateThemePatch({ colors: { bg: 'rgba(0,0,0,0.3)' } }), /must be opaque/)
+  expectThrow(() => th.validateThemePatch({ colors: { bgCard: 'transparent' } }), /must be opaque/)
+  expectThrow(() => th.validateThemePatch({ colors: { userText: 'rgba(255,255,255,0.5)' } }), /must be opaque/)
+  expectThrow(() => th.validateThemePatch({ colors: { userBubble: 'transparent' } }), /must be opaque/)
+  // Intentional alpha tokens (required soft/scrim + optional border/line/tint/bubble) keep accepting rgba/transparent.
+  const alphaPatch = th.validateThemePatch({
+    colors: {
+      scrim: 'rgba(0,0,0,0.2)',
+      accentSoft: 'rgba(247,146,54,0.12)',
+      border: 'rgba(248,239,229,0.08)',
+      borderStrong: 'transparent',
+      accentLine: 'rgba(247,146,54,0.5)',
+      thinkBorder: 'transparent',
+      btnTint: 'rgba(248,239,229,0.06)',
+      assistantBubble: 'transparent',
+      amberBorder: 'rgba(245,165,36,0.35)',
+      terminalHairline: 'rgba(127,199,154,0.14)',
+    },
+  })
+  check(
+    'intentional alpha/soft/scrim/border tokens accept rgba and transparent',
+    alphaPatch.colors.scrim === 'rgba(0,0,0,0.2)' &&
+      alphaPatch.colors.assistantBubble === 'transparent' &&
+      alphaPatch.colors.borderStrong === 'transparent' &&
+      alphaPatch.colors.accentLine === 'rgba(247,146,54,0.5)',
+  )
+  const softTransparent = th.validateThemePatch({ colors: { accentSoft: 'transparent', scrim: 'transparent' } })
+  check(
+    'soft/scrim tokens accept explicit transparent alongside translucent rgba',
+    softTransparent.colors.accentSoft === 'transparent' && softTransparent.colors.scrim === 'transparent',
+  )
   const rebasedLight = th.resolveTheme({
     schemaVersion: 1,
     id: 'rebased-light',
@@ -2224,6 +2257,25 @@ async function main() {
   check(
     'catastrophic white-on-white patch is rejected before live tokens change',
     th.draftSessionAtom.get()?.revision === beforeBad.revision && th.C.bg !== '#FFFFFF',
+  )
+  const beforeTransparent = th.draftSessionAtom.get()!
+  expectThrow(
+    () => dr.patchDraft({ base_rev: beforeTransparent.revision, colors: { text: 'transparent' } }),
+    /must be opaque|Refusing to apply|transparen/i,
+  )
+  check(
+    'transparent text patch is rejected before live tokens or revision change',
+    th.draftSessionAtom.get()?.revision === beforeTransparent.revision &&
+      th.C.text !== 'transparent' &&
+      th.C.bg !== 'transparent',
+  )
+  expectThrow(
+    () => dr.patchDraft({ base_rev: beforeTransparent.revision, colors: { bg: 'rgba(0,0,0,0.3)' } }),
+    /must be opaque|Refusing to apply|transparen/i,
+  )
+  check(
+    'translucent bg patch is rejected and the live opaque bg is untouched',
+    th.draftSessionAtom.get()?.revision === beforeTransparent.revision && !th.C.bg.includes('rgba'),
   )
   await dr.cancelDraft()
 
@@ -2280,6 +2332,78 @@ async function main() {
   const badNudge = await rpc('theme_patch', { nudge: { lighter: 99 } })
   check('out-of-range nudge is clamped or reported without crashing', badNudge.is_error === false || badNudge.text.includes('nudge'))
   parseOk(await rpc('theme_cancel'), 'cancel design draft')
+
+  // ── Light style presets carry appearance through create/patch (P1) ───────
+  await reset()
+  const minimalCreate = parseOk(
+    await rpc('theme_create', { name: 'Minimal Style', style: 'minimal' }),
+    'theme_create minimal',
+  )
+  check(
+    'theme_create(style:minimal) sets draft appearance light with light seeds',
+    minimalCreate.state.draft.appearance === 'light' &&
+      minimalCreate.state.draft.colors.bg === '#F7F5F0' &&
+      minimalCreate.state.draft.colors.text === '#17181A' &&
+      th.themeAppearance.get() === 'light',
+    `appearance=${minimalCreate.state.draft.appearance}`,
+  )
+  parseOk(await rpc('theme_cancel'), 'cancel minimal')
+
+  const editorialCreate = parseOk(
+    await rpc('theme_create', { name: 'Editorial Style', style: 'editorial' }),
+    'theme_create editorial',
+  )
+  check(
+    'theme_create(style:editorial) sets draft appearance light',
+    editorialCreate.state.draft.appearance === 'light' &&
+      editorialCreate.state.draft.colors.bg === '#FBF7EF',
+    `appearance=${editorialCreate.state.draft.appearance}`,
+  )
+  // Explicit caller appearance overrides the preset on create.
+  const overrideCreate = parseOk(
+    await rpc('theme_create', { name: 'Minimal Forced Dark', style: 'minimal', appearance: 'dark' }),
+    'theme_create minimal explicit dark',
+  )
+  check(
+    'explicit appearance overrides the light preset on create',
+    overrideCreate.state.draft.appearance === 'dark' &&
+      overrideCreate.state.draft.colors.bg === '#F7F5F0',
+    `appearance=${overrideCreate.state.draft.appearance}`,
+  )
+  parseOk(await rpc('theme_cancel'), 'cancel override create')
+
+  // theme_patch(style) updates appearance on an open draft; explicit appearance wins.
+  await reset()
+  const darkStart = parseOk(
+    await rpc('theme_create', { name: 'Dark Start', style: 'cozy' }),
+    'theme_create cozy dark',
+  )
+  check('precondition: cozy preset starts dark', darkStart.state.draft.appearance === 'dark')
+  const patchMinimal = parseOk(
+    await rpc('theme_patch', { base_rev: darkStart.state.draft.revision, style: 'minimal' }),
+    'theme_patch style minimal',
+  )
+  check(
+    'theme_patch(style:minimal) switches draft appearance to light and applies light colors',
+    patchMinimal.draft.appearance === 'light' &&
+      patchMinimal.draft.colors.bg === '#F7F5F0' &&
+      th.themeAppearance.get() === 'light',
+    `appearance=${patchMinimal.draft.appearance}`,
+  )
+  const patchExplicit = parseOk(
+    await rpc('theme_patch', {
+      base_rev: patchMinimal.revision,
+      style: 'minimal',
+      appearance: 'dark',
+    }),
+    'theme_patch minimal explicit dark',
+  )
+  check(
+    'explicit appearance overrides the preset on patch',
+    patchExplicit.draft.appearance === 'dark',
+    `appearance=${patchExplicit.draft.appearance}`,
+  )
+  parseOk(await rpc('theme_cancel'), 'cancel patch style')
 
   // ── Intent tools: apply, duplicate, delete, commit ───────────────────────
   await reset()

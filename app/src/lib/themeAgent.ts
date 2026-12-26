@@ -56,6 +56,7 @@ import {
   type ThemeNudge,
   type ThemeDefinition,
   type ThemeDraftSession,
+  type ThemeAppearance,
   type ResolvedTheme,
   type ContrastReport,
 } from './theme'
@@ -544,6 +545,7 @@ function mergeWarnings(...lists: Array<string[] | undefined>): string[] {
 }
 
 function presetPatch(style: string): {
+  appearance: ThemeAppearance
   colors: Record<string, string>
   shapes: Record<string, unknown>
   fonts: Record<string, unknown>
@@ -557,6 +559,7 @@ function presetPatch(style: string): {
     )
   }
   return {
+    appearance: preset.appearance,
     colors: { ...(preset.colors as Record<string, string>) },
     shapes: { ...(preset.shapes ?? {}) },
     fonts: { ...(preset.fonts ?? {}) },
@@ -694,7 +697,7 @@ async function dispatchTool(tool: string, args: Record<string, unknown>): Promis
         base: optString(args, 'base'),
         description: optString(args, 'description'),
         author: optString(args, 'author'),
-        appearance: (args.appearance as 'dark' | 'light' | undefined) ?? stylePatch?.fonts?.appearance as 'dark' | 'light' | undefined,
+        appearance: (args.appearance as ThemeAppearance | undefined) ?? stylePatch?.appearance,
         if_open: args.if_open as 'stash' | 'error' | 'discard' | undefined,
       })
       let current = session
@@ -754,7 +757,7 @@ async function dispatchTool(tool: string, args: Record<string, unknown>): Promis
         fonts: { ...(stylePatch?.fonts ?? {}), ...((args.fonts as Partial<ThemeFonts>) ?? {}) },
         wallpaper: (args.wallpaper as ThemeWallpaper | undefined) ?? stylePatch?.wallpaper,
         icons: { ...(stylePatch?.icons ?? {}), ...((args.icons as Partial<ThemeIcons>) ?? {}) },
-        appearance: args.appearance as 'dark' | 'light' | undefined,
+        appearance: (args.appearance as ThemeAppearance | undefined) ?? stylePatch?.appearance,
         name: args.name as string | undefined,
         description: args.description as string | undefined,
         author: args.author as string | undefined,

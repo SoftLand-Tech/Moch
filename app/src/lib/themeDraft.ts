@@ -697,17 +697,21 @@ export function patchDraft(args: {
   // reach the live UI, even temporarily.
   const candidate = resolveDraftSession(next)
   const candidateContrast = contrastReport(candidate)
-  const catastrophic = candidateContrast.pairs.find(
-    (pair) =>
-      pair.ratio !== null &&
-      ((pair.label === 'text/bg' && pair.ratio < 2) ||
-        (pair.label === 'text/bgCard' && pair.ratio < 2) ||
-        (pair.label === 'userText/userBubble' && pair.ratio < 1.5)),
-  )
+  const catastrophic = candidateContrast.pairs.find((pair) => {
+    if (pair.label === 'text/bg' || pair.label === 'text/bgCard') {
+      return pair.ratio === null || pair.ratio < 2
+    }
+    if (pair.label === 'userText/userBubble') {
+      return pair.ratio === null || pair.ratio < 1.5
+    }
+    return false
+  })
   if (catastrophic) {
-    throw new Error(
-      `Refusing to apply this change: ${catastrophic.label} contrast would be ${catastrophic.ratio!.toFixed(2)}:1, which makes text unreadable. Adjust the text or surface colors first.`,
-    )
+    const detail =
+      catastrophic.ratio === null
+        ? `${catastrophic.label} uses transparency, so its contrast cannot be measured; the text and background must be opaque.`
+        : `${catastrophic.label} contrast would be ${catastrophic.ratio.toFixed(2)}:1, which makes text unreadable. Adjust the text or surface colors first.`
+    throw new Error(`Refusing to apply this change: ${detail}`)
   }
   draftSessionAtom.set(next)
   const resolved = applySessionLive(next)
