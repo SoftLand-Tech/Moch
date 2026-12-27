@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { View, StyleSheet, Pressable } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 // BUG-133 pattern (scrollable forms): the key inputs must ride the IME —
@@ -9,6 +9,8 @@ import { router } from 'expo-router'
 import { useStore } from '@nanostores/react'
 import { Card, Field, GhostBtn, Pill, PrimaryBtn, Spinner, Txt } from '../../src/components/ui'
 import { showAlert } from '../../src/components/AlertDialog'
+import { OnboardingMochi } from '../../src/components/OnboardingMochi'
+import type { MochiStateName } from '../../src/components/mochi/mochiStates.gen'
 import { C, useStyles } from '../../src/lib/theme'
 import { useDir, useT } from '../../src/lib/strings'
 import { thinkerAtom } from '../../src/lib/thinker'
@@ -47,20 +49,27 @@ export default function ProvidersStep() {
     else if (router.canDismiss()) router.dismiss()
     else router.replace('/(tabs)/settings')
   }
+  const [mochiMood, setMochiMood] = useState<MochiStateName>('mochi-waiting-user')
+  const handleMood = useCallback((mood: MochiStateName) => {
+    setMochiMood(mood)
+  }, [])
   return (
     <SafeAreaView style={s.safe} edges={['top', 'bottom']}>
-      <View style={s.header}>
-        {inWizard ? (
-          <Txt
-            size={10.5}
-            weight="800"
-            color={C.accent}
-            style={[s.kicker, { letterSpacing: dir.rtl ? 0 : 0.84 }]}
-          >
-            {t('setup.providers.kicker')}
-          </Txt>
-        ) : null}
-        <Txt size={19} weight="800">{t('setup.providers.title')}</Txt>
+      <View style={[s.header, { flexDirection: dir.row }]}>
+        <View style={s.flex}>
+          {inWizard ? (
+            <Txt
+              size={10.5}
+              weight="800"
+              color={C.accent}
+              style={[s.kicker, { letterSpacing: dir.rtl ? 0 : 0.84 }]}
+            >
+              {t('setup.providers.kicker')}
+            </Txt>
+          ) : null}
+          <Txt size={19} weight="800">{t('setup.providers.title')}</Txt>
+        </View>
+        <OnboardingMochi state={mochiMood} size={58} />
       </View>
       <KeyboardAwareScrollView
         style={s.scroll}
@@ -71,7 +80,11 @@ export default function ProvidersStep() {
           {thinker === 'opencode' ? t('setup.providers.sub.opencode') : t('setup.providers.sub.moch')}
         </Txt>
 
-        {thinker === 'opencode' ? <OpencodeProviders /> : <MochProviders />}
+        {thinker === 'opencode' ? (
+          <OpencodeProviders onMoodChange={handleMood} />
+        ) : (
+          <MochProviders onMoodChange={handleMood} />
+        )}
 
         <View style={[s.actions, { flexDirection: dir.row }]}>
           <GhostBtn
@@ -91,7 +104,7 @@ export default function ProvidersStep() {
 }
 
 /** Moch thinker — the gateway's provider inventory + model.save_key flow. */
-function MochProviders() {
+function MochProviders({ onMoodChange }: { onMoodChange: (mood: MochiStateName) => void }) {
   const s = useStyles(makeS)
   const t = useT()
   const dir = useDir()
@@ -120,6 +133,13 @@ function MochProviders() {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const pickedProvider = (providers ?? []).find((p) => p.slug === picked) ?? null
+
+  useEffect(() => {
+    if (providers === null && !loadErr) onMoodChange('mochi-connecting')
+    else if (loadErr) onMoodChange('mochi-confused')
+    else if (saved || (providers ?? []).some((p) => !!p.authenticated)) onMoodChange('mochi-excited')
+    else onMoodChange('mochi-waiting-user')
+  }, [providers, loadErr, saved, onMoodChange])
 
   const save = async () => {
     if (!pickedProvider || busy || !key.trim()) return
@@ -245,7 +265,7 @@ function MochProviders() {
 }
 
 /** OpenCode thinker — the guest server's own integrations (free models need no key). */
-function OpencodeProviders() {
+function OpencodeProviders({ onMoodChange }: { onMoodChange: (mood: MochiStateName) => void }) {
   const s = useStyles(makeS)
   const t = useT()
   const dir = useDir()
@@ -302,6 +322,13 @@ function OpencodeProviders() {
   }
 
   const pickedRow = (rows ?? []).find((r) => r.id === picked)
+
+  useEffect(() => {
+    if (rows === null && !loadErr) onMoodChange('mochi-connecting')
+    else if (loadErr) onMoodChange('mochi-confused')
+    else if (saved || connected.length > 0 || (models !== null && models > 0)) onMoodChange('mochi-excited')
+    else onMoodChange('mochi-waiting-user')
+  }, [rows, loadErr, saved, connected.length, models, onMoodChange])
 
   if (rows === null && !loadErr) {
     return (
@@ -401,7 +428,13 @@ function OpencodeProviders() {
 
 const makeS = () => StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
-  header: { paddingTop: 14, paddingHorizontal: 16, paddingBottom: 6 },
+  header: {
+    paddingTop: 12,
+    paddingHorizontal: 16,
+    paddingBottom: 6,
+    alignItems: 'center',
+    gap: 12,
+  },
   kicker: { textTransform: 'uppercase' },
   scroll: { flex: 1 },
   scrollContent: { paddingTop: 10, paddingHorizontal: 14, paddingBottom: 28 },

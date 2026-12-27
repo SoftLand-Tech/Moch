@@ -4,6 +4,8 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { router } from 'expo-router'
 import { Card, Field, Kicker, Pill, PrimaryBtn, Spinner, Txt } from '../../src/components/ui'
+import { OnboardingMochi } from '../../src/components/OnboardingMochi'
+import { useReduceMotion } from '../../src/components/useReduceMotion'
 import { C, useStyles } from '../../src/lib/theme'
 import { useDir, useT } from '../../src/lib/strings'
 import { readAbout, saveAbout, setOnboarded } from '../../src/lib/aboutMe'
@@ -27,7 +29,13 @@ export default function About() {
   const [err, setErr] = useState<string | null>(null)
   const [notif, setNotif] = useState(false)
   const [battery, setBattery] = useState(false)
+  const [patDiscovered, setPatDiscovered] = useState(false)
   const thinker = thinkerAtom.get()
+  // Reduced motion swaps OnboardingMochi to a static mark and disables the
+  // press-and-hold pat entirely; the discovery hint would point at an
+  // interaction that cannot happen, so hide it for those users.
+  const reduceMotion = useReduceMotion()
+  const patAvailable = !reduceMotion
 
   // Prefill from the real on-phone profile (USER.md via moch.profile.about):
   // re-entering onboarding must not make the user retype what Moch knows.
@@ -77,19 +85,39 @@ export default function About() {
     router.replace('/(tabs)/chat')
   }
 
+  const mochiMood = busy ? 'mochi-excited' : patDiscovered ? 'mochi-wink' : 'mochi-greeting'
+
   return (
     <SafeAreaView style={s.safe} edges={['top', 'bottom']}>
-      <View style={s.header}>
-        <Txt
-          size={10.5}
-          weight="800"
-          color={C.accent}
-          style={[s.kicker, { letterSpacing: dir.rtl ? 0 : 0.84 }]}
-        >
-          {t('setup.about.kicker')}
-        </Txt>
-        <Txt size={19} weight="800">{t('setup.about.title')}</Txt>
-        <Txt size={11.5} color={C.textDim} style={s.sub}>{t('setup.about.sub')}</Txt>
+      <View style={[s.header, { flexDirection: dir.row }]}>
+        <View style={s.flex}>
+          <Txt
+            size={10.5}
+            weight="800"
+            color={C.accent}
+            style={[s.kicker, { letterSpacing: dir.rtl ? 0 : 0.84 }]}
+          >
+            {t('setup.about.kicker')}
+          </Txt>
+          <Txt size={19} weight="800">{t('setup.about.title')}</Txt>
+          <Txt size={11.5} color={C.textDim} style={s.sub}>{t('setup.about.sub')}</Txt>
+          {patAvailable ? (
+            <Txt
+              size={10.5}
+              color={patDiscovered ? C.accentText : C.textFaint}
+              style={s.patHint}
+            >
+              {patDiscovered ? t('setup.mochi.patEnjoy') : t('setup.mochi.patHint')}
+            </Txt>
+          ) : null}
+        </View>
+        <OnboardingMochi
+          state={mochiMood}
+          size={70}
+          patEnabled={patAvailable}
+          accessibilityLabel={t('setup.mochi.patA11y')}
+          onPatDiscovered={() => setPatDiscovered(true)}
+        />
       </View>
 
       <KeyboardAwareScrollView
@@ -180,9 +208,16 @@ export default function About() {
 
 const makeS = () => StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
-  header: { paddingTop: 14, paddingHorizontal: 16, paddingBottom: 6 },
+  header: {
+    paddingTop: 12,
+    paddingHorizontal: 16,
+    paddingBottom: 6,
+    alignItems: 'center',
+    gap: 12,
+  },
   kicker: { textTransform: 'uppercase' },
   sub: { marginTop: 2 },
+  patHint: { marginTop: 4 },
   scroll: { flex: 1 },
   scrollContent: { paddingTop: 10, paddingHorizontal: 14, paddingBottom: 32 },
   kickerFirst: { marginTop: 2 },

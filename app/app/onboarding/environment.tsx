@@ -13,6 +13,7 @@ import {
   Txt,
 } from '../../src/components/ui'
 import { showAlert } from '../../src/components/AlertDialog'
+import { OnboardingMochi } from '../../src/components/OnboardingMochi'
 import { C, useStyles } from '../../src/lib/theme'
 import { useDir, useT } from '../../src/lib/strings'
 import {
@@ -379,18 +380,29 @@ export default function Environment() {
           : t('common.continue')
       : t('setup.env.btn.installContinue')
 
+  const mochiMood = busy
+    ? 'mochi-terminal'
+    : error || failures.length > 0
+      ? 'mochi-confused'
+      : guestReady
+        ? 'mochi-success'
+        : 'mochi-idea'
+
   return (
     <SafeAreaView style={s.safe} edges={['top', 'bottom']}>
-      <View style={s.header}>
-        <Txt
-          size={10.5}
-          weight="800"
-          color={C.accent}
-          style={[s.kicker, { letterSpacing: dir.rtl ? 0 : 0.84 }]}
-        >
-          {t('setup.env.kicker')}
-        </Txt>
-        <Txt size={19} weight="800">{t('setup.env.title')}</Txt>
+      <View style={[s.header, { flexDirection: dir.row }]}>
+        <View style={s.flex}>
+          <Txt
+            size={10.5}
+            weight="800"
+            color={C.accent}
+            style={[s.kicker, { letterSpacing: dir.rtl ? 0 : 0.84 }]}
+          >
+            {t('setup.env.kicker')}
+          </Txt>
+          <Txt size={19} weight="800">{t('setup.env.title')}</Txt>
+        </View>
+        <OnboardingMochi state={mochiMood} size={58} />
       </View>
 
       <ScreenScroll contentContainerStyle={s.scrollContent}>
@@ -604,7 +616,13 @@ export default function Environment() {
 
 const makeS = () => StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
-  header: { paddingTop: 14, paddingHorizontal: 16, paddingBottom: 6 },
+  header: {
+    paddingTop: 12,
+    paddingHorizontal: 16,
+    paddingBottom: 6,
+    alignItems: 'center',
+    gap: 12,
+  },
   kicker: { textTransform: 'uppercase' },
   scrollContent: { paddingBottom: 28 },
   flex: { flex: 1 },
