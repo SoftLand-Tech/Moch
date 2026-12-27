@@ -1,0 +1,211 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_snapshot",
+      "description": "Read the current Android screen as a pruned Accessibility list of visible elements.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "full": {
+            "type": "boolean",
+            "description": "Include non-interactive text labels when true."
+          }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_tap",
+      "description": "Tap a UI element by its visible label/text from the screen, or by normalized coordinates (0.0 to 1.0) only for unlabeled canvas/WebView screens.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "Exact visible text or label of the button, row, switch, tab, or FAB to tap (without the type prefix like 'Row:' or 'Button:')."
+          },
+          "x": {
+            "type": "number",
+            "description": "Optional normalized horizontal coordinate between 0.0 and 1.0 for unlabeled canvas/WebView views."
+          },
+          "y": {
+            "type": "number",
+            "description": "Optional normalized vertical coordinate between 0.0 and 1.0 for unlabeled canvas/WebView views."
+          }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_type",
+      "description": "Type text into an input field identified by its visible label/hint.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "Visible label or hint of the text input field (without 'Input:')."
+          },
+          "text": {
+            "type": "string",
+            "description": "Exact query or text to type into the field."
+          },
+          "submit": {
+            "type": "boolean",
+            "description": "Press Enter/Search after typing."
+          },
+          "clear": {
+            "type": "boolean",
+            "description": "Clear existing text before typing."
+          }
+        },
+        "required": ["target", "text"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_scroll",
+      "description": "Scroll the current screen in the given direction.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": ["up", "down", "left", "right"],
+            "description": "Direction to reveal more content."
+          },
+          "amount": {
+            "type": "string",
+            "enum": ["small", "medium", "large"],
+            "description": "Scroll distance. Defaults to medium."
+          }
+        },
+        "required": ["direction"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_back",
+      "description": "Press the Android system Back action.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_home",
+      "description": "Return to the Android home screen.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_launch_app",
+      "description": "Open an installed Android app by display name.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Human-readable app name such as Settings, YouTube, Maps, or WhatsApp."
+          }
+        },
+        "required": ["app_name"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_press",
+      "description": "Trigger a system key or panel action.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": ["enter", "delete", "recent_apps", "notifications", "quick_settings"],
+            "description": "Key or system panel to press."
+          }
+        },
+        "required": ["key"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_wait",
+      "description": "Wait briefly for an app or screen transition to finish loading.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "seconds": {
+            "type": "number",
+            "description": "Duration to wait, between 0.5 and 10 seconds."
+          }
+        },
+        "required": ["seconds"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_request_handoff",
+      "description": "Pause execution and ask the user to take over or confirm before any risky, irreversible, or protected action (payments, transfers, sending messages/emails/posts, deletions, uninstalls, passwords, PINs, CVVs, OTPs, 2FA, banking, crypto, or FLAG_SECURE screens).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Short plain explanation of what the user needs to approve or enter."
+          },
+          "risk_level": {
+            "type": "string",
+            "enum": ["confirm", "sensitive", "secure_screen"],
+            "description": "confirm = approve action (send/delete/buy/pay/uninstall); sensitive = login/password/PIN/OTP/2FA/permissions; secure_screen = FLAG_SECURE/banking/crypto/wallet."
+          }
+        },
+        "required": ["reason", "risk_level"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "phone_done",
+      "description": "Mark the user's task complete once the requested screen state has already been achieved.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "description": "Concise confirmation of what was completed."
+          }
+        },
+        "required": ["summary"]
+      }
+    }
+  }
+]
