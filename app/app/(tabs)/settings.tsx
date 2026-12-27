@@ -707,6 +707,15 @@ function SettingsInner() {
           />
           <Row
             style={s.rowTall}
+            lead={<IconTile name="smartphone" size="md" />}
+            title={t('mobile.settings.row')}
+            subtitle={t('mobile.settings.row.sub')}
+            chevron
+            onPress={() => router.push('/mobile-control')}
+            accessibilityLabel={t('mobile.settings.row')}
+          />
+          <Row
+            style={s.rowTall}
             lead={<IconTile name="hard-drive" size="md" />}
             title={t('settings.row.linux')}
             end={<DataChip>{linuxValue}</DataChip>}

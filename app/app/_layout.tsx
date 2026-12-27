@@ -14,6 +14,8 @@ import { AnimatedSplash } from '../src/components/AnimatedSplash'
 import { AlertDialogHost, showAlert } from '../src/components/AlertDialog'
 import { SessionToasts } from '../src/components/SessionToasts'
 import { BrowserHandoffPrompt } from '../src/components/BrowserHandoffPrompt'
+import { MobileHandoffPrompt } from '../src/components/MobileHandoffPrompt'
+import { MobilePttController } from '../src/components/MobilePttController'
 import { Spinner } from '../src/components/ui'
 import {
   isConnected as isConnectedAtom, connectionState, loadSavedConfig,
@@ -434,6 +436,7 @@ export default function RootLayout() {
         <Stack.Screen name="onboarding/environment" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding/providers" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding/about" options={{ headerShown: false }} />
+        <Stack.Screen name="mobile-control" options={{ headerShown: false }} />
       </Stack>
       {/* Boot notice — deliberately NOT a full-screen veil. The app is fully
           usable while the agent boots (terminal, browser, drafts, and the
@@ -490,6 +493,10 @@ export default function RootLayout() {
       {/* Browser tool handoff (login / CAPTCHA / destructive confirmation):
           one global prompt above every screen, mounted once per root branch. */}
       <BrowserHandoffPrompt />
+      {/* Mobile Control safety gate: takeover / approve prompt from the
+          accessibility relay, plus the floating pill's push-to-talk listener. */}
+      <MobileHandoffPrompt />
+      <MobilePttController />
     </View>
     {splash}
     </KeyboardProvider>
