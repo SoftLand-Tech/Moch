@@ -491,6 +491,10 @@ fn spawn_hermes_proot(cfg: &RuntimeConfig, token: &str) -> Result<libc::pid_t, S
         None => String::new(),
     };
     extras.insert("MOCH_BROWSER_MCP_URL".to_string(), mcp_url);
+    // Belt and braces: a supervised restart also recreates the mobile MCP if
+    // the host record/state was lost; it is idempotent and writes the shared
+    // registry entry the Python boot reads.
+    let _ = crate::mobile_mcp::start_in(&cfg.hermes_home, cfg.host_pid);
     extras.insert(
         "MOCH_CONTROL_URL".to_string(),
         format!("http://127.0.0.1:{}", cfg.control_port),
@@ -868,6 +872,10 @@ pub fn start_hermes_gateway_async() -> bool {
     if !guest_installed(&cfg) {
         return false;
     }
+    // Mobile Control's MCP server is host-side; start it before the gateway so
+    // its host record is in mcp-hub.json when the Python boot projects host
+    // servers into Hermes config (moch-mobile shares the whole phone surface).
+    let _ = crate::mobile_mcp::start_in(&cfg.hermes_home, cfg.host_pid);
     let mut started_lock = boot_thread_lock().lock().unwrap();
     if *started_lock {
         return true;
