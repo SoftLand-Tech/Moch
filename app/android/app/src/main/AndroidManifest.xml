@@ -106,6 +106,15 @@
         <category android:name="android.intent.category.DEFAULT"/>
         <data android:mimeType="image/*"/>
       </intent-filter>
+      <!-- Highlight-to-Moch (PROCESS_TEXT): selected text from any app opens
+           the quick action sheet in chat.tsx (ShareInModule.kt relay →
+           src/lib/shareIn.ts inbox → ProcessTextSheet). Hand-added to the
+           prebuilt manifest — preserve on prebuild regeneration. -->
+      <intent-filter android:label="Ask Moch">
+        <action android:name="android.intent.action.PROCESS_TEXT"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="text/plain"/>
+      </intent-filter>
     </activity>
   </application>
 </manifest>

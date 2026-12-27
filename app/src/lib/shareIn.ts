@@ -33,6 +33,8 @@ export interface SharedFile {
   mime?: string
 }
 
+export type ShareInSource = 'send' | 'process_text'
+
 export interface SharedPayload {
   text: string
   subject: string
@@ -41,6 +43,12 @@ export interface SharedPayload {
    *  an alert by the composer; never silently dropped. */
   skipped: number
   at: number
+  /** Origin intent: 'process_text' opens ProcessTextSheet instead of merging
+   *  blindly into the draft. */
+  source?: ShareInSource
+  /** For ACTION_PROCESS_TEXT: defaults to true (conservative) so in-place
+   *  replace is only offered when the caller explicitly marked text editable. */
+  readOnly?: boolean
 }
 
 /** The one share awaiting pickup by the chat composer; null when none. */
@@ -62,13 +70,16 @@ export function normalizeSharedPayload(raw: SharedPayload | null | undefined): S
         .slice(0, MAX_ATTACHMENTS)
     : []
   const skipped = Math.max(0, Math.trunc(Number(raw.skipped) || 0))
+  const source: ShareInSource = raw.source === 'process_text' ? 'process_text' : 'send'
   if (!text && !subject && files.length === 0) return null
   return {
     text,
     subject,
-    files,
+    files: source === 'process_text' ? [] : files,
     skipped,
     at: Number(raw.at) || Date.now(),
+    source,
+    ...(source === 'process_text' ? { readOnly: raw.readOnly === false ? false : true } : {}),
   }
 }
 
@@ -91,7 +102,11 @@ export function ackShareIn(): void {
 
 // ── Native surface (lazy; injectable for tests) ────────────────────────────
 
-type NativeShareIn = { take(): Promise<SharedPayload | null> }
+type NativeShareIn = {
+  take(): Promise<SharedPayload | null>
+  finishProcessText?(text: string): Promise<boolean>
+  clearProcessText?(): void
+}
 type EmitterLike = { addListener(name: string, cb: () => void): { remove(): void } }
 
 let nativeOverride: NativeShareIn | null = null
@@ -123,6 +138,34 @@ async function emitter(): Promise<EmitterLike | null> {
     return rn.DeviceEventEmitter ?? null
   } catch {
     return null
+  }
+}
+
+/**
+ * Ask the native module to return replacement text to an ACTION_PROCESS_TEXT
+ * caller. Resolves false when read-only, unsupported, or when no caller
+ * result channel exists (so JS can copy to clipboard honestly instead).
+ */
+export async function replaceProcessText(text: string): Promise<boolean> {
+  const clipped = text.slice(0, SHARED_TEXT_MAX)
+  if (!clipped.trim()) return false
+  try {
+    const n = await nativeModule()
+    if (!n?.finishProcessText) return false
+    return !!(await n.finishProcessText(clipped))
+  } catch (err) {
+    log('warn', 'shareIn', `finishProcessText failed: ${err instanceof Error ? err.message : String(err)}`)
+    return false
+  }
+}
+
+/** Clear active native ACTION_PROCESS_TEXT state when ProcessTextSheet closes. */
+export async function clearProcessTextState(): Promise<void> {
+  try {
+    const n = await nativeModule()
+    n?.clearProcessText?.()
+  } catch {
+    // Non-fatal: the next capture resets it too.
   }
 }
 
