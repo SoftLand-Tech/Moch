@@ -28,6 +28,9 @@ export interface MobileControlStatus {
   /** 'Display over other apps' (SYSTEM_ALERT_WINDOW) granted: the Android 10+
    * background-activity-start exemption used to launch apps while backgrounded. */
   displayOverOtherApps?: boolean
+  /** Android 10+ requires SYSTEM_ALERT_WINDOW (or a visible window) to launch
+   * activities while backgrounded. */
+  backgroundLaunchNeedsOverlay?: boolean
 }
 
 export interface MobileApp {

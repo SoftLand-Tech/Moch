@@ -36,6 +36,7 @@ import {
   openMobileAccessibilitySettings,
   openMobileAppDetailsSettings,
   openMobileDisplayOverOtherAppsSettings,
+  isMobileDisplayOverOtherApps,
   setMobileControlEnabled,
   setMobileOverlayEnabled,
   setMobilePolicyMode,
@@ -188,7 +189,15 @@ export function MobileControlSettings() {
   }
 
   const startGoal = async () => {
-    if (status?.displayOverOtherApps === false) {
+    // Read the permission live: the status poll may be up to 5 s stale right
+    // after the user returns from Android's permission screen.
+    let granted = status?.displayOverOtherApps
+    try {
+      granted = await isMobileDisplayOverOtherApps()
+    } catch {
+      // keep the polled value
+    }
+    if (status?.backgroundLaunchNeedsOverlay !== false && granted === false) {
       await showAlert(
         t('mobile.overlayPerm.neededTitle'),
         t('mobile.overlayPerm.neededBody'),
