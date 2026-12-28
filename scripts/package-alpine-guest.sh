@@ -26,9 +26,9 @@ set -euo pipefail
 # ── Licensing / corresponding source ────────────────────────────────────────
 # The bundle redistributes separately-built binaries (mere aggregation; Moch
 # links nothing against them and modifies none of them):
-#   • proot 5.1.107.105 — GPL-2.0-or-later (STMicroelectronics / Termux).
+#   • proot 5.1.107.106 — GPL-2.0-or-later (STMicroelectronics / Termux).
 #     License: embedded/licenses/proot-COPYING.
-#     Source: https://github.com/termux/proot/tree/v5.1.107.105
+#     Source: https://github.com/termux/proot/tree/v5.1.107.106
 #   • libtalloc 2.6.0 — LGPL-3.0-or-later (Samba team).
 #     License: embedded/licenses/LGPL-3.0.txt.
 #     Source: https://www.samba.org/ftp/talloc/talloc-2.6.0.tar.gz
@@ -52,8 +52,8 @@ ALPINE_SHA256="36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4"
 # way). When it does, bump it here, in app/rust-runtime/src/linux_env.rs, in
 # app/python-runtime/moch/linux_env.py and in embedded/vendor-proot-loader.sh
 # together; the hash comes from Termux's own Packages index.
-PROOT_URL="https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.105_aarch64.deb"
-PROOT_SHA256="da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439"
+PROOT_URL="https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.106_aarch64.deb"
+PROOT_SHA256="0ac16044ed235e085e9f18ad834ae96220ef46d60a81449b60a65aa18de7c5fa"
 LIBTALLOC_URL="https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/libtalloc_2.6.0_aarch64.deb"
 LIBTALLOC_SHA256="9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d"
 SHMEM_URL="https://packages.termux.dev/apt/termux-main/pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb"
