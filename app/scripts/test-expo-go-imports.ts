@@ -54,7 +54,7 @@ function stub(name: string, value: unknown): void {
 // Node has no such loader, so stand one in (routes may require images).
 const pngLoad = load._load
 load._load = function (id: string, parent: unknown, isMain: boolean): unknown {
-  if (id.endsWith('.png')) return { __metroAsset: true, uri: id }
+  if (/\.(png|jpe?g|webp|gif)$/i.test(id)) return { __metroAsset: true, uri: id }
   return pngLoad.call(this, id, parent, isMain)
 }
 
@@ -99,6 +99,7 @@ stub('react-native', {
     absoluteFillObject: {},
   },
   Animated: {
+    createAnimatedComponent: (component: unknown) => component,
     Value: class {
       interpolate() { return {} }
       setValue() {}
@@ -255,6 +256,7 @@ const routes = [
   'app/(tabs)/agent.tsx',
   'app/(tabs)/settings.tsx',
   'app/(tabs)/browser.tsx',
+  'app/(tabs)/themes.tsx',
   'app/(tabs)/terminal.tsx',
   'app/(tabs)/fleet.tsx',
   'app/(tabs)/automations.tsx',

@@ -73,8 +73,9 @@ import { ttsPlaying, voiceBusy } from '../../lib/voice'
 export const mochiCommitted = atom<MochiStateName>('mochi')
 
 const MIN_HOLD_MS = 900
-/** How long a finger must stay down before the hold becomes a pat. */
-const PAT_DELAY_MS = 500
+export const PAT_DELAY_MS = 500
+export const PAT_COMBO_COUNT = 3
+export const PAT_COMBO_WINDOW_MS = 6_000
 const DEEP_THINKING_MS = 10_000
 const IDEA_AFTER_THINKING_MS = 3_000
 const THANK_YOU_WINDOW_MS = 60_000
@@ -85,11 +86,43 @@ const CELEBRATION_TURN_MS = 30_000
 const TERMINAL_TOOL_RE = /bash|shell|command|exec|script|terminal|cmd/i
 const READING_TOOL_RE = /web|fetch|read|browse|search|crawl|scrape|docs?/i
 
-/** Verbatim from the state map. NOTE: \b is ASCII-only in JS, so the bare
- * 'شكرا' alternative only matches when surrounded by ASCII word chars — a
- * Latin-script neighbor. Flagged for the artist/i18n pass. */
-const THANK_YOU_RE = /\b(thanks|thank you|thx|ty|shokran|شكرا)\b/i
-const SHY_RE = /\b(good (job|bot|work)|nice|awesome|amazing|perfect|love (it|you)|❤️|😍|🔥)\b/iu
+/**
+ * Multilingual thank-you / praise matchers (EN, AR, FR, ZH).
+ * Uses Unicode letter/digit boundaries instead of ASCII `\b` so Arabic words
+ * like `شكرا` match cleanly without Latin neighbors, and matches CJK phrases
+ * directly since Chinese text has no word spaces.
+ */
+export const THANK_YOU_RE =
+  /(?:^|[^\p{L}\p{N}_])(?:thanks|thank you|thx|ty|shokran|merci beaucoup|merci|شكر[\u064B-\u065F]*ا|مشكور|تسلم|يعطيك العافية|متشكر)(?:$|[^\p{L}\p{N}_])|谢谢|多谢|感谢|谢啦/iu
+export const SHY_RE =
+  /(?:^|[^\p{L}\p{N}_])(?:good (?:job|bot|work)|nice|awesome|amazing|perfect|love (?:it|you)|bravo|super|parfait|g[eé]nial|bien jou[eé]|j'adore|عمل رائع|ممتاز|رائع|أحسنت|احسنت|برافو|مبدع|مذهل|هايل|عاش)(?:$|[^\p{L}\p{N}_])|太棒了|真棒|厉害|太好了|干得好|好棒|完美|好可爱|爱你|❤️|😍|🔥/iu
+
+export function matchMochiSentReaction(text: string): 'mochi-thank-you' | 'mochi-shy' | null {
+  if (THANK_YOU_RE.test(text)) return 'mochi-thank-you'
+  if (SHY_RE.test(text)) return 'mochi-shy'
+  return null
+}
+
+export interface PatComboResult {
+  timestamps: number[]
+  triggered: boolean
+}
+
+/**
+ * Pure 3× head-pat bow combo tracker. Call only after a completed held pat
+ * (>= PAT_DELAY_MS). Quick taps never enter this tracker.
+ */
+export function recordPatCombo(
+  timestamps: readonly number[],
+  now: number,
+  windowMs = PAT_COMBO_WINDOW_MS,
+  required = PAT_COMBO_COUNT,
+): PatComboResult {
+  const recent = timestamps.filter((t) => now - t >= 0 && now - t <= windowMs)
+  recent.push(now)
+  if (recent.length >= required) return { timestamps: [], triggered: true }
+  return { timestamps: recent, triggered: false }
+}
 
 interface Moment {
   state: MochiStateName
@@ -204,11 +237,14 @@ export function useMochiState({ recording, activityKey }: { recording: boolean; 
   const prevDetachedRef = useRef<boolean | null>(null)
   const lastThankShyAtRef = useRef(0)
   const patTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const patComboRef = useRef<number[]>([])
+  const winkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // A pat is a HELD press, not a touch: the first PAT_DELAY_MS of a hold
   // keep the current state (idle keeps breathing); only then does T0 take
   // over. Release before the threshold = never patted.
   useEffect(() => () => {
     if (patTimerRef.current) clearTimeout(patTimerRef.current)
+    if (winkTimerRef.current) clearTimeout(winkTimerRef.current)
   }, [])
   const ideaRef = useRef({ turnKey: '', thinkingSince: 0, fired: false })
 
@@ -366,18 +402,11 @@ export function useMochiState({ recording, activityKey }: { recording: boolean; 
     if (!sentAtom) return
     if (sentAtom.sid !== activeSession.get()) return
     const now = Date.now()
-    if (THANK_YOU_RE.test(sentAtom.text)) {
-      if (now - lastThankShyAtRef.current >= THANK_YOU_WINDOW_MS) {
-        lastThankShyAtRef.current = now
-        pushMoment('mochi-thank-you')
-        return
-      }
-    } else if (SHY_RE.test(sentAtom.text)) {
-      if (now - lastThankShyAtRef.current >= THANK_YOU_WINDOW_MS) {
-        lastThankShyAtRef.current = now
-        pushMoment('mochi-shy')
-        return
-      }
+    const reaction = matchMochiSentReaction(sentAtom.text)
+    if (reaction && now - lastThankShyAtRef.current >= THANK_YOU_WINDOW_MS) {
+      lastThankShyAtRef.current = now
+      pushMoment(reaction)
+      return
     }
     pushMoment('mochi-task-received')
   }, [sentAtom, pushMoment])
@@ -479,9 +508,16 @@ export function useMochiState({ recording, activityKey }: { recording: boolean; 
   // reset — Mochi keeps whatever animation he is running (working, sleeping,
   // …). Only a hold past PAT_DELAY_MS becomes a pat, and only a real pat
   // counts as interaction (wakes sleepers, ends with the release spring).
+  // Three completed pats within PAT_COMBO_WINDOW_MS trigger the secret bow
+  // combo: `mochi-excited` followed by `mochi-wink`. Animation only — zero
+  // haptics anywhere on Mochi.
   const onPressIn = useCallback(() => {
     patTimerRef.current = setTimeout(() => {
       patTimerRef.current = null
+      if (winkTimerRef.current) {
+        clearTimeout(winkTimerRef.current)
+        winkTimerRef.current = null
+      }
       pattingRef.current = true
       noteActivity()
       evaluate()
@@ -497,11 +533,24 @@ export function useMochiState({ recording, activityKey }: { recording: boolean; 
     pattingRef.current = false
     if (wasPatting) {
       noteActivity()
-      // The pat ends with the dough SPRINGING back, not a hard cut: the
-      // release state is a 0.55s one-shot whose 0% frame is exactly the held
-      // squish pose (T3 moment; entry bypasses the dwell because we're exiting
-      // head-pat, and it expires straight into the next waterfall state).
-      pushMoment('mochi-head-pat-release')
+      const combo = recordPatCombo(patComboRef.current, Date.now())
+      patComboRef.current = combo.timestamps
+      if (combo.triggered) {
+        if (winkTimerRef.current) clearTimeout(winkTimerRef.current)
+        pushMoment('mochi-excited')
+        const excitedMs = Math.round((loopsFor['mochi-excited'] ?? 1) * momentLoopSec('mochi-excited') * 1000)
+        winkTimerRef.current = setTimeout(() => {
+          winkTimerRef.current = null
+          pushMoment('mochi-wink')
+          evaluate()
+        }, excitedMs)
+      } else {
+        // The pat ends with the dough SPRINGING back, not a hard cut: the
+        // release state is a 0.55s one-shot whose 0% frame is exactly the held
+        // squish pose (T3 moment; entry bypasses the dwell because we're exiting
+        // head-pat, and it expires straight into the next waterfall state).
+        pushMoment('mochi-head-pat-release')
+      }
     }
     evaluate()
   }, [noteActivity, evaluate, pushMoment])

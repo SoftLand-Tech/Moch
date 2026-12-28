@@ -1150,13 +1150,24 @@ export function Sidebar({
         end={
           <>
             {item.mochis ? (
-              <View
-                style={[s.mochiRunRow, { flexDirection: dir.row }]}
+              <Pressable
+                hitSlop={8}
+                accessibilityRole="button"
                 accessibilityLabel={
                   item.mochis === 1
                     ? tr('sidebar.running.one')
                     : tr('sidebar.running.many', { n: item.mochis })
                 }
+                onPress={(e) => {
+                  e?.stopPropagation?.()
+                  if (!ocMode) {
+                    onClose()
+                    router.navigate('/(tabs)/automations' as never)
+                  } else {
+                    go(item.key)
+                  }
+                }}
+                style={({ pressed }) => [s.mochiRunRow, { flexDirection: dir.row }, pressed && s.mochiRunPressed]}
               >
                 {Array.from({ length: Math.min(item.mochis, 3) }).map((_, i) => (
                   <Image
@@ -1170,7 +1181,7 @@ export function Sidebar({
                     +{item.mochis - 3}
                   </Txt>
                 ) : null}
-              </View>
+              </Pressable>
             ) : null}
             {item.badge ? (
               <View style={[s.navBadge, item.key === 'inbox' ? s.navBadgeAmber : s.navBadgeTint]}>
@@ -1623,7 +1634,7 @@ function makeDialogStyles() {
       justifyContent: 'center',
       backgroundColor: C.red,
     },
-    dialogBtnDangerText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+    dialogBtnDangerText: { color: C.onDanger, fontSize: 13, fontWeight: '700' },
   } satisfies Record<string, ViewStyle | TextStyle>
 }
 
@@ -1657,7 +1668,7 @@ const makeS = () => StyleSheet.create({
     bottom: 0,
     backgroundColor: C.bgCard,
     overflow: 'hidden',
-    shadowColor: '#000',
+    shadowColor: C.shadow,
     shadowOpacity: 0.45,
     shadowRadius: 40,
     shadowOffset: { width: 12, height: 0 },
@@ -1735,7 +1746,8 @@ const makeS = () => StyleSheet.create({
   rowPressed: { backgroundColor: C.bgHover },
 
   // Running-automation mini-Mochis on a Tools row.
-  mochiRunRow: { alignItems: 'center' },
+  mochiRunRow: { alignItems: 'center', minHeight: 28, paddingHorizontal: 4, borderRadius: 99 },
+  mochiRunPressed: { opacity: 0.7 },
   mochiMini: { width: 16, height: 16, resizeMode: 'contain' },
   mochiMiniOverlap: { marginLeft: -5 },
   mochiMiniOverlapRtl: { marginRight: -5 },
@@ -1763,10 +1775,8 @@ const makeS = () => StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 10,
     backgroundColor: C.amberSoft,
-    // The mockup's amber hairline (rgba(245,165,36,0.28)); amber is identical
-    // in both themes, so this literal is theme-safe.
     borderWidth: 1,
-    borderColor: 'rgba(245,165,36,0.28)',
+    borderColor: C.amberBorder,
   },
   pendingBody: { flex: 1, minWidth: 0 },
 
@@ -1791,7 +1801,7 @@ const makeS = () => StyleSheet.create({
     bottom: 0,
     justifyContent: 'center',
   },
-  menuScrim: { backgroundColor: 'rgba(0,0,0,0.28)' },
+  menuScrim: { backgroundColor: C.scrimSoft },
   menuCard: {
     position: 'absolute',
     width: 240,
@@ -1800,7 +1810,7 @@ const makeS = () => StyleSheet.create({
     borderWidth: 1,
     borderColor: C.border,
     paddingVertical: 6,
-    shadowColor: '#000000',
+    shadowColor: C.shadow,
     shadowOpacity: 0.45,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 10 },

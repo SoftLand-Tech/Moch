@@ -163,6 +163,8 @@ def _prepare_home(home: Path) -> None:
     # `moch-browser` MCP server; the host starts it before this process is
     # spawned and passes its URL in MOCH_BROWSER_MCP_URL, which the gateway
     # applies right before it starts serving (moch.browser_gate.arm_from_env).
+    # The same applies to the host's `moch-theme` server via MOCH_THEME_MCP_URL
+    # (moch.theme_gate.arm_from_env).
     tempfile.tempdir = None
 
 
