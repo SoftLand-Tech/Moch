@@ -26,8 +26,8 @@ set -euo pipefail
 
 TERMUX_BASE="https://packages.termux.dev/apt/termux-main/pool/main"
 DEB_URL="${TERMUX_BASE}/p/proot/proot_5.1.107.106_aarch64.deb"
-LOADER_SHA256="1da54355333cca3fb6ee10e3b82a24df24fb230c99241ce83809bf9e240609b5"
-LOADER_SIZE=18136
+LOADER_SHA256="ef18c93524913172a5858f62945233c31a63e729ff21635a797a2703dba003a2"
+LOADER_SIZE=18160
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DST="$ROOT/app/android/app/src/main/jniLibs/arm64-v8a/libproot-loader.so"
