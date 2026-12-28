@@ -710,7 +710,7 @@ function SessionDot({ status }: { status?: RowStatus }) {
 
 const makeS = () => StyleSheet.create({
   frame: { flex: 1, backgroundColor: C.bg },
-  root: { flex: 1, backgroundColor: C.bg },
+  root: { flex: 1 },
   header: { paddingHorizontal: 14, paddingTop: 10 },
   searchRow: { alignItems: 'center', gap: 7, marginBottom: 10 },
   // [12] active-project filter chip.
@@ -734,7 +734,7 @@ const makeS = () => StyleSheet.create({
   banner: {
     backgroundColor: C.amberSoft,
     borderWidth: 1,
-    borderColor: 'rgba(245,165,36,0.32)',
+    borderColor: C.amberBorder,
     borderRadius: 12,
     paddingVertical: 9,
     paddingHorizontal: 12,

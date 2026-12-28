@@ -251,6 +251,7 @@ object MobileRelay {
           .put("hasPassword", r.hasPassword)
           .put("width", r.width)
           .put("height", r.height)
+          .put("ownApp", r.ownApp)
           .put("error", r.message ?: JSONObject.NULL)
       }
       "/tap" -> {

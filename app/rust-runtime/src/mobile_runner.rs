@@ -18,7 +18,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -27,15 +27,18 @@ pub const MODEL_FILE: &str = "moch-fg270m-q8_0.gguf";
 pub const RUNNER_PORT: u16 = 9337;
 const LOG_FILE: &str = "llama-server.log";
 const INSTALL_HINT: &str =
-    "llama-server is not available in the Linux guest. Open Terminal and install a llama.cpp build \
-(package `llama.cpp` on Alpine, or a user-built aarch64 `llama-server` on PATH), then press Start again.";
+    "llama-server was not found in the Linux guest. Alpine 3.22 has no llama.cpp package, so build it once in Moch Terminal: \
+apk add --no-cache build-base cmake git libstdc++ libgomp && git clone --depth 1 https://github.com/ggml-org/llama.cpp /workspace/llama.cpp && \
+cmake -S /workspace/llama.cpp -B /workspace/llama.cpp/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF && \
+cmake --build /workspace/llama.cpp/build -j2 --target llama-server && install -m755 /workspace/llama.cpp/build/bin/llama-server /usr/local/bin/llama-server";
 
-static CHILD: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
 static RUN_PID: AtomicI32 = AtomicI32::new(0);
 static SERVER_PATH: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+/// Why the last supervisor thread saw its llama-server exit (for the UI).
+static LAST_EXIT: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
-fn child_lock() -> &'static Mutex<Option<Child>> {
-    CHILD.get_or_init(|| Mutex::new(None))
+fn last_exit_lock() -> &'static Mutex<Option<String>> {
+    LAST_EXIT.get_or_init(|| Mutex::new(None))
 }
 
 fn server_path_cache() -> &'static Mutex<Option<String>> {
@@ -96,6 +99,12 @@ fn known_server_path(cfg: &RuntimeConfig) -> Option<String> {
             return Some(format!("/{rel}"));
         }
     }
+    // Common source-build location inside the bind-mounted workspace.
+    for rel in ["llama.cpp/build/bin/llama-server", "llama.cpp/build/bin/llama-cli"] {
+        if cfg.workspace_dir.join(rel).is_file() {
+            return Some(format!("/workspace/{rel}"));
+        }
+    }
     if let Ok(cache) = server_path_cache().lock() {
         if let Some(path) = cache.as_ref() {
             return Some(path.clone());
@@ -126,6 +135,10 @@ fn probe_server_path(cfg: &RuntimeConfig) -> Option<String> {
 
 fn server_present(cfg: &RuntimeConfig, probe: bool) -> Option<String> {
     known_server_path(cfg).or_else(|| if probe { probe_server_path(cfg) } else { None })
+}
+
+fn log_tail_hint(cfg: &RuntimeConfig) -> String {
+    format!("See the log tail below or {}", log_path(cfg).display())
 }
 
 fn log_tail(cfg: &RuntimeConfig, max: usize) -> String {
@@ -178,20 +191,22 @@ fn kill_pid(pid: i32) {
     }
 }
 
-fn health_ok() -> bool {
+/// llama-server answers /health with 200 when ready and 503 while it is still
+/// loading the model. Both mean the process is alive; only 200 means usable.
+fn health_code() -> u16 {
     let addr = match format!("127.0.0.1:{RUNNER_PORT}").parse() {
         Ok(a) => a,
-        Err(_) => return false,
+        Err(_) => return 0,
     };
     let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(400)) {
         Ok(s) => s,
-        Err(_) => return false,
+        Err(_) => return 0,
     };
     let _ = stream.set_read_timeout(Some(Duration::from_millis(600)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
     let req = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
     if stream.write_all(req.as_bytes()).is_err() {
-        return false;
+        return 0;
     }
     let mut buf = [0u8; 256];
     let n = stream.read(&mut buf).unwrap_or(0);
@@ -200,8 +215,11 @@ fn health_ok() -> bool {
         .next()
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|code| code.parse::<u16>().ok())
-        .map(|code| code == 200)
-        .unwrap_or(false)
+        .unwrap_or(0)
+}
+
+fn health_ok() -> bool {
+    health_code() == 200
 }
 
 /// The status JSON the RN settings screen and the controller both read.
@@ -217,9 +235,11 @@ pub fn status_value(cfg: &RuntimeConfig) -> Value {
             pid = stored;
         }
     }
+    let code = health_code();
     json!({
         "ok": true,
-        "running": health_ok(),
+        "running": code == 200,
+        "starting": code == 503,
         "port": RUNNER_PORT,
         "baseUrl": format!("http://127.0.0.1:{RUNNER_PORT}/v1"),
         "pid": pid,
@@ -231,6 +251,8 @@ pub fn status_value(cfg: &RuntimeConfig) -> Value {
         "serverPath": server,
         "guestInstalled": guest_installed(cfg),
         "logPath": log_path(cfg),
+        "logTail": log_tail(cfg, 1600),
+        "lastExit": last_exit_lock().lock().ok().and_then(|g| g.clone()),
         "installHint": INSTALL_HINT,
     })
 }
@@ -257,61 +279,107 @@ fi
 echo missing
 exit 1"#;
 
-fn spawn_server(cfg: &RuntimeConfig, model: &Path) -> Result<i32, String> {
+fn spawn_server(cfg: &RuntimeConfig, model: &Path, server: &str) -> Result<i32, String> {
     let command = format!(
-        "exec llama-server -m {} --host 127.0.0.1 --port {} --ctx-size 4096 --jinja -ngl 0 -t 4 --alias moch-fg270m-v31",
+        "exec {} -m {} --host 127.0.0.1 --port {} --ctx-size 4096 --jinja -ngl 0 -t 4 --alias moch-fg270m-v31",
+        shell_quote(server),
         shell_quote(&model.to_string_lossy()),
         RUNNER_PORT
     );
-    let (argv, env) = build_guest_launch(cfg, &["/bin/sh", "-c", &command], None, None)?;
     let log = log_path(cfg);
     if let Some(dir) = log.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
     }
-    let out = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&log)
-        .map_err(|e| format!("open {}: {e}", log.display()))?;
-    let err = out.try_clone().map_err(|e| format!("clone log handle: {e}"))?;
-    let mut cmd = Command::new(&argv[0]);
-    cmd.args(&argv[1..])
-        .env_clear()
-        .envs(&env)
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(out))
-        .stderr(Stdio::from(err));
-    cmd.process_group(0);
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-            Ok(())
-        });
+    let cfg_thread = cfg.clone();
+    let (tx, rx) = std::sync::mpsc::channel::<Result<i32, String>>();
+    // The supervisor thread owns the child for its whole lifetime. Android
+    // delivers PR_SET_PDEATHSIG when the *forking thread* exits, so spawning
+    // from the short-lived JNI call thread killed llama-server the moment
+    // startLocalModel resolved. This thread lives until the child exits, giving
+    // the intended "die with the app process" behaviour instead.
+    std::thread::Builder::new()
+        .name("moch-llama-supervisor".to_string())
+        .spawn(move || {
+            let (argv, env) = match build_guest_launch(&cfg_thread, &["/bin/sh", "-c", &command], None, None) {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                    return;
+                }
+            };
+            let out = match fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&log)
+            {
+                Ok(o) => o,
+                Err(e) => {
+                    let _ = tx.send(Err(format!("open {}: {e}", log.display())));
+                    return;
+                }
+            };
+            let err = match out.try_clone() {
+                Ok(e) => e,
+                Err(e) => {
+                    let _ = tx.send(Err(format!("clone log handle: {e}")));
+                    return;
+                }
+            };
+            let mut cmd = Command::new(&argv[0]);
+            cmd.args(&argv[1..])
+                .env_clear()
+                .envs(&env)
+                .stdin(Stdio::null())
+                .stdout(Stdio::from(out))
+                .stderr(Stdio::from(err));
+            cmd.process_group(0);
+            unsafe {
+                cmd.pre_exec(|| {
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                    Ok(())
+                });
+            }
+            let mut child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.send(Err(format!("spawn llama-server: {e}")));
+                    return;
+                }
+            };
+            let pid = child.id() as i32;
+            RUN_PID.store(pid, Ordering::SeqCst);
+            let _ = tx.send(Ok(pid));
+            // Block here for the child's whole life; this thread is the parent
+            // whose death should kill the guest server.
+            let status = child.wait();
+            kill_pid(pid);
+            let detail = match status {
+                Ok(st) => format!("llama-server exited ({st})"),
+                Err(e) => format!("llama-server wait failed ({e})"),
+            };
+            if let Ok(mut g) = last_exit_lock().lock() {
+                *g = Some(detail);
+            }
+            if RUN_PID.compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                let _ = write_runner_state(&cfg_thread, 0);
+            }
+        })
+        .map_err(|e| format!("spawn supervisor thread: {e}"))?;
+    let pid = rx
+        .recv_timeout(Duration::from_secs(20))
+        .map_err(|_| "timed out spawning llama-server".to_string())??;
+    // Persist after we know the pid; the supervisor may already have exited
+    // (fast crash) — only record a live pid then.
+    if pid_alive(pid) {
+        write_runner_state(cfg, pid)?;
+    } else {
+        write_runner_state(cfg, 0)?;
     }
-    let child = cmd.spawn().map_err(|e| format!("spawn llama-server: {e}"))?;
-    let pid = child.id() as i32;
-    RUN_PID.store(pid, Ordering::SeqCst);
-    if let Ok(mut guard) = child_lock().lock() {
-        let old = guard.take();
-        if let Some(mut old) = old {
-            let _ = old.kill();
-            let _ = old.wait();
-        }
-        *guard = Some(child);
-    }
-    write_runner_state(cfg, pid)?;
     Ok(pid)
 }
 
 fn stop_process(cfg: &RuntimeConfig) -> Value {
-    if let Ok(mut guard) = child_lock().lock() {
-        if let Some(mut child) = guard.take() {
-            let pid = child.id() as i32;
-            kill_pid(pid);
-            let _ = child.wait();
-        }
-    }
     let stored = runner_state_pid(cfg);
     let running_pid = RUN_PID.swap(0, Ordering::SeqCst);
     for pid in [running_pid, stored] {
@@ -320,6 +388,9 @@ fn stop_process(cfg: &RuntimeConfig) -> Value {
         }
     }
     let _ = write_runner_state(cfg, 0);
+    if let Ok(mut g) = last_exit_lock().lock() {
+        *g = None;
+    }
     json!({"ok": true, "stopped": true})
 }
 
@@ -403,38 +474,37 @@ fn start_inner(cfg: &RuntimeConfig, auto_install: bool) -> Value {
             "status": status_value(cfg),
         });
     }
-    let pid = match spawn_server(cfg, &model) {
+    let server_path = server.clone().unwrap_or_else(|| "llama-server".to_string());
+    let pid = match spawn_server(cfg, &model, &server_path) {
         Ok(p) => p,
         Err(e) => return json!({"ok": false, "error": e, "status": status_value(cfg)}),
     };
-    let deadline = Instant::now() + Duration::from_secs(45);
+    if let Ok(mut g) = last_exit_lock().lock() {
+        *g = None;
+    }
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         if health_ok() {
             break;
         }
-        if let Ok(mut guard) = child_lock().lock() {
-            if let Some(child) = guard.as_mut() {
-                match child.try_wait() {
-                    Ok(Some(status)) => {
-                        *guard = None;
-                        RUN_PID.store(0, Ordering::SeqCst);
-                        return json!({
-                            "ok": false,
-                            "error": format!("llama-server exited before becoming ready ({status})."),
-                            "logTail": log_tail(cfg, 1200),
-                            "status": status_value(cfg),
-                        });
-                    }
-                    Ok(None) => {}
-                    Err(_) => {}
-                }
-            }
+        if !pid_alive(pid) {
+            let detail = last_exit_lock()
+                .lock()
+                .ok()
+                .and_then(|g| g.clone())
+                .unwrap_or_else(|| "llama-server exited".to_string());
+            return json!({
+                "ok": false,
+                "error": format!("llama-server exited before becoming ready: {detail}. {}", log_tail_hint(cfg)),
+                "logTail": log_tail(cfg, 2500),
+                "status": status_value(cfg),
+            });
         }
         if Instant::now() >= deadline {
             let _ = stop_process(cfg);
             return json!({
                 "ok": false,
-                "error": "llama-server did not become healthy within 45 s.",
+                "error": "llama-server did not become healthy within 120 s.",
                 "logTail": log_tail(cfg, 1200),
                 "status": status_value(cfg),
             });
@@ -454,13 +524,6 @@ fn truncate(text: &str, max: usize) -> String {
 /// Force-stop even when the native runtime config is unavailable (tests).
 #[allow(dead_code)]
 pub fn force_stop() {
-    if let Ok(mut guard) = child_lock().lock() {
-        if let Some(mut child) = guard.take() {
-            let pid = child.id() as i32;
-            kill_pid(pid);
-            let _ = child.wait();
-        }
-    }
     let pid = RUN_PID.swap(0, Ordering::SeqCst);
     if pid > 0 && pid_alive(pid) {
         kill_pid(pid);

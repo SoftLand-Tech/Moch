@@ -365,6 +365,16 @@ def _run_server(port: int) -> None:
         except Exception:
             traceback.print_exc()
 
+        # The theme MCP server is likewise started by the host before spawn;
+        # configure Hermes with the moch-theme tools right away (additive only,
+        # native tools untouched). A missing URL just means no theme tools.
+        try:
+            from moch import theme_gate as _tg
+
+            _tg.arm_from_env()
+        except Exception:
+            traceback.print_exc()
+
         # Built-in host MCP servers (e.g. moch-mobile) are written into the
         # shared registry by the Rust runtime before this process spawns.
         # Project ONLY host-marked records to Hermes so the phone tools are

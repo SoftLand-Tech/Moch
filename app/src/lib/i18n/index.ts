@@ -29,6 +29,7 @@ import { ocmode } from './ocmode'
 import { projects } from './projects'
 import { shell } from './shell'
 import { mobile } from './mobile'
+import { themes } from './themes'
 
 /** Every domain catalog, in merge order (later wins on duplicate keys). */
 export const DOMAINS: Catalog[] = [
@@ -52,6 +53,7 @@ export const DOMAINS: Catalog[] = [
   projects,
   shell,
   mobile,
+  themes,
 ]
 
 function merge(): Record<Locale, Messages> {
