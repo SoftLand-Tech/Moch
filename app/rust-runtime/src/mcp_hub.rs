@@ -297,6 +297,62 @@ pub fn merge_opencode_config(
         .map_err(|e| e.to_string())
 }
 
+/// Merge one host-managed remote server (for example `moch-theme`) into an
+/// existing `opencode.json`, preserving every unrelated key and server entry.
+///
+/// `merge_opencode_config` handles the browser + shared registry projection;
+/// this is the small companion used by a second host server so it can be added
+/// without knowing about the registry or replacing the browser entry.
+pub fn merge_opencode_server(
+    existing_text: Option<&str>,
+    server_name: &str,
+    url: &str,
+) -> Result<String, String> {
+    let mut doc: Map<String, Value> = Map::new();
+    if let Some(txt) = existing_text {
+        if !txt.trim().is_empty() {
+            let parsed: Value = serde_json::from_str(txt)
+                .map_err(|_| "existing opencode.json is not valid JSON — refusing to overwrite".to_string())?;
+            match parsed {
+                Value::Object(obj) => doc = obj,
+                _ => {
+                    return Err(
+                        "existing opencode.json is not a JSON object — refusing to overwrite".to_string(),
+                    )
+                }
+            }
+        }
+    }
+
+    let mut mcp: Map<String, Value> = match doc.remove("mcp") {
+        Some(Value::Object(obj)) => obj,
+        Some(Value::Null) | None => Map::new(),
+        Some(_) => {
+            return Err("existing opencode.json 'mcp' is not an object — refusing to overwrite".to_string())
+        }
+    };
+    let mut servers: Map<String, Value> = match mcp.remove("servers") {
+        Some(Value::Object(obj)) => obj,
+        Some(Value::Null) | None => Map::new(),
+        Some(_) => {
+            return Err(
+                "existing opencode.json 'mcp.servers' is not an object — refusing to overwrite".to_string(),
+            )
+        }
+    };
+
+    servers.insert(
+        server_name.to_string(),
+        json!({"type": "remote", "url": url, "enabled": true}),
+    );
+
+    mcp.insert("servers".into(), Value::Object(servers));
+    doc.insert("mcp".into(), Value::Object(mcp));
+    serde_json::to_string_pretty(&Value::Object(doc))
+        .map(|s| s + "\n")
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

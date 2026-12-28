@@ -223,6 +223,10 @@ object MochNative {
     CronKnockNotifier(ctx).knock(title, text)
   }
 
+  /** Called from Rust (`theme_mcp`) over JNI to run one theme tool call in RN. */
+  @JvmStatic
+  fun themeRpc(request: String): String = ThemeBridge.request(request)
+
   @JvmStatic
   external fun nativeInit(
       filesDir: String,

@@ -27,15 +27,25 @@ import { fileURLToPath } from 'node:url'
 import { atom } from 'nanostores'
 import { MOCHI_STATES } from '../src/components/mochi/mochiStates.gen'
 import {
+  BUILTIN_THEMES,
   C,
-  PALETTES,
-  THEME_IDS,
   THEME_OPTIONS,
   applyTheme,
-  statusBarStyleFor,
+  resolveTheme,
+  themeAppearance,
   themeId,
   themeVersion,
+  type Palette,
 } from '../src/lib/theme'
+
+const FLAVOR_THEME_IDS = ['mocheme', 'relay', 'matcha', 'sakura', 'espresso', 'cream'] as const
+type ThemeId = (typeof FLAVOR_THEME_IDS)[number]
+
+function paletteFor(id: ThemeId): Palette {
+  const def = BUILTIN_THEMES.find((t) => t.id === id)
+  assert.ok(def, `missing builtin theme ${id}`)
+  return resolveTheme(def).colors
+}
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
@@ -319,10 +329,10 @@ check('Mascot and MochiTheaterModal contain zero haptics', () => {
 })
 
 // 4) WCAG contrast >= 4.5:1 for ALL themes + live applyTheme mutation
-check('THEME_OPTIONS matches THEME_IDS with 4 hex swatches each', () => {
+check('THEME_OPTIONS matches the base + flavor themes with 4 hex swatches each', () => {
   assert.deepEqual(
     THEME_OPTIONS.map((o) => o.id),
-    [...THEME_IDS],
+    [...FLAVOR_THEME_IDS],
   )
   for (const opt of THEME_OPTIONS) {
     assert.equal(opt.swatches.length, 4, `${opt.id} should expose 4 swatches`)
@@ -333,7 +343,7 @@ check('THEME_OPTIONS matches THEME_IDS with 4 hex swatches each', () => {
 })
 
 // Base text/surface pairs: opaque backgrounds, measured directly.
-function basePairs(p: (typeof PALETTES)[ThemeId]): [string, string, string, string?][] {
+function basePairs(p: Palette): [string, string, string, string?][] {
   return [
     ['text/bg', p.text, p.bg],
     ['text/bgCard', p.text, p.bgCard],
@@ -349,7 +359,7 @@ function basePairs(p: (typeof PALETTES)[ThemeId]): [string, string, string, stri
 // passed through and the wash is alpha-composited before measuring. `greenSoft`
 // is checked both on its own greenTint wash (automations status row) and on the
 // plain canvas (connectors/terminal status text).
-function semanticPairs(p: (typeof PALETTES)[ThemeId]): [string, string, string, string?][] {
+function semanticPairs(p: Palette): [string, string, string, string?][] {
   return [
     ['amber/amberSoft/bg', p.amber, p.amberSoft, p.bg],
     ['red/redSoft/bg', p.red, p.redSoft, p.bg],
@@ -362,11 +372,9 @@ function semanticPairs(p: (typeof PALETTES)[ThemeId]): [string, string, string, 
   ]
 }
 
-type ThemeId = (typeof THEME_IDS)[number]
-
 console.log('\nWCAG contrast ratios (AA minimum 4.50:1; soft washes composited over bg):')
-for (const id of THEME_IDS) {
-  const p = PALETTES[id]
+for (const id of FLAVOR_THEME_IDS) {
+  const p = paletteFor(id)
   const allPairs = [...basePairs(p), ...semanticPairs(p)]
   const summary = allPairs
     .map(([label, fg, bg, backdrop]) => `${label}=${contrastRatio(fg, bg, backdrop).toFixed(2)}`)
@@ -383,23 +391,27 @@ for (const id of THEME_IDS) {
   })
 }
 
-check('statusBarStyleFor maps light Cream to dark icons and dark themes to light', () => {
-  assert.equal(statusBarStyleFor('cream'), 'dark', 'Cream has a light canvas and needs dark status icons')
-  for (const id of THEME_IDS) {
+check('theme appearance maps light Cream to dark status icons and dark themes to light', () => {
+  const cream = resolveTheme(BUILTIN_THEMES.find((t) => t.id === 'cream')!)
+  assert.equal(cream.definition.appearance, 'light', 'Cream has a light canvas and needs dark status icons')
+  for (const id of FLAVOR_THEME_IDS) {
     if (id === 'cream') continue
-    assert.equal(statusBarStyleFor(id), 'light', `Dark theme ${id} should use light status icons`)
+    const def = resolveTheme(BUILTIN_THEMES.find((t) => t.id === id)!)
+    assert.equal(def.definition.appearance, 'dark', `Dark theme ${id} should use light status icons`)
   }
 })
 
 check('applyTheme mutates live C tokens and bumps themeVersion', () => {
   const startVer = themeVersion.get()
-  for (const id of THEME_IDS) {
+  for (const id of FLAVOR_THEME_IDS) {
     applyTheme(id)
+    const p = paletteFor(id)
     assert.equal(themeId.get(), id)
-    assert.equal(C.bg, PALETTES[id].bg)
-    assert.equal(C.accent, PALETTES[id].accent)
+    assert.equal(C.bg, p.bg)
+    assert.equal(C.accent, p.accent)
+    assert.equal(themeAppearance.get(), id === 'cream' ? 'light' : 'dark')
   }
-  assert.equal(themeVersion.get(), startVer + THEME_IDS.length)
+  assert.equal(themeVersion.get(), startVer + FLAVOR_THEME_IDS.length)
   applyTheme('mocheme')
 })
 

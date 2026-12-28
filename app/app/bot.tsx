@@ -392,8 +392,8 @@ export default function BotDetail() {
                 }}
                 style={[s.deleteBtn, { flexDirection: dir.row }, armed && s.deleteArmed]}
               >
-                <Icon name="trash-2" size={15} color={armed ? '#FFFFFF' : C.red} />
-                <Txt size={12.5} weight="700" center color={armed ? '#FFFFFF' : C.red}>
+                <Icon name="trash-2" size={15} color={armed ? C.onAccent : C.red} />
+                <Txt size={12.5} weight="700" center color={armed ? C.onAccent : C.red}>
                   {deleteLabel}
                 </Txt>
               </Pressable>
@@ -446,7 +446,7 @@ const makeS = () =>
 
     warnCard: {
       backgroundColor: C.amberSoft,
-      borderColor: 'rgba(245,165,36,0.35)',
+      borderColor: C.amberBorder,
     },
     warnHead: { alignItems: 'center', gap: 6, marginBottom: 4 },
     warnTitle: { flexShrink: 1 },

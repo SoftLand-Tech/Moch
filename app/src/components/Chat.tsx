@@ -11,7 +11,7 @@ import * as Speech from 'expo-speech'
 import { Icon } from './Icon'
 import { MochiMark } from './MochiMark'
 import { speakText, stopTts } from '../lib/voice'
-import { C, FF, S, useStyles } from '../lib/theme'
+import { C, FF, S, T, useStyles } from '../lib/theme'
 import { formatThinkMeta, type ChatMessage, type ChatSegment, type ToolItem } from '../lib/chat'
 import { MediaSegmentView } from './media/MediaSegmentView'
 import { useReduceMotion } from './useReduceMotion'
@@ -58,6 +58,8 @@ function segmentsOf(m: ChatMessage): ChatSegment[] {
   return m.text ? [{ kind: 'text', text: m.text }] : []
 }
 
+const ts = (n: number) => Math.round(n * T.fonts.scale * 100) / 100
+
 function fmtTime(ts: number): string {
   try {
     return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -71,18 +73,18 @@ function fmtTime(ts: number): string {
  * (12.5 px body, 18.5 px leading) instead of the old 16/24 dashboard scale.
  */
 const makeMdBase = () => ({
-  body: { color: C.text, fontSize: 12.5, lineHeight: 18.5, fontFamily: FF.regular },
+  body: { color: C.text, fontSize: ts(12.5), lineHeight: ts(18.5), fontFamily: FF.regular },
   paragraph: { marginTop: 0, marginBottom: 8 },
-  code_inline: { color: C.accent, backgroundColor: C.accentSoft, borderRadius: 4, paddingHorizontal: 4, fontSize: 11.5 },
-  fence: { color: C.text, backgroundColor: C.bgCard, borderRadius: 9, padding: 10, fontSize: 11, fontFamily: 'monospace' },
-  code_block: { color: C.text, backgroundColor: C.bgCard, borderRadius: 9, padding: 10, fontSize: 11, fontFamily: 'monospace' },
+  code_inline: { color: C.accent, backgroundColor: C.accentSoft, borderRadius: 4, paddingHorizontal: 4, fontSize: ts(11.5) },
+  fence: { color: C.text, backgroundColor: C.bgCard, borderRadius: 9, padding: 10, fontSize: ts(11), fontFamily: FF.mono },
+  code_block: { color: C.text, backgroundColor: C.bgCard, borderRadius: 9, padding: 10, fontSize: ts(11), fontFamily: FF.mono },
   blockquote: { backgroundColor: 'transparent', borderLeftColor: C.border, marginLeft: 0, paddingLeft: 10 },
   link: { color: C.accent },
   bullet_list: { color: C.text },
   ordered_list: { color: C.text },
-  heading1: { color: C.text, fontSize: 16.5, fontWeight: '700' },
-  heading2: { color: C.text, fontSize: 15, fontWeight: '700' },
-  heading3: { color: C.text, fontSize: 13.5, fontWeight: '700' },
+  heading1: { color: C.text, fontSize: ts(16.5), fontWeight: '700' },
+  heading2: { color: C.text, fontSize: ts(15), fontWeight: '700' },
+  heading3: { color: C.text, fontSize: ts(13.5), fontWeight: '700' },
   hr: { backgroundColor: C.border, height: 1 },
   table: { borderColor: C.border },
   th: { color: C.text, borderColor: C.border },
@@ -544,7 +546,7 @@ const makeS = () => StyleSheet.create({
   },
   avatarWrap: { width: 22, height: 22, marginTop: 1, flexShrink: 0 },
   botBody: { flex: 1, minWidth: 0 },
-  streamText: { color: C.text, fontSize: 12.5, lineHeight: 18.5, fontFamily: FF.regular },
+  streamText: { color: C.text, fontSize: ts(12.5), lineHeight: ts(18.5), fontFamily: FF.regular },
   dotsRow: { flexDirection: 'row', alignItems: 'center', gap: 3, height: 12 },
   dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: C.blush },
   botActions: { alignItems: 'center', gap: 2, marginTop: 6 },
@@ -573,7 +575,7 @@ const makeS = () => StyleSheet.create({
   userBubble: {
     alignSelf: 'flex-end',
     maxWidth: '84%',
-    backgroundColor: C.bgRaised,
+    backgroundColor: C.userBubble,
     borderWidth: 1,
     borderColor: C.border,
     borderTopLeftRadius: S.radiusBubble,
@@ -591,13 +593,13 @@ const makeS = () => StyleSheet.create({
   // Media rows: the photo/doc sits flush inside the bubble like ChatGPT's —
   // tighter padding, no double-inset around the media tiles.
   userBubbleMedia: { paddingHorizontal: 6, paddingVertical: 6, gap: 6 },
-  userText: { color: C.userText, fontSize: 12.5, lineHeight: 17.75, fontFamily: FF.regular },
+  userText: { color: C.userText, fontSize: ts(12.5), lineHeight: ts(17.75), fontFamily: FF.regular },
 
   // ── Thinking: one quiet inline row ───────────────────────────────────────
   thinkWrap: { marginBottom: 6 },
   thinkRow: { alignItems: 'center', gap: 4 },
-  thinkLabel: { color: C.textFaint, fontSize: 10.5, fontFamily: FF.mono },
-  thinkText: { color: C.textDim, fontSize: 12.5, lineHeight: 18, marginTop: 6 },
+  thinkLabel: { color: C.textFaint, fontSize: ts(10.5), fontFamily: FF.mono },
+  thinkText: { color: C.textDim, fontSize: ts(12.5), lineHeight: ts(18), marginTop: 6 },
   effortChip: { backgroundColor: C.bgHover, borderRadius: 10, paddingHorizontal: 7, paddingVertical: 2 },
   effortChipText: { color: C.textFaint, fontSize: 10, fontFamily: FF.mono },
 

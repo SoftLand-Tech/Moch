@@ -56,6 +56,8 @@ export const settings: Catalog = {
     'settings.theme.cream.caption': 'Warm cream · Visor ink',
     'settings.theme.cardA11y': '{name} theme',
     'settings.theme.cardActiveA11y': '{name} theme, active',
+    'settings.appearance.browse': 'Browse themes',
+    'settings.appearance.browseA11y': 'Browse all themes',
 
     'settings.theater.row': 'Mochi Theater',
     'settings.theater.count': '{n} moods',
@@ -275,6 +277,8 @@ export const settings: Catalog = {
     'settings.theme.cream.caption': 'كريمي دافئ · حبر كحلي',
     'settings.theme.cardA11y': 'سمة {name}',
     'settings.theme.cardActiveA11y': 'سمة {name}، نشطة',
+    'settings.appearance.browse': 'تصفح السمات',
+    'settings.appearance.browseA11y': 'تصفح كل السمات',
 
     'settings.theater.row': 'مسرح موشي',
     'settings.theater.count': '{n} حالة',
@@ -493,6 +497,8 @@ export const settings: Catalog = {
     'settings.theme.cream.caption': '暖奶油 · 深藏青墨',
     'settings.theme.cardA11y': '{name} 主题',
     'settings.theme.cardActiveA11y': '{name} 主题，已启用',
+    'settings.appearance.browse': '浏览主题',
+    'settings.appearance.browseA11y': '浏览全部主题',
 
     'settings.theater.row': 'Mochi 剧场',
     'settings.theater.count': '{n} 种表情',
@@ -710,6 +716,8 @@ export const settings: Catalog = {
     'settings.theme.cream.caption': 'Crème douce · Encre marine',
     'settings.theme.cardA11y': 'Thème {name}',
     'settings.theme.cardActiveA11y': 'Thème {name}, actif',
+    'settings.appearance.browse': 'Parcourir les thèmes',
+    'settings.appearance.browseA11y': 'Parcourir tous les thèmes',
 
     'settings.theater.row': 'Théâtre Mochi',
     'settings.theater.count': '{n} humeurs',
