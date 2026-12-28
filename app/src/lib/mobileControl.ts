@@ -25,6 +25,9 @@ export interface MobileControlStatus {
   stopRequested: boolean
   handoffRequestId: string | null
   overlayActive: boolean
+  /** 'Display over other apps' (SYSTEM_ALERT_WINDOW) granted: the Android 10+
+   * background-activity-start exemption used to launch apps while backgrounded. */
+  displayOverOtherApps?: boolean
 }
 
 export interface MobileApp {
@@ -124,6 +127,8 @@ type MobileNative = {
   isAccessibilityEnabled(): Promise<boolean>
   openAccessibilitySettings(): Promise<boolean>
   openAppDetailsSettings(): Promise<boolean>
+  isDisplayOverOtherAppsGranted(): Promise<boolean>
+  openDisplayOverOtherAppsSettings(): Promise<boolean>
   setOverlayEnabled(enabled: boolean): Promise<MobileControlStatus>
   setTraceEnabled(enabled: boolean): Promise<MobileControlStatus>
   setPolicyMode(mode: PolicyMode): Promise<MobileControlStatus>
@@ -251,6 +256,8 @@ export const setMobileControlEnabled = (enabled: boolean): Promise<MobileControl
 export const isMobileAccessibilityEnabled = (): Promise<boolean> => nativeOrThrow().isAccessibilityEnabled()
 export const openMobileAccessibilitySettings = (): Promise<boolean> => nativeOrThrow().openAccessibilitySettings()
 export const openMobileAppDetailsSettings = (): Promise<boolean> => nativeOrThrow().openAppDetailsSettings()
+export const isMobileDisplayOverOtherApps = (): Promise<boolean> => nativeOrThrow().isDisplayOverOtherAppsGranted()
+export const openMobileDisplayOverOtherAppsSettings = (): Promise<boolean> => nativeOrThrow().openDisplayOverOtherAppsSettings()
 export const setMobileOverlayEnabled = (enabled: boolean): Promise<MobileControlStatus> => nativeOrThrow().setOverlayEnabled(enabled)
 export const setMobileTraceEnabled = (enabled: boolean): Promise<MobileControlStatus> => nativeOrThrow().setTraceEnabled(enabled)
 export const setMobilePolicyMode = (mode: PolicyMode): Promise<MobileControlStatus> => nativeOrThrow().setPolicyMode(mode)

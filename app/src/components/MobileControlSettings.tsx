@@ -35,6 +35,7 @@ import {
   maybeNative,
   openMobileAccessibilitySettings,
   openMobileAppDetailsSettings,
+  openMobileDisplayOverOtherAppsSettings,
   setMobileControlEnabled,
   setMobileOverlayEnabled,
   setMobilePolicyMode,
@@ -184,6 +185,26 @@ export function MobileControlSettings() {
       })
       if (next) void refresh()
     })()
+  }
+
+  const startGoal = async () => {
+    if (status?.displayOverOtherApps === false) {
+      await showAlert(
+        t('mobile.overlayPerm.neededTitle'),
+        t('mobile.overlayPerm.neededBody'),
+        [
+          { text: t('mobile.handoff.notNow'), style: 'cancel' },
+          {
+            text: t('mobile.overlayPerm.open'),
+            onPress: () => {
+              void openMobileDisplayOverOtherAppsSettings().catch((e) => setErr(errText(e)))
+            },
+          },
+        ],
+      )
+      return
+    }
+    void runMobileGoal(goal)
   }
 
   const changePolicy = (mode: PolicyMode) => {
@@ -395,6 +416,28 @@ export function MobileControlSettings() {
           ) : null}
         </Card>
 
+        <Card>
+          <View style={[s.rowBetween, { flexDirection: dir.row }]}>
+            <View style={s.flex}>
+              <Txt size={13} weight="600" color={C.text}>{t('mobile.overlayPerm.title')}</Txt>
+            </View>
+            <Pill kind={status?.displayOverOtherApps ? 'green' : 'accent'}>
+              {status?.displayOverOtherApps ? t('mobile.overlayPerm.granted') : t('mobile.overlayPerm.needed')}
+            </Pill>
+          </View>
+          <Txt size={11} color={C.textFaint} style={s.subText}>{t('mobile.overlayPerm.sub')}</Txt>
+          <View style={[s.btnRow, { flexDirection: dir.row }]}>
+            <GhostBtn
+              label={t('mobile.overlayPerm.open')}
+              small
+              style={s.flex}
+              onPress={() => {
+                void openMobileDisplayOverOtherAppsSettings().catch((e) => setErr(errText(e)))
+              }}
+            />
+          </View>
+        </Card>
+
         {/* Policy & privacy */}
         <SectionLabel icon="shield-check">{t('mobile.section.policy')}</SectionLabel>
         <Card>
@@ -583,7 +626,7 @@ export function MobileControlSettings() {
               small
               style={s.flex}
               disabled={taskActive || !status?.enabled || !goal.trim() || !maybeNative()}
-              onPress={() => { void runMobileGoal(goal) }}
+              onPress={() => { void startGoal() }}
             />
             <GhostBtn
               label={t('mobile.goal.stop')}
@@ -611,6 +654,11 @@ export function MobileControlSettings() {
                 ) : null}
                 {task.summary ? <Txt size={11} color={C.textDim} style={s.subText}>{task.summary}</Txt> : null}
                 {task.error ? <Txt size={11} color={C.red} style={s.subText}>{task.error}</Txt> : null}
+                {(task.trail ?? []).slice(-8).map((line, i) => (
+                  <Txt key={i} size={9.5} mono color={C.textFaint} style={s.trailLine} numberOfLines={1}>
+                    {line}
+                  </Txt>
+                ))}
               </View>
             </View>
           ) : null}
@@ -646,5 +694,6 @@ const makeS = () =>
     centerRow: { alignItems: 'center', gap: 8, paddingVertical: 8 },
     field: { marginTop: 8 },
     taskBox: { marginTop: 10, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: C.border, backgroundColor: C.bgElev },
+    trailLine: { marginTop: 2 },
     footer: { marginTop: 14, lineHeight: 16 },
   })
