@@ -61,6 +61,8 @@ export interface MobileTaskState {
   error: string | null
   startedAt: number | null
   app: string | null
+  /** Short chronological trail of what the controller did (shown in Settings). */
+  trail: string[]
 }
 
 export const mobileTaskAtom = atom<MobileTaskState>({
@@ -73,6 +75,7 @@ export const mobileTaskAtom = atom<MobileTaskState>({
   error: null,
   startedAt: null,
   app: null,
+  trail: [],
 })
 
 const CACHE_KEY = 'moch.mobile.macros.v1'
@@ -118,6 +121,11 @@ function errMessage(e: unknown): string {
 
 function patchTask(patch: Partial<MobileTaskState>) {
   mobileTaskAtom.set({ ...mobileTaskAtom.get(), ...patch })
+}
+
+function trail(line: string) {
+  const cur = mobileTaskAtom.get().trail ?? []
+  mobileTaskAtom.set({ ...mobileTaskAtom.get(), trail: [...cur, line].slice(-10) })
 }
 
 function isActive(): boolean {
@@ -461,9 +469,11 @@ async function runModelTier(
     try {
       snapshot = await getSnapshot(status)
     } catch (e) {
+      trail(`snapshot error: ${errMessage(e).slice(0, 90)}`)
       return { kind: 'failed', error: errMessage(e), steps, lastSnapshot }
     }
     lastSnapshot = snapshot
+    trail(`tier ${tier === 1 ? 'local' : 'cloud'} step ${stepNo}: ${snapshot.app || '?'} ${snapshot.lines.length} lines`)
     if (!snapshot.ok) {
       return {
         kind: 'failed',
@@ -496,6 +506,7 @@ async function runModelTier(
     } catch (e) {
       failures++
       history.push(`model error: ${errMessage(e).slice(0, 140)}`)
+      trail(`model error: ${errMessage(e).slice(0, 90)}`)
       if (failures >= 2) {
         return { kind: 'failed', error: errMessage(e), steps, lastSnapshot }
       }
@@ -508,6 +519,7 @@ async function runModelTier(
     if (!nextCall.call) {
       failures++
       history.push(`model: ${nextCall.error ?? 'no call'}`)
+      trail(`model: ${nextCall.error ?? 'no call'}`)
       if (failures >= 2) {
         return { kind: 'failed', error: nextCall.error || 'The model did not produce a valid phone_* call.', steps, lastSnapshot }
       }
@@ -518,6 +530,7 @@ async function runModelTier(
     if (validation.length) {
       failures++
       history.push(`invalid call ${call.name}: ${validation.join(', ')}`)
+      trail(`invalid call ${call.name}: ${validation.join(', ')}`)
       if (failures >= 2) {
         return { kind: 'failed', error: `Invalid tool call: ${validation.join(', ')}`, steps, lastSnapshot }
       }
@@ -526,6 +539,7 @@ async function runModelTier(
 
     if (call.name === 'phone_done') {
       const summary = String(call.args.summary ?? '').trim()
+      trail(`done: ${summary.slice(0, 80)}`)
       traceCall(goal, snapshot, call, true)
       if (seq !== runSeq) return { kind: 'stopped', steps, lastSnapshot }
       return { kind: 'done', summary: summary || 'Task completed.', steps, lastSnapshot }
@@ -533,6 +547,7 @@ async function runModelTier(
 
     patchTask({ lastAction: callLabel(call.name, call.args) })
     const res = await executeCall(status, call)
+    trail(`${callLabel(call.name, call.args)} -> ${res.ok ? 'ok' : res.message.slice(0, 90)}`)
     if (seq !== runSeq) return { kind: 'stopped', steps, lastSnapshot }
 
     if (call.name === 'phone_request_handoff') {
@@ -629,6 +644,7 @@ async function settleOutcome(
   seq: number,
 ): Promise<void> {
   if (seq !== runSeq) return
+  trail(`result: ${outcome.kind}${outcome.error ? ` — ${outcome.error.slice(0, 90)}` : ''}`)
   switch (outcome.kind) {
     case 'done':
       await saveCacheFor(app, goal, outcome)
@@ -733,6 +749,7 @@ export async function runMobileGoal(rawGoal: string): Promise<MobileTaskState> {
     error: null,
     startedAt: Date.now(),
     app: null,
+    trail: [],
   })
 
   try {
@@ -769,6 +786,8 @@ export async function runMobileGoal(rawGoal: string): Promise<MobileTaskState> {
         // keep the previous snapshot; the first model step will re-read anyway
       }
     }
+    trail(`screen: ${initial.app}`)
+    if (initial.ownApp) trail('left Moch screen -> Home')
     patchTask({ app: initial.app, status: 'running' })
 
     // Tier 0: a repeat of a goal that already finished with phone_done.
@@ -831,7 +850,10 @@ export async function runMobileGoal(rawGoal: string): Promise<MobileTaskState> {
     }
     throw new Error('No model tier available.')
   } catch (e) {
-    if (seq === runSeq) patchTask({ status: 'error', error: errMessage(e) })
+    if (seq === runSeq) {
+      trail(`error: ${errMessage(e).slice(0, 120)}`)
+      patchTask({ status: 'error', error: errMessage(e) })
+    }
   } finally {
     if (seq === runSeq) activeRun = false
   }
@@ -864,6 +886,7 @@ export function resetMobileTask(): void {
     error: null,
     startedAt: null,
     app: null,
+    trail: [],
   })
 }
 
