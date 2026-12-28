@@ -286,7 +286,11 @@ export interface ParsedCall {
   args: MobileToolArgs | null
 }
 
-const CALL_RE = /<start_function_call>call:([A-Za-z0-9_]+)\{(.*?)\}<end_function_call>/s
+// llama-server is told to stop at <end_function_call> (the training stop set),
+// so the closing tag is consumed by the stop sequence and the reply arrives as
+// `...call:NAME{...}` with no trailing tag. Accept both shapes; the body is
+// still `{...}` or `{...}<end_function_call>`.
+const CALL_RE = /<start_function_call>call:([A-Za-z0-9_]+)\{(.*?)\}(?:<end_function_call>|<end_of_turn>|$)/s
 
 /** Port of verifier_v3.parse_call: `<escape>`, unquoted keys, JSON object body. */
 export function parseFunctionCall(text: string): ParsedCall | null {

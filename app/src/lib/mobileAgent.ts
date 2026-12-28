@@ -179,6 +179,7 @@ async function getSnapshot(status: MobileControlStatus, full = false): Promise<M
     hasPassword: !!(raw as any).hasPassword,
     width: Number((raw as any).width ?? 0),
     height: Number((raw as any).height ?? 0),
+    ownApp: !!(raw as any).ownApp,
     error: typeof raw.error === 'string' ? raw.error : typeof raw.message === 'string' ? raw.message : null,
   }
 }
@@ -321,7 +322,7 @@ async function localChatStep(local: LocalModelStatus, messages: GroqChatMessage[
         tool_choice: 'auto',
         temperature: 0,
         max_tokens: 160,
-        stop: ['<end_of_turn>', '<end_function_call>'],
+        stop: ['<end_of_turn>', '<end_function_call>', '<eos>'],
       }),
       signal: controller.signal,
     })
@@ -349,11 +350,26 @@ async function ensureLocalReady(): Promise<LocalModelStatus | null> {
   try {
     let st = await getLocalModelStatus()
     if (st.ok && st.running) return st
+    // A model still loading answers /health 503: wait for it instead of
+    // spawning a second server.
+    if (st.ok && st.starting) {
+      for (let i = 0; i < 24; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 2500))
+        st = await getLocalModelStatus()
+        if (st.ok && st.running) return st
+        if (!st.starting) break
+      }
+      return null
+    }
     if (!st.ok || !st.modelPresent || !st.serverPresent) return null
     st = await startLocalModel(false)
     if (st.ok && st.running) return st
+    if (st.ok && st.logTail) {
+      throw new Error(`Local model failed to start: ${st.error || st.lastExit || 'see Settings'} ${st.logTail.slice(-400)}`)
+    }
     return null
-  } catch {
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith('Local model failed to start')) throw e
     return null
   }
 }
@@ -741,6 +757,18 @@ export async function runMobileGoal(rawGoal: string): Promise<MobileTaskState> {
     }
     if (!initial.ok) throw new Error(initial.error || 'Could not read the phone screen.')
     if (!initial.allowed) throw new Error('This app is blocked by the Mobile Control allow/block list.')
+    // The user started the task from Moch's own screen (Settings → Mobile
+    // Control). Driving Moch's own UI is never the goal — go Home first so the
+    // model sees the user's apps instead of the settings form.
+    if (initial.ownApp) {
+      await executeCall(status, { name: 'phone_home', args: {} })
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      try {
+        initial = await getSnapshot(status)
+      } catch {
+        // keep the previous snapshot; the first model step will re-read anyway
+      }
+    }
     patchTask({ app: initial.app, status: 'running' })
 
     // Tier 0: a repeat of a goal that already finished with phone_done.
