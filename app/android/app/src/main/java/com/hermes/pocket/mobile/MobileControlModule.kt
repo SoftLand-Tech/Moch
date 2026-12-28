@@ -146,6 +146,8 @@ class MobileControlModule(reactContext: ReactApplicationContext) :
       // Android 10+ background activity start exemption ("Display over other
       // apps"). The HUD itself still uses TYPE_ACCESSIBILITY_OVERLAY only.
       .put("displayOverOtherApps", try { Settings.canDrawOverlays(ctx) } catch (_: Throwable) { false })
+      // Android 10 (Q) introduced background-activity-start restrictions.
+      .put("backgroundLaunchNeedsOverlay", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
     return jsonToWritable(obj)
   }
 
