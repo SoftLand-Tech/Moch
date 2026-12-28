@@ -36,6 +36,7 @@ export interface LocalModelStatus {
   ok: boolean
   error?: string
   running: boolean
+  starting?: boolean
   port: number
   baseUrl: string
   pid: number
@@ -47,9 +48,10 @@ export interface LocalModelStatus {
   serverPath: string | null
   guestInstalled: boolean
   logPath: string
+  logTail?: string
+  lastExit?: string | null
   installHint: string
   started?: boolean
-  logTail?: string
   status?: unknown
 }
 
@@ -63,6 +65,8 @@ export interface MobileSnapshot {
   hasPassword: boolean
   width: number
   height: number
+  /** True when the active window is Moch itself (settings/handoff). */
+  ownApp?: boolean
   error?: string | null
 }
 
@@ -325,6 +329,9 @@ export async function mobileRelayCall(
 
 /** True when the relay response should never leave the device. */
 export function snapshotIsProtected(s: MobileSnapshot): boolean {
+  // Moch's own settings screen has a secureTextEntry key field; native already
+  // reports hasPassword=false for ownApp, but guard here too.
+  if (s.ownApp) return !!s.flagSecure
   return !!s.flagSecure || !!s.sensitive || !!s.hasPassword || s.allowed === false
 }
 
