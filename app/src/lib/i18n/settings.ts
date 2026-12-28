@@ -52,6 +52,8 @@ export const settings: Catalog = {
     'settings.theme.relay.caption': 'Brand cyan · Dark teal',
     'settings.theme.cardA11y': '{name} theme',
     'settings.theme.cardActiveA11y': '{name} theme, active',
+    'settings.appearance.browse': 'Browse themes',
+    'settings.appearance.browseA11y': 'Browse all themes',
 
     'settings.language.label': 'Language',
     'settings.language.hint': 'Arabic switches the whole app to right-to-left.',
@@ -221,6 +223,8 @@ export const settings: Catalog = {
     'settings.theme.relay.caption': 'سماوي العلامة · أخضر داكن',
     'settings.theme.cardA11y': 'سمة {name}',
     'settings.theme.cardActiveA11y': 'سمة {name}، نشطة',
+    'settings.appearance.browse': 'تصفح السمات',
+    'settings.appearance.browseA11y': 'تصفح كل السمات',
 
     'settings.language.label': 'اللغة',
     'settings.language.hint': 'العربية تحوّل التطبيق كله إلى الاتجاه من اليمين إلى اليسار.',
@@ -389,6 +393,8 @@ export const settings: Catalog = {
     'settings.theme.relay.caption': '品牌青 · 深青',
     'settings.theme.cardA11y': '{name} 主题',
     'settings.theme.cardActiveA11y': '{name} 主题，已启用',
+    'settings.appearance.browse': '浏览主题',
+    'settings.appearance.browseA11y': '浏览全部主题',
 
     'settings.language.label': '语言',
     'settings.language.hint': '选择 العربية 后，整个应用会切换为从右到左布局。',
@@ -556,6 +562,8 @@ export const settings: Catalog = {
     'settings.theme.relay.caption': "Cyan de marque · Vert d'eau sombre",
     'settings.theme.cardA11y': 'Thème {name}',
     'settings.theme.cardActiveA11y': 'Thème {name}, actif',
+    'settings.appearance.browse': 'Parcourir les thèmes',
+    'settings.appearance.browseA11y': 'Parcourir tous les thèmes',
 
     'settings.language.label': 'Langue',
     'settings.language.hint': "L'arabe bascule toute l'application de droite à gauche.",

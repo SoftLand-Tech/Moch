@@ -656,6 +656,14 @@ function SettingsInner() {
         <ListGroup>
           <Row
             style={s.rowTall}
+            lead={<IconTile name="palette" size="md" />}
+            title={t('settings.appearance.browse')}
+            chevron
+            onPress={() => router.navigate('/(tabs)/themes')}
+            accessibilityLabel={t('settings.appearance.browseA11y')}
+          />
+          <Row
+            style={s.rowTall}
             lead={<IconTile name="languages" size="md" />}
             title={t('settings.language.label')}
             end={<ValueChip icon="globe">{currentNative}</ValueChip>}
@@ -1150,9 +1158,9 @@ const makeS = () => StyleSheet.create({
 
   // Connection card
   hero: { padding: 12, marginBottom: 4 },
-  heroConnected: { backgroundColor: C.greenTint, borderColor: 'rgba(74,222,128,0.3)' },
-  heroConnecting: { backgroundColor: C.amberSoft, borderColor: 'rgba(245,165,36,0.35)' },
-  heroDown: { backgroundColor: C.redSoft, borderColor: 'rgba(255,90,90,0.35)' },
+  heroConnected: { backgroundColor: C.greenTint, borderColor: C.greenBorder },
+  heroConnecting: { backgroundColor: C.amberSoft, borderColor: C.amberBorder },
+  heroDown: { backgroundColor: C.redSoft, borderColor: C.redBorder },
   heroTop: { alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 3 },
   heroHost: { flexShrink: 1 },
   heroSub: { lineHeight: 15 },

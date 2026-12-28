@@ -1623,7 +1623,7 @@ function makeDialogStyles() {
       justifyContent: 'center',
       backgroundColor: C.red,
     },
-    dialogBtnDangerText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+    dialogBtnDangerText: { color: C.onDanger, fontSize: 13, fontWeight: '700' },
   } satisfies Record<string, ViewStyle | TextStyle>
 }
 
@@ -1657,7 +1657,7 @@ const makeS = () => StyleSheet.create({
     bottom: 0,
     backgroundColor: C.bgCard,
     overflow: 'hidden',
-    shadowColor: '#000',
+    shadowColor: C.shadow,
     shadowOpacity: 0.45,
     shadowRadius: 40,
     shadowOffset: { width: 12, height: 0 },
@@ -1763,10 +1763,8 @@ const makeS = () => StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 10,
     backgroundColor: C.amberSoft,
-    // The mockup's amber hairline (rgba(245,165,36,0.28)); amber is identical
-    // in both themes, so this literal is theme-safe.
     borderWidth: 1,
-    borderColor: 'rgba(245,165,36,0.28)',
+    borderColor: C.amberBorder,
   },
   pendingBody: { flex: 1, minWidth: 0 },
 
@@ -1791,7 +1789,7 @@ const makeS = () => StyleSheet.create({
     bottom: 0,
     justifyContent: 'center',
   },
-  menuScrim: { backgroundColor: 'rgba(0,0,0,0.28)' },
+  menuScrim: { backgroundColor: C.scrimSoft },
   menuCard: {
     position: 'absolute',
     width: 240,
@@ -1800,7 +1798,7 @@ const makeS = () => StyleSheet.create({
     borderWidth: 1,
     borderColor: C.border,
     paddingVertical: 6,
-    shadowColor: '#000000',
+    shadowColor: C.shadow,
     shadowOpacity: 0.45,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 10 },

@@ -35,7 +35,8 @@ import { initListCaches } from '../src/lib/listCaches'
 import { initMcpCache } from '../src/lib/mcpState'
 import { loadLocalOcProjects } from '../src/lib/workspace'
 import { pruneRelayMedia } from '../src/lib/mediaCache'
-import { C, loadTheme, useStyles } from '../src/lib/theme'
+import { C, loadTheme, themeAppearance, useStyles } from '../src/lib/theme'
+import { initThemeAgentBridge } from '../src/lib/themeAgent'
 import { loadActiveBot } from '../src/lib/fleet'
 import { loadThinker, thinkerAtom } from '../src/lib/thinker'
 import { hasNativeOpencodeEnsure } from '../src/lib/mochiRuntime'
@@ -75,6 +76,8 @@ export default function RootLayout() {
   const bootPending = useStore(embeddedBootPending)
   const online = useStore(isConnectedAtom)
   const thinker = useStore(thinkerAtom)
+  const appearance = useStore(themeAppearance)
+  const barStyle = appearance === 'light' ? 'dark' : 'light'
   const ocMode = thinker === 'opencode'
   // BUGFIX (launch crash: "Rendered more hooks than the previous render"):
   // this subscription MUST run on every render. It used to sit below the
@@ -111,6 +114,16 @@ export default function RootLayout() {
           Inter_700Bold: require('../assets/fonts/Inter_700Bold.ttf'),
           JetBrainsMono_400Regular: require('../assets/fonts/JetBrainsMono_400Regular.ttf'),
           JetBrainsMono_500Medium: require('../assets/fonts/JetBrainsMono_500Medium.ttf'),
+          Lora_400Regular: require('../assets/fonts/Lora_400Regular.ttf'),
+          Lora_500Medium: require('../assets/fonts/Lora_500Medium.ttf'),
+          Lora_600SemiBold: require('../assets/fonts/Lora_600SemiBold.ttf'),
+          Lora_700Bold: require('../assets/fonts/Lora_700Bold.ttf'),
+          SpaceGrotesk_400Regular: require('../assets/fonts/SpaceGrotesk_400Regular.ttf'),
+          SpaceGrotesk_500Medium: require('../assets/fonts/SpaceGrotesk_500Medium.ttf'),
+          SpaceGrotesk_600SemiBold: require('../assets/fonts/SpaceGrotesk_600SemiBold.ttf'),
+          SpaceGrotesk_700Bold: require('../assets/fonts/SpaceGrotesk_700Bold.ttf'),
+          FiraCode_400Regular: require('../assets/fonts/FiraCode_400Regular.ttf'),
+          FiraCode_500Medium: require('../assets/fonts/FiraCode_500Medium.ttf'),
         })
       } catch {}
       // Resolved before the first commit, so the splash decision is final on
@@ -134,6 +147,7 @@ export default function RootLayout() {
     // paired machine can't hydrate the previous machine's caches.
     const offDial = onDialConfig(syncBackendIdentity)
     void loadTheme()
+    initThemeAgentBridge()
     void loadActiveBot()
     const thinkerReady = loadThinker()
     void loadOnboarded()
@@ -418,7 +432,7 @@ export default function RootLayout() {
     <AgentBrowserHost />
     <KeyboardProvider>
     <View style={{ flex: 1, backgroundColor: C.bg }}>
-      <StatusBar style="light" />
+      <StatusBar style={barStyle} />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: C.bg },
@@ -509,9 +523,11 @@ export default function RootLayout() {
 export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
   const t = useT()
   const [copied, setCopied] = useState(false)
+  const appearance = useStore(themeAppearance)
+  const barStyle = appearance === 'light' ? 'dark' : 'light'
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', padding: 30 }}>
-      <StatusBar style="light" />
+      <StatusBar style={barStyle} />
       <Text style={{ color: C.red, fontSize: 19, fontWeight: '800', marginBottom: 12 }}>{t('setup.error.title')}</Text>
       <Text style={{ color: C.textDim, fontSize: 13, textAlign: 'center', marginBottom: 24, lineHeight: 19 }}>
         {error?.message ?? t('setup.error.body')}
