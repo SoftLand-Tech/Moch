@@ -143,6 +143,9 @@ class MobileControlModule(reactContext: ReactApplicationContext) :
       .put("stopRequested", MobileRuntime.isStopped())
       .put("handoffRequestId", MobileSafetyGate.currentId() ?: JSONObject.NULL)
       .put("overlayActive", MobileOverlay.isPillVisible())
+      // Android 10+ background activity start exemption ("Display over other
+      // apps"). The HUD itself still uses TYPE_ACCESSIBILITY_OVERLAY only.
+      .put("displayOverOtherApps", try { Settings.canDrawOverlays(ctx) } catch (_: Throwable) { false })
     return jsonToWritable(obj)
   }
 
@@ -249,6 +252,29 @@ class MobileControlModule(reactContext: ReactApplicationContext) :
       promise.resolve(statusMap())
     } catch (e: Exception) {
       promise.reject("mobile_overlay", e.message, e)
+    }
+  }
+
+  @ReactMethod
+  fun isDisplayOverOtherAppsGranted(promise: Promise) {
+    try {
+      promise.resolve(Settings.canDrawOverlays(reactApplicationContext))
+    } catch (e: Exception) {
+      promise.reject("mobile_overlay_permission", e.message, e)
+    }
+  }
+
+  @ReactMethod
+  fun openDisplayOverOtherAppsSettings(promise: Promise) {
+    try {
+      val intent = Intent(
+        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+        Uri.parse("package:${reactApplicationContext.packageName}"),
+      ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      reactApplicationContext.startActivity(intent)
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.reject("mobile_overlay_permission_open", e.message, e)
     }
   }
 

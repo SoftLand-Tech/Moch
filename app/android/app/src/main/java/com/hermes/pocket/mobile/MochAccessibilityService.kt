@@ -6,11 +6,13 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.Display
@@ -796,12 +798,66 @@ class MochAccessibilityService : AccessibilityService() {
     val launch = packageManager.getLaunchIntentForPackage(chosen)
       ?: return ActResult(false, "No launch intent for '$label'")
     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-    return try {
+    try {
       startActivity(launch)
-      ActResult(true, "Opened $label")
     } catch (t: Throwable) {
-      ActResult(false, "Could not open '$label': ${t.message}")
+      return ActResult(false, "Could not open '$label': ${t.message}")
     }
+    // Android 10+ blocks background activity starts unless the app is visible
+    // or holds SYSTEM_ALERT_WINDOW ("Display over other apps"). The blocked
+    // call returns normally, so verify the app actually came to the front.
+    if (awaitForegroundPackage(chosen, 1800)) return ActResult(true, "Opened $label")
+    // Fallback: when the launcher is in front, tapping the app icon is a
+    // user-visible launch the BAL rule allows; no extra permission needed.
+    if (launchViaLauncherIcon(label, chosen)) return ActResult(true, "Opened $label (launcher icon)")
+    val overlay = try { Settings.canDrawOverlays(this) } catch (_: Throwable) { false }
+    val hint = if (!overlay) {
+      " Android blocked the background launch. Grant 'Display over other apps' to Moch in Settings → Mobile Control, then retry."
+    } else {
+      " Android blocked the background launch on this device."
+    }
+    return ActResult(false, "Could not open '$label'.$hint")
+  }
+
+  /** Poll the active window package until the target app is really in front. */
+  private fun awaitForegroundPackage(expected: String, timeoutMs: Long): Boolean {
+    val deadline = SystemClock.elapsedRealtime() + timeoutMs
+    while (SystemClock.elapsedRealtime() < deadline) {
+      if (packageOf(activeRoot()) == expected) return true
+      try {
+        Thread.sleep(120)
+      } catch (_: InterruptedException) {
+        return false
+      }
+    }
+    return false
+  }
+
+  /**
+   * Last-resort launch: on the launcher, click the app icon whose label matches.
+   * Only used when startActivity was silently dropped by background-launch
+   * restrictions and the launcher is the active window.
+   */
+  private fun launchViaLauncherIcon(label: String, expectedPackage: String): Boolean {
+    val root = activeRoot() ?: return false
+    val active = packageOf(root)
+    val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+    val homePkg = try {
+      packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+    } catch (_: Throwable) {
+      null
+    }
+    if (active.isEmpty() || (homePkg != null && active != homePkg)) return false
+    val entries = ScreenScanner.scan(root, false, maxLines = 300).entries.filter { it.clickable }
+    val match = TargetMatcher.best(label, entries.map { it.label }) ?: return false
+    val entry = entries[match.index]
+    val clicked = try {
+      entry.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    } catch (_: Throwable) {
+      false
+    }
+    if (!clicked) return false
+    return awaitForegroundPackage(expectedPackage, 2500)
   }
 
   fun waitSeconds(seconds: Double): ActResult {
