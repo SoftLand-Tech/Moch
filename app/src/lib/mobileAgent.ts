@@ -684,8 +684,11 @@ function makeLocalNext(
 ): ModelNext {
   return async (snapshot, history) => {
     const prompt = buildMochPrompt(goal, snapshot.app, snapshot.lines, history)
+    // `system` renders identically to `developer` in the FunctionGemma chat
+    // template (`<start_of_turn>developer`) and is accepted by every
+    // llama-server version (older builds reject the role `developer`).
     const messages: GroqChatMessage[] = [
-      { role: 'developer', content: DEVELOPER_PROMPT },
+      { role: 'system', content: DEVELOPER_PROMPT },
       { role: 'user', content: prompt },
     ]
     const step = await localChatStep(local, messages)
