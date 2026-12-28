@@ -43,6 +43,7 @@ class MochAccessibilityService : AccessibilityService() {
     val hasPassword: Boolean,
     val width: Int,
     val height: Int,
+    val ownApp: Boolean = false,
     val message: String? = null,
   )
 
@@ -130,6 +131,9 @@ class MochAccessibilityService : AccessibilityService() {
     } catch (_: Throwable) {
       ""
     }
+
+  /** True when the active window belongs to Moch itself (settings, handoff, chat). */
+  private fun isOwnPackage(pkg: String): Boolean = pkg == packageName
 
   private fun policyAllowed(pkg: String): Boolean =
     MobileSafety.isAllowedByPolicy(pkg, MobilePrefs.policyMode(this), MobilePrefs.policyPackages(this))
@@ -347,18 +351,19 @@ class MochAccessibilityService : AccessibilityService() {
     val root = activeRoot()
     val pkg = packageOf(root)
     val m = metrics()
+    val own = isOwnPackage(pkg)
     if (!policyAllowed(pkg)) {
       return SnapshotResult(
         ok = true, app = pkg, lines = listOf(ScreenScanner.HIDDEN_LINE),
         flagSecure = false, sensitive = MobileSafety.isSensitivePackage(pkg), allowed = false,
-        hasPassword = false, width = m.widthPixels, height = m.heightPixels,
+        hasPassword = false, width = m.widthPixels, height = m.heightPixels, ownApp = own,
       )
     }
-    if (MobileSafety.isSensitivePackage(pkg)) {
+    if (!own && MobileSafety.isSensitivePackage(pkg)) {
       return SnapshotResult(
         ok = true, app = pkg, lines = listOf(ScreenScanner.HIDDEN_LINE),
         flagSecure = false, sensitive = true, allowed = true,
-        hasPassword = false, width = m.widthPixels, height = m.heightPixels,
+        hasPassword = false, width = m.widthPixels, height = m.heightPixels, ownApp = own,
       )
     }
     val shot = screenshot(false)
@@ -366,20 +371,26 @@ class MochAccessibilityService : AccessibilityService() {
       return SnapshotResult(
         ok = true, app = pkg, lines = listOf(ScreenScanner.HIDDEN_LINE),
         flagSecure = true, sensitive = false, allowed = true,
-        hasPassword = false, width = m.widthPixels, height = m.heightPixels,
+        hasPassword = false, width = m.widthPixels, height = m.heightPixels, ownApp = own,
       )
     }
     if (root == null) {
       return SnapshotResult(
         ok = false, app = pkg, lines = emptyList(), flagSecure = false, sensitive = false,
         allowed = true, hasPassword = false, width = m.widthPixels, height = m.heightPixels,
+        ownApp = own,
         message = "No active accessibility window — is Moch Mobile Control enabled?",
       )
     }
     val scan = ScreenScanner.scan(root, full)
+    // Moch's own settings screen contains the Groq key field (isPassword).
+    // A password field there holds no screen-app secret and the text is never
+    // read, so it must not turn the user's own control screen into a
+    // "protected screen" that blocks every run.
     return SnapshotResult(
       ok = true, app = pkg, lines = scan.lines, flagSecure = false, sensitive = false,
-      allowed = true, hasPassword = scan.hasPassword, width = m.widthPixels, height = m.heightPixels,
+      allowed = true, hasPassword = if (own) false else scan.hasPassword,
+      width = m.widthPixels, height = m.heightPixels, ownApp = own,
     )
   }
 
