@@ -120,7 +120,7 @@ export function AlertDialogHost() {
                     accessibilityLabel={b.text}
                     style={[btnStyle, s.dangerBtn]}
                   >
-                    <Txt size={13} weight="700" color="#FFFFFF" numberOfLines={2}>{b.text}</Txt>
+                    <Txt size={13} weight="700" color={C.onAccent} numberOfLines={2}>{b.text}</Txt>
                   </PrimaryBtn>
                 )
               }

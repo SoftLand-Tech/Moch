@@ -116,9 +116,26 @@ fn start_browser_stack() -> Value {
                 seed.get("error").cloned().unwrap_or_else(|| json!("opencode.json seeding failed")),
             );
         }
-        return json!({ "browser_mcp": Value::Object(obj) });
     }
-    json!({ "browser_mcp": Value::Object(obj) })
+
+    // The theme MCP server is host-managed like moch-browser. Start it here and
+    // merge its entry into the same opencode.json after the browser/registry
+    // seed so all three coexist (each merge preserves existing servers).
+    let theme_started = crate::theme_mcp::ensure_started();
+    let theme_url = theme_started.get("url").and_then(|v| v.as_str()).map(str::to_string);
+    let theme_ok = theme_started.get("ok").and_then(|v| v.as_bool()) == Some(true);
+    let mut theme_obj = crate::theme_mcp::redact_status(theme_started);
+    if let Some(theme_obj) = theme_obj.as_object_mut() {
+        if theme_ok {
+            if let Some(theme_url) = theme_url {
+                theme_obj.insert("seed".to_string(), crate::theme_mcp::seed_opencode_config(&theme_url));
+            }
+        } else {
+            theme_obj.remove("seed");
+        }
+    }
+
+    json!({ "browser_mcp": Value::Object(obj), "theme_mcp": theme_obj })
 }
 
 fn write_legacy_pty(text: &str) -> bool {

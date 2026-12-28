@@ -161,7 +161,16 @@ pub fn handle_jsonrpc(server: &McpServer, payload: &[u8]) -> (Option<Value>, u16
         "tools/call" => {
             let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
             if !server.tools.iter().any(|t| t.get("name").and_then(|v| v.as_str()) == Some(name)) {
-                return error(-32602, format!("unknown tool: {name}"));
+                let available = server
+                    .tools
+                    .iter()
+                    .filter_map(|t| t.get("name").and_then(|v| v.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return error(
+                    -32602,
+                    format!("unknown tool: {name} — available tools: {available}"),
+                );
             }
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             let out = (server.dispatch)(name, &args);
