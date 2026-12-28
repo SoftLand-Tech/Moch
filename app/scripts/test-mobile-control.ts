@@ -116,6 +116,16 @@ check('validateCall rejects unknown tools, missing args, bad types/enums and ran
 
 check('parseFunctionCall rejects non-native text', parseFunctionCall('the user wants Settings') === null)
 check(
+  'parses a call truncated by the <end_function_call> stop token (llama-server shape)',
+  JSON.stringify(parseFunctionCall('<start_function_call>call:phone_tap{target:<escape>Sign in<escape>}')?.args) ===
+    JSON.stringify({ target: 'Sign in' }),
+)
+check(
+  'parses a call followed by <end_of_turn> with no closing function tag',
+  JSON.stringify(parseFunctionCall('<start_function_call>call:phone_wait{seconds:2}<end_of_turn>')?.args) ===
+    JSON.stringify({ seconds: 2 }),
+)
+check(
   'unquoted keys + <escape> strings parse like verifier_v3',
   JSON.stringify(parseFunctionCall('<start_function_call>call:phone_tap{target:<escape>Sign in<escape>}<end_function_call>')?.args) ===
     JSON.stringify({ target: 'Sign in' }),
@@ -145,7 +155,11 @@ check(
     snapshotIsProtected({ ...snapBase, flagSecure: true }) &&
     snapshotIsProtected({ ...snapBase, sensitive: true }) &&
     snapshotIsProtected({ ...snapBase, hasPassword: true }) &&
-    snapshotIsProtected({ ...snapBase, allowed: false }),
+    snapshotIsProtected({ ...snapBase, allowed: false }) &&
+    // Moch's own settings screen has a secureTextEntry key field; it must not
+    // block a run as a "protected screen".
+    snapshotIsProtected({ ...snapBase, ownApp: true, hasPassword: true }) === false &&
+    snapshotIsProtected({ ...snapBase, ownApp: true, flagSecure: true }) === true,
 )
 check(
   'canvas detection treats empty and FLAG_SECURE screens as vision-needed',

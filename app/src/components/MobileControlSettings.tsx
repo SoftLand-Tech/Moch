@@ -232,7 +232,8 @@ export function MobileControlSettings() {
       if (alive.current) setModel(next)
       if (!next.ok) {
         const hint = next.error || t('mobile.model.notRunning')
-        showAlert('Local model', hint, [{ text: t('chrome.alert.ok') }])
+        const tail = (next.logTail || '').trim().slice(-1200)
+        showAlert('Local model', tail ? `${hint}\n\n${tail}` : hint, [{ text: t('chrome.alert.ok') }])
       }
     } catch (e) {
       showAlert('Local model', errText(e), [{ text: t('chrome.alert.ok') }])
@@ -471,8 +472,12 @@ export function MobileControlSettings() {
                 ? t('mobile.model.present', { mb: mb(model?.modelBytes ?? 0) })
                 : t('mobile.model.missing')}
             </Txt>
-            <Pill kind={model?.running ? 'green' : 'accent'}>
-              {model?.running ? t('mobile.model.running') : t('mobile.model.stopped')}
+            <Pill kind={model?.running ? 'green' : model?.starting ? 'accent' : 'accent'}>
+              {model?.running
+                ? t('mobile.model.running')
+                : model?.starting
+                  ? t('mobile.model.starting')
+                  : t('mobile.model.stopped')}
             </Pill>
           </View>
           <Txt size={10.5} color={C.textFaint} style={s.subText}>
@@ -491,6 +496,9 @@ export function MobileControlSettings() {
             </Txt>
           ) : null}
           {model?.error ? <Txt size={11} color={C.red} style={s.subText}>{model.error}</Txt> : null}
+          {!model?.running && model?.lastExit ? (
+            <Txt size={10.5} color={C.red} style={s.subText}>{model.lastExit}</Txt>
+          ) : null}
           <Txt size={10.5} color={C.textFaint} style={s.subText}>{t('mobile.model.hint')}</Txt>
           <View style={[s.btnRow, { flexDirection: dir.row }]}>
             <GhostBtn
