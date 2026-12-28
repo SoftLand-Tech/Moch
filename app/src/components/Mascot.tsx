@@ -13,9 +13,10 @@ const BOX = 144
  * animation he is running); press-and-hold past a 500ms threshold (owned by
  * useMochiState) for a pat that stays squished until release, then springs
  * back through the one-shot head-pat-release state — no long-press gesture
- * competes with it. The wrapper is pointerEvents 'box-none' so ONLY the
- * 144px square is touchable — the composer, queue strip and list scroll
- * are never intercepted.
+ * competes with it. Three quick completed pats trigger the secret bow combo
+ * (`mochi-excited` -> `mochi-wink`). The wrapper is pointerEvents 'box-none'
+ * so ONLY the 144px square is touchable — the composer, queue strip and list
+ * scroll are never intercepted.
  *
  * NO haptics anywhere in the mascot: user rejected every variant (hold pulse
  * loop, then the single touch-down tick — each read as an uninvited buzz).

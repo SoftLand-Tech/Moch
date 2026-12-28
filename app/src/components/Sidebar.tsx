@@ -1150,13 +1150,24 @@ export function Sidebar({
         end={
           <>
             {item.mochis ? (
-              <View
-                style={[s.mochiRunRow, { flexDirection: dir.row }]}
+              <Pressable
+                hitSlop={8}
+                accessibilityRole="button"
                 accessibilityLabel={
                   item.mochis === 1
                     ? tr('sidebar.running.one')
                     : tr('sidebar.running.many', { n: item.mochis })
                 }
+                onPress={(e) => {
+                  e?.stopPropagation?.()
+                  if (!ocMode) {
+                    onClose()
+                    router.navigate('/(tabs)/automations' as never)
+                  } else {
+                    go(item.key)
+                  }
+                }}
+                style={({ pressed }) => [s.mochiRunRow, { flexDirection: dir.row }, pressed && s.mochiRunPressed]}
               >
                 {Array.from({ length: Math.min(item.mochis, 3) }).map((_, i) => (
                   <Image
@@ -1170,7 +1181,7 @@ export function Sidebar({
                     +{item.mochis - 3}
                   </Txt>
                 ) : null}
-              </View>
+              </Pressable>
             ) : null}
             {item.badge ? (
               <View style={[s.navBadge, item.key === 'inbox' ? s.navBadgeAmber : s.navBadgeTint]}>
@@ -1735,7 +1746,8 @@ const makeS = () => StyleSheet.create({
   rowPressed: { backgroundColor: C.bgHover },
 
   // Running-automation mini-Mochis on a Tools row.
-  mochiRunRow: { alignItems: 'center' },
+  mochiRunRow: { alignItems: 'center', minHeight: 28, paddingHorizontal: 4, borderRadius: 99 },
+  mochiRunPressed: { opacity: 0.7 },
   mochiMini: { width: 16, height: 16, resizeMode: 'contain' },
   mochiMiniOverlap: { marginLeft: -5 },
   mochiMiniOverlapRtl: { marginRight: -5 },

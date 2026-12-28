@@ -5,8 +5,10 @@
  * and the mochi shape language) and `relay` (the classic cyan-on-teal palette
  * with the flat ChatGPT shapes this app shipped with). A starter gallery of
  * additional builtin themes (including a light theme and a true-black OLED
- * theme) lives in `BUILTIN_THEMES`, and users/agents can author more themes
- * that live in the on-device theme library.
+ * theme) lives in `BUILTIN_THEMES`, together with four Mochi flavor themes
+ * derived from `mochi-profiles/` (`matcha`, `sakura`, `espresso`, and the light
+ * `cream` theme). Users/agents can author more themes that live in the
+ * on-device theme library.
  *
  * NAMING: Mochi is the assistant, Moch is the app, Mocheme is the theme.
  *
@@ -435,6 +437,195 @@ const RELAY_PALETTE: Palette = {
   terminalBg: '#050807',
   terminalBorder: 'rgba(127,199,154,0.42)',
   terminalHairline: 'rgba(127,199,154,0.14)',
+}
+
+// Derived from mochi-profiles/02-mocha.svg — deep moss + soft matcha mint.
+const MATCHA_PALETTE: Partial<Palette> = {
+  bg: '#0B120E',
+  bgCard: '#14201A',
+  bgElev: '#1C2C24',
+  bgRaised: '#1C2C24',
+  bgHover: '#253A30',
+  bgWell: '#0D1611',
+  inputBg: '#0D1611',
+  scrim: 'rgba(0,0,0,0.55)',
+
+  text: '#F4FAEE',
+  textDim: '#B6CBBF',
+  textMuted: '#7B9486',
+  textFaint: '#91AB9C',
+
+  accent: '#74C69D',
+  accentDark: '#40916C',
+  onAccent: '#0C2117',
+  accentText: '#95D5B2',
+  accentLine: 'rgba(116,198,157,.5)',
+
+  green: '#10A37F',
+  greenSoft: '#4ADE80',
+  red: '#FF6B6B',
+  amber: '#F4A261',
+
+  accentSoft: 'rgba(116,198,157,.12)',
+  redSoft: 'rgba(255,107,107,0.12)',
+  amberSoft: 'rgba(244,162,97,0.12)',
+  greenTint: 'rgba(74,222,128,0.12)',
+
+  border: 'rgba(244,250,238,.09)',
+  borderSoft: 'rgba(244,250,238,.06)',
+  borderStrong: 'rgba(244,250,238,.16)',
+
+  userBubble: '#1C2C24',
+  userText: '#F4FAEE',
+  assistantBubble: 'transparent',
+
+  blush: '#F4A261',
+  lav: '#A8C9B8',
+  cyan: '#52B788',
+  thinkBorder: 'rgba(244,250,238,0.25)',
+  btnTint: 'rgba(244,250,238,0.06)',
+}
+// Derived from mochi-profiles/01-moko.svg — plum twilight + sakura blossom.
+const SAKURA_PALETTE: Partial<Palette> = {
+  bg: '#130A14',
+  bgCard: '#201122',
+  bgElev: '#2B182E',
+  bgRaised: '#2B182E',
+  bgHover: '#38203B',
+  bgWell: '#160C18',
+  inputBg: '#160C18',
+  scrim: 'rgba(0,0,0,0.55)',
+
+  text: '#FFF5F8',
+  textDim: '#D4BAC5',
+  textMuted: '#987A88',
+  textFaint: '#B091A0',
+
+  accent: '#F8A5C2',
+  accentDark: '#C95B7E',
+  onAccent: '#2E1020',
+  accentText: '#FFC2D8',
+  accentLine: 'rgba(248,165,194,.5)',
+
+  green: '#10A37F',
+  greenSoft: '#4ADE80',
+  red: '#FF6B7A',
+  amber: '#F5A524',
+
+  accentSoft: 'rgba(248,165,194,.12)',
+  redSoft: 'rgba(255,107,122,0.12)',
+  amberSoft: 'rgba(245,165,36,0.12)',
+  greenTint: 'rgba(74,222,128,0.12)',
+
+  border: 'rgba(255,245,248,.09)',
+  borderSoft: 'rgba(255,245,248,.06)',
+  borderStrong: 'rgba(255,245,248,.16)',
+
+  userBubble: '#2B182E',
+  userText: '#FFF5F8',
+  assistantBubble: 'transparent',
+
+  blush: '#F8A5C2',
+  lav: '#C9A7EB',
+  cyan: '#74C69D',
+  thinkBorder: 'rgba(255,245,248,0.25)',
+  btnTint: 'rgba(255,245,248,0.06)',
+}
+// Derived from mochi-profiles/10-morin.svg — dark roast + warm crema amber.
+const ESPRESSO_PALETTE: Partial<Palette> = {
+  bg: '#110A06',
+  bgCard: '#1D120C',
+  bgElev: '#291A12',
+  bgRaised: '#291A12',
+  bgHover: '#362319',
+  bgWell: '#140C08',
+  inputBg: '#140C08',
+  scrim: 'rgba(0,0,0,0.55)',
+
+  text: '#FFFBEB',
+  textDim: '#D1BEA8',
+  textMuted: '#99816A',
+  textFaint: '#B1987F',
+
+  accent: '#F59E0B',
+  accentDark: '#B45309',
+  onAccent: '#2A1302',
+  accentText: '#FCD34D',
+  accentLine: 'rgba(245,158,11,.5)',
+
+  green: '#10A37F',
+  greenSoft: '#4ADE80',
+  red: '#FF6B5A',
+  amber: '#FBBF24',
+
+  accentSoft: 'rgba(245,158,11,.12)',
+  redSoft: 'rgba(255,107,90,0.12)',
+  amberSoft: 'rgba(251,191,36,0.12)',
+  greenTint: 'rgba(74,222,128,0.12)',
+
+  border: 'rgba(255,251,235,.09)',
+  borderSoft: 'rgba(255,251,235,.06)',
+  borderStrong: 'rgba(255,251,235,.16)',
+
+  userBubble: '#291A12',
+  userText: '#FFFBEB',
+  assistantBubble: 'transparent',
+
+  blush: '#F97316',
+  lav: '#C8B09A',
+  cyan: '#5EEAD4',
+  thinkBorder: 'rgba(255,251,235,0.25)',
+  btnTint: 'rgba(255,251,235,0.06)',
+}
+// Cream Daylight — Mochi's cream body (#F8EFE5) with high-contrast visor-navy ink.
+const CREAM_PALETTE: Partial<Palette> = {
+  bg: '#F8EFE5',
+  bgCard: '#FFFDFB',
+  bgElev: '#F2E6D9',
+  bgRaised: '#EDE0D2',
+  bgHover: '#E5D6C6',
+  bgWell: '#EFE3D6',
+  inputBg: '#FFFDFB',
+  scrim: 'rgba(33,31,45,0.45)',
+
+  text: '#211F2D',
+  textDim: '#4A455E',
+  textMuted: '#66607C',
+  textFaint: '#5E5873',
+
+  accent: '#F79236',
+  accentDark: '#C56F1F',
+  onAccent: '#231304',
+  accentText: '#9E4706',
+  accentLine: 'rgba(197,111,31,0.5)',
+
+  // Cream is a light theme: the status hues are darkened from the dark-theme
+  // values so they clear WCAG AA (>=4.5:1) both on the plain canvas and on
+  // their own 12% soft washes composited over the canvas. The soft rgba triplets
+  // below are hue-locked to these foregrounds.
+  green: '#086B52',
+  greenSoft: '#166534',
+  red: '#B91C1C',
+  amber: '#92400E',
+
+  accentSoft: 'rgba(247,146,54,0.16)',
+  redSoft: 'rgba(185,28,28,0.12)',
+  amberSoft: 'rgba(146,64,14,0.12)',
+  greenTint: 'rgba(8,107,82,0.12)',
+
+  border: 'rgba(43,40,59,0.12)',
+  borderSoft: 'rgba(43,40,59,0.08)',
+  borderStrong: 'rgba(43,40,59,0.22)',
+
+  userBubble: '#EADCCB',
+  userText: '#211F2D',
+  assistantBubble: 'transparent',
+
+  blush: '#C85A2B',
+  lav: '#5E548E',
+  cyan: '#0E7490',
+  thinkBorder: 'rgba(43,40,59,0.22)',
+  btnTint: 'rgba(43,40,59,0.06)',
 }
 
 const MOHEME_SHAPE: Shape = {
@@ -960,7 +1151,7 @@ function makeBuiltin(
   name: string,
   description: string,
   appearance: ThemeAppearance,
-  colors: Palette,
+  colors: Partial<Palette>,
   shapes: Shape,
   tags: string[],
 ): ThemeDefinition {
@@ -998,6 +1189,42 @@ export const BUILTIN_THEMES: ThemeDefinition[] = [
     RELAY_PALETTE,
     RELAY_SHAPE,
     ['classic', 'cyan'],
+  ),
+  makeBuiltin(
+    'matcha',
+    'Matcha Mocha',
+    'Mossy green calm with mint highlights',
+    'dark',
+    MATCHA_PALETTE,
+    MOHEME_SHAPE,
+    ['flavor', 'green', 'mint'],
+  ),
+  makeBuiltin(
+    'sakura',
+    'Sakura Moko',
+    'Plum twilight with blossom pink accents',
+    'dark',
+    SAKURA_PALETTE,
+    MOHEME_SHAPE,
+    ['flavor', 'plum', 'pink'],
+  ),
+  makeBuiltin(
+    'espresso',
+    'Espresso Morin',
+    'Dark roast warmth with crema amber',
+    'dark',
+    ESPRESSO_PALETTE,
+    MOHEME_SHAPE,
+    ['flavor', 'warm', 'amber'],
+  ),
+  makeBuiltin(
+    'cream',
+    'Cream Daylight',
+    'Light cream canvas with visor-navy ink',
+    'light',
+    CREAM_PALETTE,
+    MOHEME_SHAPE,
+    ['flavor', 'light', 'cream'],
   ),
   makeBuiltin(
     'daylight',
@@ -2812,6 +3039,42 @@ export const THEME_OPTIONS: { id: ThemeId; name: string; desc: string; swatches:
     swatches: (() => {
       const r = resolveTheme(BUILTIN_BY_ID.get('relay')!).colors
       return [r.bg, r.accent, r.userBubble, r.bgElev]
+    })(),
+  },
+  {
+    id: 'matcha',
+    name: 'Matcha Mocha',
+    desc: 'Mossy green calm with mint highlights',
+    swatches: (() => {
+      const r = resolveTheme(BUILTIN_BY_ID.get('matcha')!).colors
+      return [r.bg, r.accent, r.userBubble, r.blush]
+    })(),
+  },
+  {
+    id: 'sakura',
+    name: 'Sakura Moko',
+    desc: 'Plum twilight with blossom pink accents',
+    swatches: (() => {
+      const r = resolveTheme(BUILTIN_BY_ID.get('sakura')!).colors
+      return [r.bg, r.accent, r.userBubble, r.lav]
+    })(),
+  },
+  {
+    id: 'espresso',
+    name: 'Espresso Morin',
+    desc: 'Dark roast warmth with crema amber',
+    swatches: (() => {
+      const r = resolveTheme(BUILTIN_BY_ID.get('espresso')!).colors
+      return [r.bg, r.accent, r.userBubble, r.blush]
+    })(),
+  },
+  {
+    id: 'cream',
+    name: 'Cream Daylight',
+    desc: 'Light cream canvas with visor-navy ink',
+    swatches: (() => {
+      const r = resolveTheme(BUILTIN_BY_ID.get('cream')!).colors
+      return [r.bg, r.accent, r.userBubble, r.text]
     })(),
   },
 ]

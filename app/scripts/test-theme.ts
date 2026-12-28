@@ -206,11 +206,12 @@ async function main() {
       th.BUNDLED_FONT_FILES['fira-code'].medium === 'FiraCode_500Medium',
   )
   check(
-    'THEME_OPTIONS keeps mocheme/relay with derived swatches',
-    th.THEME_OPTIONS.length === 2 &&
-      th.THEME_OPTIONS[0].id === 'mocheme' &&
+    'THEME_OPTIONS exposes the base + four flavor quick themes with derived swatches',
+    th.THEME_OPTIONS.length === 6 &&
+      th.THEME_OPTIONS.map((o) => o.id).join(',') === 'mocheme,relay,matcha,sakura,espresso,cream' &&
       th.THEME_OPTIONS[0].swatches[1] === mr.colors.accent &&
-      th.THEME_OPTIONS[1].swatches[0] === rr.colors.bg,
+      th.THEME_OPTIONS[1].swatches[0] === rr.colors.bg &&
+      th.THEME_OPTIONS.every((o) => o.swatches.length === 4),
   )
 
   // Partial custom theme: derive accent/soft/border/status tokens.
