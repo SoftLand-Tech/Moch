@@ -1,4 +1,6 @@
 mod browser_mcp;
+mod mobile_mcp;
+mod mobile_runner;
 mod mcp_hub;
 mod mcp_server;
 mod control_server;
@@ -436,4 +438,32 @@ pub extern "system" fn Java_com_hermes_pocket_hermes_MochNative_nativeOpencodeSt
     let pw = jstr_to_string(&mut env, password);
     let alive = !pw.trim().is_empty() && opencode_sup::guest_alive(&pw);
     to_jstring(&mut env, &json!({"alive": alive, "port": 4096}).to_string())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_hermes_pocket_hermes_MochNative_nativeMobileModelStatusJson<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    let s = mobile_runner::status_json();
+    env.new_string(s).expect("java string").into_raw()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_hermes_pocket_hermes_MochNative_nativeMobileModelStart<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    auto_install: jboolean,
+) -> jstring {
+    let s = mobile_runner::start_json(auto_install != 0);
+    to_jstring(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_hermes_pocket_hermes_MochNative_nativeMobileModelStop<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    let s = mobile_runner::stop_json();
+    env.new_string(s).expect("java string").into_raw()
 }

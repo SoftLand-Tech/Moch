@@ -179,7 +179,7 @@ def sync_hermes_servers_to_hub() -> None:
     for name, cfg in _hermes_servers().items():
         if not isinstance(cfg, dict):
             continue
-        if str(name) == "moch-browser":
+        if str(name) in mcp_hub.HOST_MCP_NAMES:
             continue
         try:
             record_hermes_server(str(name))

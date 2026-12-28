@@ -293,4 +293,10 @@ object MochNative {
   @JvmStatic external fun nativeOpencodeStop(): String
 
   @JvmStatic external fun nativeOpencodeStatus(password: String): String
+
+  @JvmStatic external fun nativeMobileModelStatusJson(): String
+
+  @JvmStatic external fun nativeMobileModelStart(autoInstall: Boolean): String
+
+  @JvmStatic external fun nativeMobileModelStop(): String
 }
