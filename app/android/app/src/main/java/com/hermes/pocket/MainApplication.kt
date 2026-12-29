@@ -15,6 +15,9 @@ import com.hermes.pocket.hermes.ThemeBridgePackage
 import com.hermes.pocket.hermes.HermesBridgePackage
 import com.hermes.pocket.hermes.HermesRuntime
 import com.hermes.pocket.hermes.MochLogs
+import com.hermes.pocket.mobile.MobileControlPackage
+import com.hermes.pocket.mobile.MobilePrefs
+import com.hermes.pocket.mobile.MobileRelay
 import com.hermes.pocket.sharein.ShareInPackage
 
 import expo.modules.ApplicationLifecycleDispatcher
@@ -32,6 +35,7 @@ class MainApplication : Application(), ReactApplication {
           add(HermesBridgePackage())
           add(ShareInPackage())
           add(BrowserRelayPackage())
+          add(MobileControlPackage())
           add(ThemeBridgePackage())
         }
     )
@@ -86,6 +90,14 @@ class MainApplication : Application(), ReactApplication {
       com.hermes.pocket.hermes.CdpRelay.start(this, 9334)
     } catch (e: Exception) {
       android.util.Log.w("MochBrowserRelay", "native relay boot-start failed", e)
+    }
+    // Mobile Control relay: only while the user has switched the feature on.
+    // The accessibility service itself is enabled/disabled in Android Settings;
+    // this loopback bridge is token-gated like the browser relay.
+    try {
+      if (MobilePrefs.enabled(this)) MobileRelay.start(this, 9338)
+    } catch (e: Exception) {
+      android.util.Log.w("MochMobileRelay", "mobile relay boot-start failed", e)
     }
     // Keep the embedded runtime alive in the background (M6): automations
     // and long turns survive swipe-away/screen-off via the foreground

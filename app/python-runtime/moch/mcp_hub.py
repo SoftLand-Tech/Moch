@@ -44,6 +44,10 @@ logger = logging.getLogger("moch.mcp_hub")
 
 REGISTRY_FILENAME = "mcp-hub.json"
 REGISTRY_SCHEMA = 1
+# Built-in host-managed servers imported from the Rust runtime. They are not
+# user Hermes connectors, so the Hermes->hub import skips them; the host record
+# (marked "host": true) is projected to Hermes by sync_host_servers().
+HOST_MCP_NAMES = frozenset({"moch-browser", "moch-mobile"})
 
 _SECRET_REF_RE = re.compile(r"\$\{([^}]+)\}")
 _OPENCODE_DEFAULT_CLI = "/root/.config/opencode/opencode.json"
@@ -568,6 +572,44 @@ def remove_server(
         except Exception as exc:  # noqa: BLE001 — still try to clean adapters
             logger.warning("mcp hub: registry prune for %s failed: %s", name, exc)
         return _fanout("remove", name, None, skip_adapters)
+
+
+def sync_host_servers(
+    *,
+    home: Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Project host-managed (`"host": true`) registry records to every harness.
+
+    Rust writes built-in servers (``moch-mobile``) into the shared registry
+    before it spawns the gateway. Unlike user connectors these are safe to
+    write into Hermes too, so this runs at boot AFTER
+    ``sync_hermes_servers_to_hub`` (which preserves the host flag) and without
+    skipping the Hermes adapter.
+    """
+    try:
+        servers = _load_registry(home)["servers"]
+    except Exception as exc:  # noqa: BLE001
+        return {"registry": {"ok": False, "error": f"{type(exc).__name__}: {exc}"}}
+    host = {
+        str(name): record
+        for name, record in servers.items()
+        if isinstance(record, Mapping) and record.get("host") is True
+    }
+    report: dict[str, dict[str, Any]] = {}
+    if not host:
+        return report
+    for adapter_id, adapter in adapters().items():
+        try:
+            if not adapter.available():
+                report[adapter_id] = {"ok": True, "skipped": True}
+                continue
+            adapter.sync(host)
+            report[adapter_id] = {"ok": True, "servers": len(host)}
+        except Exception as exc:  # noqa: BLE001
+            message = f"{type(exc).__name__}: {exc}"
+            logger.warning("mcp hub: host sync failed for %s: %s", adapter_id, message)
+            report[adapter_id] = {"ok": False, "error": message}
+    return report
 
 
 def sync_all(

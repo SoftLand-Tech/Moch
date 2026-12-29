@@ -39,6 +39,63 @@ pub fn read_registry_servers(hermes_home: &Path) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+/// Register (or refresh) a host-managed MCP server in the shared registry.
+///
+/// A host record carries `"host": true`; Rust's OpenCode projection already
+/// ignores that flag (it reads `config`), while the Python hub only projects
+/// host records into Hermes. That lets both thinkers discover built-in
+/// `moch-*` servers without ever overwriting a user-owned connector.
+pub fn upsert_host_server(hermes_home: &Path, name: &str, url: &str) -> Value {
+    let path = registry_path(hermes_home);
+    let mut doc: Map<String, Value> = match fs::read_to_string(&path) {
+        Ok(text) if !text.trim().is_empty() => match serde_json::from_str::<Value>(&text) {
+            Ok(Value::Object(obj)) => obj,
+            Ok(_) => return json!({"ok": false, "error": "mcp-hub.json is not a JSON object — refusing to overwrite"}),
+            Err(_) => return json!({"ok": false, "error": "mcp-hub.json is not valid JSON — refusing to overwrite"}),
+        },
+        Ok(_) => Map::new(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Map::new(),
+        Err(e) => return json!({"ok": false, "error": format!("read {}: {e}", path.display())}),
+    };
+    let mut servers = match doc.remove("servers") {
+        Some(Value::Object(map)) => map,
+        Some(Value::Null) | None => Map::new(),
+        Some(_) => return json!({"ok": false, "error": "mcp-hub.json 'servers' is not an object — refusing to overwrite"}),
+    };
+    servers.insert(
+        name.to_string(),
+        json!({
+            "config": {"url": url, "enabled": true},
+            "secrets": {},
+            "host": true
+        }),
+    );
+    doc.insert("servers".to_string(), Value::Object(servers));
+    doc.entry("schema".to_string()).or_insert(json!(1));
+    if let Some(dir) = path.parent() {
+        if let Err(e) = fs::create_dir_all(dir) {
+            return json!({"ok": false, "error": format!("mkdir {}: {e}", dir.display())});
+        }
+    }
+    let body = match serde_json::to_string_pretty(&Value::Object(doc)) {
+        Ok(s) => s + "\n",
+        Err(e) => return json!({"ok": false, "error": format!("serialize registry: {e}")}),
+    };
+    let tmp = path.with_extension("json.tmp");
+    if let Err(e) = fs::write(&tmp, body.as_bytes()) {
+        return json!({"ok": false, "error": format!("write {}: {e}", tmp.display())});
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
+    if let Err(e) = fs::rename(&tmp, &path) {
+        return json!({"ok": false, "error": format!("rename {}: {e}", path.display())});
+    }
+    json!({"ok": true, "path": path.to_string_lossy()})
+}
+
 fn default_env_key(name: &str) -> String {
     let mapped: String = name
         .chars()
@@ -485,5 +542,57 @@ mod tests {
         let out = merge_opencode_config(None, Some("http://127.0.0.1:9336/abc"), &empty).unwrap();
         let val: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(val["mcp"]["servers"]["moch-browser"]["url"], "http://127.0.0.1:9336/abc");
+    }
+
+    #[test]
+    fn host_server_registration_preserves_user_servers() {
+        let dir = std::env::temp_dir().join(format!("moch-mcp-hub-host-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            registry_path(&dir),
+            r#"{"schema":1,"servers":{"mine":{"config":{"url":"https://x/mcp"},"secrets":{"K":"v"}}}}"#,
+        )
+        .unwrap();
+        let first = upsert_host_server(&dir, "moch-mobile", "http://127.0.0.1:9339/abc");
+        assert_eq!(first["ok"], true, "{first}");
+        let servers = read_registry_servers(&dir);
+        assert_eq!(servers["mine"]["config"]["url"], "https://x/mcp");
+        assert_eq!(servers["mine"]["secrets"]["K"], "v");
+        assert_eq!(servers["moch-mobile"]["host"], true);
+        assert_eq!(servers["moch-mobile"]["config"]["url"], "http://127.0.0.1:9339/abc");
+        assert_eq!(servers["moch-mobile"]["config"]["enabled"], true);
+
+        // The projectors pick up host and user records alike.
+        let merged = merge_opencode_config(
+            Some(&json!({"mcp": {"servers": {"other": {"type": "local", "command": ["x"]}}}}).to_string()),
+            None,
+            &servers,
+        )
+        .unwrap();
+        let doc: Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(doc["mcp"]["servers"]["moch-mobile"]["url"], "http://127.0.0.1:9339/abc");
+        assert_eq!(doc["mcp"]["servers"]["mine"]["url"], "https://x/mcp");
+        assert_eq!(doc["mcp"]["servers"]["other"]["command"][0], "x");
+
+        // Refreshing the host URL is idempotent and keeps other records.
+        let second = upsert_host_server(&dir, "moch-mobile", "http://127.0.0.1:9444/def");
+        assert_eq!(second["ok"], true, "{second}");
+        let servers = read_registry_servers(&dir);
+        assert_eq!(servers["moch-mobile"]["config"]["url"], "http://127.0.0.1:9444/def");
+        assert_eq!(servers["mine"]["config"]["url"], "https://x/mcp");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn host_server_registration_refuses_corrupt_registry() {
+        let dir = std::env::temp_dir().join(format!("moch-mcp-hub-host-corrupt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(registry_path(&dir), "{broken").unwrap();
+        let out = upsert_host_server(&dir, "moch-mobile", "http://127.0.0.1:9339/abc");
+        assert_eq!(out["ok"], false);
+        assert_eq!(fs::read_to_string(registry_path(&dir)).unwrap(), "{broken");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

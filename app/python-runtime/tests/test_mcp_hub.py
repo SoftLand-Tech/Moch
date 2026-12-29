@@ -502,5 +502,45 @@ class RpcWrapperTests(HubBase):
         self.assertEqual(record["secrets"]["MCP_VERCEL_OAUTH_TOKEN"], "approved-token")
 
 
+class HostServerProjectionTests(HubBase):
+    def test_sync_host_servers_projects_only_host_marked_records(self):
+        fake = FakeAdapter("fake-harness")
+        self.isolate_fake(fake)
+        self._registry.write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "servers": {
+                        "moch-mobile": {
+                            "config": {"url": "http://127.0.0.1:9339/abc", "enabled": True},
+                            "secrets": {},
+                            "host": True,
+                        },
+                        "user-connector": {
+                            "config": {"url": "https://user.example/mcp"},
+                            "secrets": {},
+                        },
+                    },
+                }
+            )
+        )
+        report = mcp_hub.sync_host_servers()
+        self.assertTrue(report["fake-harness"]["ok"])
+        self.assertEqual(len(fake.synced), 1)
+        self.assertEqual(sorted(fake.synced[0].keys()), ["moch-mobile"])
+        self.assertEqual(fake.synced[0]["moch-mobile"]["host"], True)
+        self.assertNotIn("user-connector", fake.synced[0])
+
+    def test_sync_host_servers_is_a_noop_without_host_records(self):
+        fake = FakeAdapter("fake-harness")
+        self.isolate_fake(fake)
+        self._registry.write_text(
+            json.dumps({"schema": 1, "servers": {"u": {"config": {"url": "https://u/mcp"}, "secrets": {}}}})
+        )
+        self.assertEqual(mcp_hub.sync_host_servers(), {})
+        self.assertEqual(fake.synced, [])
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

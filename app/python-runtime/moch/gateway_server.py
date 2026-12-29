@@ -375,6 +375,18 @@ def _run_server(port: int) -> None:
         except Exception:
             traceback.print_exc()
 
+        # Built-in host MCP servers (e.g. moch-mobile) are written into the
+        # shared registry by the Rust runtime before this process spawns.
+        # Project ONLY host-marked records to Hermes so the phone tools are
+        # present before the first session is built, without touching the
+        # user's own Hermes-owned connectors.
+        try:
+            from moch import mcp_hub as _mcp_hub_host
+
+            _mcp_hub_host.sync_host_servers()
+        except Exception:
+            traceback.print_exc()
+
         def _import_prewarm() -> None:
             # Brief yield after bind so WS handshake, resolve_skin(), and initial
             # hydration reads run without GIL contention from heavy imports.

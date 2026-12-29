@@ -88,6 +88,13 @@ pub fn guest_alive(password: &str) -> bool {
 }
 
 fn start_browser_stack() -> Value {
+    // Start the phone-control MCP first: it writes its host record into the
+    // shared registry, which the OpenCode seed below projects alongside the
+    // browser server. OpenCode needs no phone-specific code.
+    let mobile = crate::mobile_mcp::ensure_started();
+    if mobile.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        eprintln!("[moch-runtime] mobile MCP did not start: {mobile}");
+    }
     let started = browser_mcp::ensure_started();
     let url = started.get("url").and_then(|v| v.as_str()).map(str::to_string);
     let browser_ok = started.get("ok").and_then(|v| v.as_bool()) == Some(true);
