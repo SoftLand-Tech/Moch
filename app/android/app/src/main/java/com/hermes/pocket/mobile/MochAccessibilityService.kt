@@ -18,6 +18,7 @@ import android.util.DisplayMetrics
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -121,10 +122,36 @@ class MochAccessibilityService : AccessibilityService() {
     }
   }
 
-  private fun activeRoot(): AccessibilityNodeInfo? = try {
-    rootInActiveWindow
-  } catch (_: Throwable) {
-    null
+  private fun activeRoot(): AccessibilityNodeInfo? {
+    // On MIUI 14 with flagRetrieveInteractiveWindows, rootInActiveWindow can
+    // stay pinned to our TYPE_ACCESSIBILITY_OVERLAY pill (packageName == own)
+    // even after Home or another app is on screen. Prefer TYPE_APPLICATION
+    // windows so the overlay is never mistaken for the active app.
+    val appWindows = try {
+      windows.orEmpty().filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+    } catch (_: Throwable) {
+      emptyList()
+    }
+    if (appWindows.isNotEmpty()) {
+      val ordered = appWindows.sortedWith(
+        compareByDescending<AccessibilityWindowInfo> { it.isFocused }
+          .thenByDescending { it.isActive }
+          .thenByDescending { it.layer },
+      )
+      for (win in ordered) {
+        val root = try {
+          win.root
+        } catch (_: Throwable) {
+          null
+        }
+        if (root != null) return root
+      }
+    }
+    return try {
+      rootInActiveWindow
+    } catch (_: Throwable) {
+      null
+    }
   }
 
   private fun packageOf(root: AccessibilityNodeInfo?): String =
