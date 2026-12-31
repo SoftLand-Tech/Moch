@@ -362,8 +362,13 @@ export default function Chat() {
   // canonical `Bot Chat`. That was the "bots are just sessions with extra
   // prompts" bug: opening a bot now goes through openBotChat() at the call
   // site (exact-title lookup → resume), and this hand-off is gone.
-  const { draft } = useLocalSearchParams<{ draft?: string }>()
+  const { draft, draftNonce } = useLocalSearchParams<{ draft?: string; draftNonce?: string }>()
   const lastDraft = useRef<string | undefined>(undefined)
+  // Last applied navigation nonce. Ask Moch sends a fresh nonce on every tap
+  // even when the merged draft string is unchanged; the content-only
+  // `lastDraft` guard would otherwise swallow a repeat tap after the user
+  // cleared the composer while this screen stayed mounted.
+  const lastDraftNonce = useRef<string | undefined>(undefined)
 
   // ── Bot Switcher (round-2 feedback) ─────────────────────────────────────
   // Direct switching, no confirm: pick a bot → its canonical chat opens;
@@ -418,10 +423,15 @@ export default function Chat() {
   }, [storedId])
 
   useEffect(() => {
-    if (!draft || draft === lastDraft.current) return
+    if (!draft) return
+    // A fresh Ask Moch nonce forces re-application even when the draft text is
+    // identical to the last one applied (repeat terminal tap after an edit).
+    const nonceFresh = draftNonce !== undefined && draftNonce !== lastDraftNonce.current
+    if (!nonceFresh && draft === lastDraft.current) return
     lastDraft.current = draft
+    if (draftNonce !== undefined) lastDraftNonce.current = draftNonce
     updateInput(draft)
-  }, [draft, updateInput])
+  }, [draft, draftNonce, updateInput])
 
   // A cold boot / backend switch lands on a LOCAL new-chat window — no
   // server session exists until the first message. ensureSession is NOT
