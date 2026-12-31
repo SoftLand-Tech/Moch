@@ -1,7 +1,10 @@
 package com.hermes.pocket.mobile
 
+import android.app.Activity
 import android.app.ActivityManager
+import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import android.os.Process
 import org.json.JSONObject
 
@@ -19,6 +22,40 @@ object MobileSafetyGate {
   const val APPROVE_TIMEOUT_MS = 60_000L
 
   private val gate = ApprovalGate()
+  private val resumedLock = Any()
+  private val resumedActivities = HashSet<Int>()
+  @Volatile private var lifecycleRegistered = false
+
+  /**
+   * Track real Activity foreground state from Application.onCreate.
+   * `RunningAppProcessInfo.IMPORTANCE_VISIBLE` is too coarse because
+   * HermesService keeps the process at IMPORTANCE_FOREGROUND_SERVICE even
+   * while Moch is hidden behind another app.
+   */
+  fun trackLifecycle(application: Application) {
+    if (lifecycleRegistered) return
+    synchronized(resumedLock) {
+      if (lifecycleRegistered) return
+      lifecycleRegistered = true
+      application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+        override fun onActivityStarted(activity: Activity) {}
+        override fun onActivityResumed(activity: Activity) {
+          synchronized(resumedLock) { resumedActivities.add(System.identityHashCode(activity)) }
+        }
+        override fun onActivityPaused(activity: Activity) {
+          synchronized(resumedLock) { resumedActivities.remove(System.identityHashCode(activity)) }
+        }
+        override fun onActivityStopped(activity: Activity) {}
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+        override fun onActivityDestroyed(activity: Activity) {
+          synchronized(resumedLock) { resumedActivities.remove(System.identityHashCode(activity)) }
+        }
+      })
+    }
+  }
+
+  private fun isActivityResumed(): Boolean = synchronized(resumedLock) { resumedActivities.isNotEmpty() }
 
   /** RN ack (MobileControlModule.handoffAck). */
   fun ack(requestId: String, accepted: Boolean): Boolean = gate.ack(requestId, accepted)
@@ -69,10 +106,11 @@ object MobileSafetyGate {
   }
 
   private fun appVisible(context: Context): Boolean {
+    if (lifecycleRegistered) return isActivityResumed()
     return try {
       val am = context.getSystemService(ActivityManager::class.java) ?: return false
       val info = am.runningAppProcesses?.firstOrNull { it.pid == Process.myPid() } ?: return false
-      info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+      info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     } catch (_: Throwable) {
       false
     }
