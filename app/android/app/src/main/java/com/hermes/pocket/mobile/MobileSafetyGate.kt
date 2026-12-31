@@ -55,7 +55,9 @@ object MobileSafetyGate {
     }
   }
 
-  private fun isActivityResumed(): Boolean = synchronized(resumedLock) { resumedActivities.isNotEmpty() }
+  fun isLifecycleTracked(): Boolean = lifecycleRegistered
+
+  fun isActivityResumed(): Boolean = synchronized(resumedLock) { resumedActivities.isNotEmpty() }
 
   /** RN ack (MobileControlModule.handoffAck). */
   fun ack(requestId: String, accepted: Boolean): Boolean = gate.ack(requestId, accepted)

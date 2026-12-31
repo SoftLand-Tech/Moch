@@ -123,10 +123,11 @@ class MochAccessibilityService : AccessibilityService() {
   }
 
   private fun activeRoot(): AccessibilityNodeInfo? {
-    // On MIUI 14 with flagRetrieveInteractiveWindows, rootInActiveWindow can
-    // stay pinned to our TYPE_ACCESSIBILITY_OVERLAY pill (packageName == own)
-    // even after Home or another app is on screen. Prefer TYPE_APPLICATION
-    // windows so the overlay is never mistaken for the active app.
+    // On MIUI 14 with flagRetrieveInteractiveWindows, both rootInActiveWindow
+    // and windows() can keep returning com.hermes.pocket (the floating pill or
+    // a stale MainActivity entry) even after Home or another app is on screen.
+    // When our Activity is not resumed, skip any own-package root strictly.
+    val skipOwn = MobileSafetyGate.isLifecycleTracked() && !MobileSafetyGate.isActivityResumed()
     val appWindows = try {
       windows.orEmpty().filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
     } catch (_: Throwable) {
@@ -143,15 +144,18 @@ class MochAccessibilityService : AccessibilityService() {
           win.root
         } catch (_: Throwable) {
           null
-        }
-        if (root != null) return root
+        } ?: continue
+        if (skipOwn && packageOf(root) == packageName) continue
+        return root
       }
     }
-    return try {
+    val fallback = try {
       rootInActiveWindow
     } catch (_: Throwable) {
       null
     }
+    if (fallback != null && skipOwn && packageOf(fallback) == packageName) return null
+    return fallback
   }
 
   private fun packageOf(root: AccessibilityNodeInfo?): String =
