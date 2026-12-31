@@ -7,6 +7,7 @@ import {
   callLabel,
   normalizeGoal,
   parseFunctionCall,
+  simpleLaunchTarget,
   validateCall,
   type MobileToolArgs,
 } from './mobileTools'
@@ -487,6 +488,9 @@ async function runModelTier(
   const steps: ToolCall[] = []
   let failures = 0
   let lastSnapshot: MobileSnapshot | null = null
+  let lastActionKey = ''
+  let lastScreenSig = ''
+  let repeatCount = 0
 
   for (let stepNo = 1; stepNo <= MAX_STEPS; stepNo++) {
     if (seq !== runSeq) return { kind: 'stopped', steps, lastSnapshot }
@@ -586,6 +590,31 @@ async function runModelTier(
       traceCall(goal, snapshot, call, true)
       if (seq !== runSeq) return { kind: 'stopped', steps, lastSnapshot }
       return { kind: 'done', summary: summary || 'Task completed.', steps, lastSnapshot }
+    }
+
+    if (call.name !== 'phone_wait' && call.name !== 'phone_snapshot' && call.name !== 'phone_request_handoff') {
+      const sortedArgs = Object.fromEntries(
+        Object.keys(call.args).sort().map((k) => [k, call.args[k]]),
+      )
+      const aKey = `${call.name}:${JSON.stringify(sortedArgs)}`
+      const sSig = `${snapshot.app}::${snapshot.lines.join('|')}`
+      if (aKey === lastActionKey && sSig === lastScreenSig) {
+        repeatCount++
+        if (repeatCount >= 2) {
+          trail(`loop break: repeated ${callLabel(call.name, call.args)} with no change`)
+          return {
+            kind: 'failed',
+            error: `Repeated "${callLabel(call.name, call.args)}" with no screen change.`,
+            steps,
+            lastSnapshot,
+          }
+        }
+        history.push('same action caused no screen change — try phone_launch_app or a different element')
+      } else {
+        lastActionKey = aKey
+        lastScreenSig = sSig
+        repeatCount = 0
+      }
     }
 
     patchTask({ lastAction: callLabel(call.name, call.args) })
@@ -846,6 +875,42 @@ export async function runMobileGoal(rawGoal: string): Promise<MobileTaskState> {
       return mobileTaskAtom.get()
     }
     if (seq !== runSeq) return mobileTaskAtom.get()
+
+    // Direct single-app launch fast-path ("Open Settings", "Launch YouTube").
+    // Still executes through the relay's policy, risk and approval gates.
+    const directApp = simpleLaunchTarget(goal)
+    if (directApp) {
+      const call: ToolCall = { name: 'phone_launch_app', args: { app_name: directApp } }
+      patchTask({ step: 1, lastAction: callLabel(call.name, call.args) })
+      const res = await executeCall(status, call)
+      trail(`${callLabel(call.name, call.args)} -> ${res.ok ? 'ok' : res.message.slice(0, 90)}`)
+      traceCall(goal, initial, call, res.ok)
+      if (seq !== runSeq) return mobileTaskAtom.get()
+      if (res.ok) {
+        await settleOutcome(
+          { kind: 'done', summary: res.message, steps: [call], lastSnapshot: initial },
+          status,
+          goal,
+          initial.app,
+          seq,
+        )
+        return mobileTaskAtom.get()
+      }
+      if (/Stopped by the user/i.test(res.message)) {
+        await settleOutcome({ kind: 'stopped', steps: [], lastSnapshot: initial }, status, goal, initial.app, seq)
+        return mobileTaskAtom.get()
+      }
+      if (/user denied|did not approve|denied the|Control was NOT handed over/i.test(res.message)) {
+        await settleOutcome(
+          { kind: 'denied', error: res.message, steps: [], lastSnapshot: initial },
+          status,
+          goal,
+          initial.app,
+          seq,
+        )
+        return mobileTaskAtom.get()
+      }
+    }
 
     if (!local && !cloud.ok) {
       throw new Error(
