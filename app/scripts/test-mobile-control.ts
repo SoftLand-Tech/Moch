@@ -19,6 +19,7 @@ import {
   callLabel,
   formatFunctionCall,
   parseFunctionCall,
+  promptAppPackage,
   validateCall,
 } from '../src/lib/mobileTools'
 import { relayEndpoint, snapshotIsCanvas, snapshotIsProtected } from '../src/lib/mobileControl'
@@ -136,6 +137,14 @@ check(
     'Goal: Do it\nApp: com.app\nRecent steps: tap A -> ok\nScreen:\n- Row: A',
 )
 check('empty history leaves no Recent steps line', buildMochPrompt('x', 'p', ['- Text: y']) === 'Goal: x\nApp: p\nScreen:\n- Text: y')
+check(
+  'OEM launcher packages normalize to com.android.launcher3 in prompts',
+  promptAppPackage('com.miui.home') === 'com.android.launcher3' &&
+    promptAppPackage('com.sec.android.app.launcher') === 'com.android.launcher3' &&
+    promptAppPackage('com.whatsapp') === 'com.whatsapp' &&
+    buildMochPrompt('Open Settings', 'com.miui.home', ['- Row: Settings']) ===
+      'Goal: Open Settings\nApp: com.android.launcher3\nScreen:\n- Row: Settings',
+)
 check('callLabel formats the history half', callLabel('phone_tap', { target: 'Send' }) === 'tap Send')
 
 const snapBase = {

@@ -384,6 +384,29 @@ export function validateCall(name: string, args: unknown): string[] {
   return errs
 }
 
+// FunctionGemma-270M v3.1 was trained on AOSP/Pixel launcher package names and
+// emits invalid `phone_press` calls when shown OEM launchers like `com.miui.home`.
+const OEM_LAUNCHER_PACKAGES = new Set([
+  'com.miui.home',
+  'com.mi.android.globallauncher',
+  'com.sec.android.app.launcher',
+  'com.oppo.launcher',
+  'com.coloros.launcher',
+  'com.vivo.launcher',
+  'com.huawei.android.launcher',
+  'com.oneplus.launcher',
+  'com.transsion.hilauncher',
+  'com.teslacoilsw.launcher',
+  'ch.deletescape.lawnchair',
+  'app.lawnchair',
+])
+
+/** Map known OEM launcher packages to the launcher name v3.1 was trained on. */
+export function promptAppPackage(appPackage: string): string {
+  const pkg = appPackage.trim()
+  return OEM_LAUNCHER_PACKAGES.has(pkg.toLowerCase()) ? 'com.android.launcher3' : pkg
+}
+
 /** Exact prompt shape from build_dataset_v3._prompt. */
 export function buildMochPrompt(
   goal: string,
@@ -391,7 +414,7 @@ export function buildMochPrompt(
   screenLines: string[],
   history: string[] = [],
 ): string {
-  const parts = [`Goal: ${goal.trim()}`, `App: ${appPackage}`]
+  const parts = [`Goal: ${goal.trim()}`, `App: ${promptAppPackage(appPackage)}`]
   if (history.length) parts.push(`Recent steps: ${history.slice(-3).join(' -> ')}`)
   parts.push(`Screen:\n${screenLines.join('\n')}`)
   return parts.join('\n')
