@@ -18,6 +18,7 @@ import com.hermes.pocket.hermes.MochLogs
 import com.hermes.pocket.mobile.MobileControlPackage
 import com.hermes.pocket.mobile.MobilePrefs
 import com.hermes.pocket.mobile.MobileRelay
+import com.hermes.pocket.mobile.MobileSafetyGate
 import com.hermes.pocket.sharein.ShareInPackage
 
 import expo.modules.ApplicationLifecycleDispatcher
@@ -43,6 +44,7 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    MobileSafetyGate.trackLifecycle(this)
     // Crash telemetry for the embedded runtime process: last crash lands in
     // files/Moch/logs/crash-last.txt (the agent itself can read it back).
     // Recovery is START_STICKY on HermesService — the system restarts the
