@@ -448,6 +448,33 @@ async function replayMacro(
   return true
 }
 
+/**
+ * Poll until the active accessibility window actually leaves Moch's own UI.
+ * On MIUI 14 / Android 13, `GLOBAL_ACTION_HOME` takes ~800ms+ before
+ * `rootInActiveWindow` switches away from MainActivity.
+ */
+async function waitToLeaveOwnApp(
+  status: MobileControlStatus,
+  seq: number,
+  timeoutMs = 3_000,
+): Promise<MobileSnapshot | null> {
+  const deadline = Date.now() + timeoutMs
+  let last: MobileSnapshot | null = null
+  while (Date.now() < deadline) {
+    if (seq !== runSeq) return null
+    if (await isMobileStopRequested()) return null
+    try {
+      const snap = await getSnapshot(status)
+      last = snap
+      if (snap.ok && !snap.ownApp && snap.app) return snap
+    } catch {
+      // Transient window transition error; keep polling until the deadline.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  }
+  return last && last.ok && !last.ownApp ? last : null
+}
+
 /** Run one model tier to phone_done / handoff / failure. */
 async function runModelTier(
   tier: 1 | 2,
@@ -474,6 +501,22 @@ async function runModelTier(
     }
     lastSnapshot = snapshot
     trail(`tier ${tier === 1 ? 'local' : 'cloud'} step ${stepNo}: ${snapshot.app || '?'} ${snapshot.lines.length} lines`)
+    if (snapshot.ownApp) {
+      const left = await waitToLeaveOwnApp(status, seq)
+      if (seq !== runSeq) return { kind: 'stopped', steps, lastSnapshot }
+      if (await isMobileStopRequested()) return { kind: 'stopped', steps, lastSnapshot }
+      if (!left) {
+        return {
+          kind: 'failed',
+          error: 'Still on Moch screen — could not switch to the target app.',
+          steps,
+          lastSnapshot,
+        }
+      }
+      snapshot = left
+      lastSnapshot = snapshot
+      trail(`switched to ${snapshot.app} ${snapshot.lines.length} lines`)
+    }
     if (!snapshot.ok) {
       return {
         kind: 'failed',
@@ -778,19 +821,24 @@ export async function runMobileGoal(rawGoal: string): Promise<MobileTaskState> {
     if (!initial.ok) throw new Error(initial.error || 'Could not read the phone screen.')
     if (!initial.allowed) throw new Error('This app is blocked by the Mobile Control allow/block list.')
     // The user started the task from Moch's own screen (Settings → Mobile
-    // Control). Driving Moch's own UI is never the goal — go Home first so the
-    // model sees the user's apps instead of the settings form.
+    // Control). Driving Moch's own UI is never the goal — go Home first and
+    // wait until the active accessibility window actually leaves Moch (MIUI
+    // takes ~800ms+ to pause the activity and swap rootInActiveWindow).
     if (initial.ownApp) {
       await executeCall(status, { name: 'phone_home', args: {} })
-      await new Promise((resolve) => setTimeout(resolve, 600))
-      try {
-        initial = await getSnapshot(status)
-      } catch {
-        // keep the previous snapshot; the first model step will re-read anyway
+      const left = await waitToLeaveOwnApp(status, seq)
+      if (seq !== runSeq) return mobileTaskAtom.get()
+      if (await isMobileStopRequested()) {
+        patchTask({ status: 'stopped', error: null })
+        return mobileTaskAtom.get()
       }
+      if (!left) {
+        throw new Error('Could not leave Moch screen to control other apps. Press Home and retry.')
+      }
+      initial = left
+      trail('left Moch screen -> Home')
     }
     trail(`screen: ${initial.app}`)
-    if (initial.ownApp) trail('left Moch screen -> Home')
     patchTask({ app: initial.app, status: 'running' })
 
     // Tier 0: a repeat of a goal that already finished with phone_done.
