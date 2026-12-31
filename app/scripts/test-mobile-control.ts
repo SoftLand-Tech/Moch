@@ -20,6 +20,7 @@ import {
   formatFunctionCall,
   parseFunctionCall,
   promptAppPackage,
+  simpleLaunchTarget,
   validateCall,
 } from '../src/lib/mobileTools'
 import { relayEndpoint, snapshotIsCanvas, snapshotIsProtected } from '../src/lib/mobileControl'
@@ -146,6 +147,16 @@ check(
       'Goal: Open Settings\nApp: com.android.launcher3\nScreen:\n- Row: Settings',
 )
 check('callLabel formats the history half', callLabel('phone_tap', { target: 'Send' }) === 'tap Send')
+check(
+  'simpleLaunchTarget extracts single-app launches and rejects multi-step goals',
+  simpleLaunchTarget('Open Settings') === 'Settings' &&
+    simpleLaunchTarget('launch Google Maps.') === 'Google Maps' &&
+    simpleLaunchTarget('افتح الواتساب') === 'الواتساب' &&
+    simpleLaunchTarget('Open Settings and turn on dark mode') === null &&
+    simpleLaunchTarget('Open YouTube, search lo-fi') === null &&
+    simpleLaunchTarget('Open Settings to check wifi') === null &&
+    simpleLaunchTarget('Tap Settings') === null,
+)
 
 const snapBase = {
   ok: true,

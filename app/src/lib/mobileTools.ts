@@ -420,6 +420,27 @@ export function buildMochPrompt(
   return parts.join('\n')
 }
 
+const MULTI_STEP_EN_RE =
+  /\b(and|then|after|to|for|with|in|on|at|turn|search|send|post|message|call|play|set|find|go|click|tap|type|write|scroll|delete|buy|pay)\b/i
+const MULTI_STEP_AR_RE = /(?:^|\s)(?:و|ثم|شغل|ابحث|ارسل|اكتب|اضغط|فعل|عطل)(?:\s|$)/
+
+/**
+ * Extract the app name when the goal is purely a single-app launch
+ * ("Open Settings", "Launch YouTube", "افتح الواتساب"). Returns null for
+ * multi-step or ambiguous goals so the model loop handles them.
+ */
+export function simpleLaunchTarget(goal: string): string | null {
+  const clean = goal.trim().replace(/[.!?؟]+$/g, '').trim()
+  const m = /^(?:open|launch|start|افتح)\s+(.+)$/i.exec(clean)
+  if (!m) return null
+  const target = m[1].trim()
+  if (!target || target.length > 40) return null
+  if (/[,;\n]/.test(target)) return null
+  if (target.split(/\s+/).length > 4) return null
+  if (MULTI_STEP_EN_RE.test(target) || MULTI_STEP_AR_RE.test(target)) return null
+  return target
+}
+
 /** Normalize a goal for the Tier 0 cache key. */
 export function normalizeGoal(goal: string): string {
   return goal.trim().replace(/\s+/g, ' ').toLowerCase()
