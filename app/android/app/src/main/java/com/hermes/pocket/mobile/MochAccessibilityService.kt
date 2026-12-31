@@ -15,6 +15,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -53,6 +54,7 @@ class MochAccessibilityService : AccessibilityService() {
   data class ActResult(val ok: Boolean, val message: String)
 
   companion object {
+    private const val TAG = "MochA11y"
     @Volatile var instance: MochAccessibilityService? = null
       private set
 
@@ -122,40 +124,115 @@ class MochAccessibilityService : AccessibilityService() {
     }
   }
 
+  private data class WindowProbe(
+    val window: AccessibilityWindowInfo,
+    val root: AccessibilityNodeInfo?,
+    val pkg: String,
+  )
+
+  private data class RootProbe(val root: AccessibilityNodeInfo?, val detail: String)
+
   private fun activeRoot(): AccessibilityNodeInfo? {
     // On MIUI 14 with flagRetrieveInteractiveWindows, both rootInActiveWindow
     // and windows() can keep returning com.hermes.pocket (the floating pill or
     // a stale MainActivity entry) even after Home or another app is on screen.
     // When our Activity is not resumed, skip any own-package root strictly.
     val skipOwn = MobileSafetyGate.isLifecycleTracked() && !MobileSafetyGate.isActivityResumed()
-    val appWindows = try {
-      windows.orEmpty().filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-    } catch (_: Throwable) {
+    // Accessibility window APIs are read on the main looper. The relay calls
+    // us from a worker thread, and MIUI 14 can return an empty/stale window
+    // list off-main (especially during the Home transition).
+    val probe = if (Looper.myLooper() == Looper.getMainLooper()) {
+      probeActiveRoot(skipOwn)
+    } else {
+      onMainResult(timeoutMs = 4_000) { probeActiveRoot(skipOwn) }
+    }
+    if (probe == null) {
+      Log.w(
+        TAG,
+        "activeRoot probe timed out on main looper: skipOwn=$skipOwn tracked=${MobileSafetyGate.isLifecycleTracked()} resumed=${MobileSafetyGate.isActivityResumed()}",
+      )
+      return null
+    }
+    if (probe.root == null) {
+      Log.i(TAG, "activeRoot=null ${probe.detail}")
+    }
+    return probe.root
+  }
+
+  private fun probeActiveRoot(skipOwn: Boolean): RootProbe {
+    val allWindows: List<AccessibilityWindowInfo> = try {
+      windows.orEmpty()
+    } catch (t: Throwable) {
+      Log.w(TAG, "windows() failed: ${t.message}")
       emptyList()
     }
-    if (appWindows.isNotEmpty()) {
-      val ordered = appWindows.sortedWith(
-        compareByDescending<AccessibilityWindowInfo> { it.isFocused }
-          .thenByDescending { it.isActive }
-          .thenByDescending { it.layer },
-      )
-      for (win in ordered) {
-        val root = try {
-          win.root
-        } catch (_: Throwable) {
-          null
-        } ?: continue
-        if (skipOwn && packageOf(root) == packageName) continue
-        return root
+    val probes = allWindows.map { window ->
+      val root = try {
+        window.root
+      } catch (_: Throwable) {
+        null
       }
+      WindowProbe(window, root, packageOf(root))
     }
-    val fallback = try {
+    val appProbes = probes.filter { it.window.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+    val ordered = appProbes.sortedWith(
+      compareByDescending<WindowProbe> { it.window.isFocused }
+        .thenByDescending { it.window.isActive }
+        .thenByDescending { it.window.layer },
+    )
+    var skippedOwn = 0
+    var nullRoots = 0
+    for (probe in ordered) {
+      val root = probe.root
+      if (root == null) {
+        nullRoots++
+        continue
+      }
+      // Ask the system for the current tree before inspecting the package;
+      // MIUI can hand back a node cached from before the Home transition.
+      try {
+        root.refresh()
+      } catch (_: Throwable) {
+      }
+      val pkg = packageOf(root)
+      if (skipOwn && pkg == packageName) {
+        skippedOwn++
+        continue
+      }
+      return RootProbe(root, "")
+    }
+    var fallback = try {
       rootInActiveWindow
     } catch (_: Throwable) {
       null
     }
-    if (fallback != null && skipOwn && packageOf(fallback) == packageName) return null
-    return fallback
+    if (fallback != null) {
+      try {
+        fallback.refresh()
+      } catch (_: Throwable) {
+      }
+    }
+    val fallbackPkg = packageOf(fallback)
+    if (fallback != null && !(skipOwn && fallbackPkg == packageName)) {
+      return RootProbe(fallback, "")
+    }
+    // Nothing usable came back. Emit a self-contained diagnostic describing
+    // exactly what MIUI returned so the next live run can pin the cause:
+    // missing app windows, null roots, or own-package roots filtered out.
+    val windowsDesc = probes.joinToString(", ") { p ->
+      "${p.window.type}:${p.window.isFocused}:${p.window.isActive}:${p.window.layer}:${p.pkg.ifEmpty { "?" }}"
+    }
+    val detail = buildString {
+      append("skipOwn=").append(skipOwn)
+      append(" tracked=").append(MobileSafetyGate.isLifecycleTracked())
+      append(" resumed=").append(MobileSafetyGate.isActivityResumed())
+      append(" appWindows=").append(appProbes.size)
+      append(" skippedOwn=").append(skippedOwn)
+      append(" nullRoots=").append(nullRoots)
+      append(" rootInActiveWindow=").append(fallbackPkg.ifEmpty { "(none)" })
+      append(" windows=[").append(windowsDesc).append("]")
+    }
+    return RootProbe(null, detail)
   }
 
   private fun packageOf(root: AccessibilityNodeInfo?): String =
